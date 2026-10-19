@@ -1,0 +1,107 @@
+name: scigraphrag-local
+
+x-localstack-image: &localstack-image
+  image: scigraphrag-localstack-hardened:2026.08.3-local
+
+services:
+  postgres:
+    image: postgres:17.11-alpine3.24
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  rabbitmq:
+    image: rabbitmq:4.2.9-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}
+    ports:
+      - "127.0.0.1:${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  localstack:
+    <<: *localstack-image
+    build:
+      context: .docker/localstack
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SERVICES: s3
+      EAGER_SERVICE_LOADING: "1"
+      PERSISTENCE: "1"
+      LS_LOG: warn
+      AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:?Set LOCALSTACK_AUTH_TOKEN in .env}
+      S3_SKIP_SIGNATURE_VALIDATION: "0"
+      S3_VALIDATE_SIGNATURES: "1"
+    ports:
+      - "127.0.0.1:${LOCALSTACK_GATEWAY_PORT:-4566}:4566"
+    volumes:
+      - localstack-data:/var/lib/localstack
+    networks:
+      - backend
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://localhost:4566/_localstack/health | grep -Eq '"s3":[[:space:]]*"(available|running)"'
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  s3-init:
+    <<: *localstack-image
+    restart: "no"
+    depends_on:
+      localstack:
+        condition: service_healthy
+    environment:
+      AWS_DEFAULT_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
+      S3_CORE_BUCKET: ${S3_CORE_BUCKET:?Set S3_CORE_BUCKET in .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        awslocal --endpoint-url=http://localstack:4566 s3api head-bucket --bucket "$${S3_CORE_BUCKET}" >/dev/null 2>&1 ||
+          awslocal --endpoint-url=http://localstack:4566 s3api create-bucket --bucket "$${S3_CORE_BUCKET}" >/dev/null
+    networks:
+      - backend
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+  localstack-data:
+
+networks:
+  backend:
+    driver: bridge

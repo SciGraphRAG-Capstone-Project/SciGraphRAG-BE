@@ -1,0 +1,112 @@
+package com.scigraphrag.core.common.exception;
+
+import com.scigraphrag.core.common.api.ErrorCode;
+import com.scigraphrag.core.common.api.ErrorResponse;
+import com.scigraphrag.core.common.api.ValidationViolation;
+import com.scigraphrag.core.common.web.CorrelationIdFilter;
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+    private static final String GENERIC_VALIDATION_MESSAGE = "Request validation failed";
+    private static final String GENERIC_MALFORMED_MESSAGE = "Request body is malformed";
+    private static final String GENERIC_INTERNAL_MESSAGE = "An unexpected error occurred";
+
+    private final Clock clock;
+
+    public GlobalExceptionHandler(Clock clock) {
+        this.clock = clock;
+    }
+
+    @ExceptionHandler(ApiException.class)
+    ResponseEntity<ErrorResponse> handleApiException(
+            ApiException exception, HttpServletRequest request) {
+        return response(
+                exception.status(), exception.errorCode(), exception.getMessage(), request, null);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<ErrorResponse> handleValidation(
+            MethodArgumentNotValidException exception, HttpServletRequest request) {
+        List<ValidationViolation> details =
+                exception.getBindingResult().getFieldErrors().stream()
+                        .map(this::toViolation)
+                        .toList();
+        return response(
+                HttpStatus.UNPROCESSABLE_CONTENT,
+                ErrorCode.VALIDATION_ERROR,
+                GENERIC_VALIDATION_MESSAGE,
+                request,
+                details);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    ResponseEntity<ErrorResponse> handleMalformedRequest(
+            HttpMessageNotReadableException exception, HttpServletRequest request) {
+        return response(
+                HttpStatus.BAD_REQUEST,
+                ErrorCode.MALFORMED_REQUEST,
+                GENERIC_MALFORMED_MESSAGE,
+                request,
+                null);
+    }
+
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<ErrorResponse> handleUnexpected(
+            Exception exception, HttpServletRequest request) {
+        UUID correlationId = correlationId(request);
+        LOGGER.error("Unhandled request failure correlationId={}", correlationId, exception);
+        return response(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                ErrorCode.INTERNAL_ERROR,
+                GENERIC_INTERNAL_MESSAGE,
+                request,
+                null);
+    }
+
+    private ValidationViolation toViolation(FieldError error) {
+        String reason =
+                error.getDefaultMessage() == null
+                        ? GENERIC_VALIDATION_MESSAGE
+                        : error.getDefaultMessage();
+        return new ValidationViolation(error.getField(), reason);
+    }
+
+    private ResponseEntity<ErrorResponse> response(
+            HttpStatus status,
+            ErrorCode errorCode,
+            String message,
+            HttpServletRequest request,
+            List<ValidationViolation> details) {
+        ErrorResponse body =
+                new ErrorResponse(
+                        status.value(),
+                        errorCode,
+                        message,
+                        request.getRequestURI(),
+                        Instant.now(clock),
+                        correlationId(request),
+                        details);
+        return ResponseEntity.status(status).body(body);
+    }
+
+    private UUID correlationId(HttpServletRequest request) {
+        Object value = request.getAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE);
+        return value instanceof UUID id ? id : null;
+    }
+}

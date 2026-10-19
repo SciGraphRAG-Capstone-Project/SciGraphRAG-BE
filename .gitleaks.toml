@@ -1,0 +1,4 @@
+title = "SciGraphRAG backend secret scanning"
+
+[extend]
+useDefault = true

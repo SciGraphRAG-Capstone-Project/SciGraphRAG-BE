@@ -1,0 +1,19 @@
+spring:
+  config:
+    activate:
+      on-profile: prod
+  datasource:
+    url: ${CORE_DB_URL}
+    username: ${CORE_DB_USERNAME}
+    password: ${CORE_DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    clean-disabled: true
+
+core:
+  security:
+    jwt-issuer: ${CORE_SECURITY_JWT_ISSUER}
+    jwt-audience: ${CORE_SECURITY_JWT_AUDIENCE}
+    jwt-public-key: ${CORE_SECURITY_JWT_PUBLIC_KEY}
+    jwt-private-key: ${CORE_SECURITY_JWT_PRIVATE_KEY}
+    refresh-token-pepper: ${CORE_SECURITY_REFRESH_TOKEN_PEPPER}
