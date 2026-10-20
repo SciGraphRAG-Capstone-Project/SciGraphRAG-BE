@@ -1,5 +1,6 @@
 package com.scigraphrag.core.architecture;
 
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -29,9 +30,15 @@ class CoreArchitectureTest {
                         .should()
                         .dependOnClassesThat()
                         .resideInAnyPackage(
-                                "..repository..", "..integration..", "..messaging.publisher..")
+                                "..repository..",
+                                "..integration..",
+                                "..google..",
+                                "..refresh..",
+                                "..security..",
+                                "..messaging.publisher..")
                         .allowEmptyShould(true)
-                        .because("controllers must delegate to application services");
+                        .because(
+                                "controllers only bind and render HTTP; application services and filters own workflow and security policy");
 
         rule.check(CORE_CLASSES);
     }
@@ -42,6 +49,30 @@ class CoreArchitectureTest {
                 noClasses()
                         .should(haveFieldsAnnotatedForInjection())
                         .because("required dependencies must use constructor injection");
+
+        rule.check(CORE_CLASSES);
+    }
+
+    @Test
+    void productionCodeDoesNotAnnotateConstructorsForInjection() {
+        ArchRule rule =
+                noClasses()
+                        .should(haveConstructorsAnnotatedForInjection())
+                        .because("Spring components use Lombok-generated constructor injection");
+
+        rule.check(CORE_CLASSES);
+    }
+
+    @Test
+    void repositoryPackagesContainOnlyPersistenceInterfaces() {
+        ArchRule rule =
+                classes()
+                        .that()
+                        .resideInAPackage("..repository..")
+                        .should()
+                        .beInterfaces()
+                        .because(
+                                "workflow and mapping belong to the owning service implementation");
 
         rule.check(CORE_CLASSES);
     }
@@ -93,6 +124,26 @@ class CoreArchitectureTest {
                 || field.isAnnotatedWith("javax.inject.Inject")
                 || field.isAnnotatedWith("jakarta.annotation.Resource")
                 || field.isAnnotatedWith("javax.annotation.Resource");
+    }
+
+    private static ArchCondition<JavaClass> haveConstructorsAnnotatedForInjection() {
+        return new ArchCondition<>("have constructors annotated for injection") {
+            @Override
+            public void check(JavaClass javaClass, ConditionEvents events) {
+                javaClass.getConstructors().stream()
+                        .filter(
+                                constructor ->
+                                        constructor.isAnnotatedWith(
+                                                "org.springframework.beans.factory.annotation.Autowired"))
+                        .forEach(
+                                constructor ->
+                                        events.add(
+                                                SimpleConditionEvent.satisfied(
+                                                        javaClass,
+                                                        javaClass.getName()
+                                                                + " annotates a constructor with @Autowired")));
+            }
+        };
     }
 
     private static ArchCondition<JavaClass> beJpaEntityAnnotatedWithLombokData() {

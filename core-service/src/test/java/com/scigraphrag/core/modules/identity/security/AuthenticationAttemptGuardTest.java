@@ -1,5 +1,6 @@
 package com.scigraphrag.core.modules.identity.security;
 
+import static com.scigraphrag.core.support.SecurityTestProperties.authPolicy;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Clock;
@@ -13,7 +14,8 @@ class AuthenticationAttemptGuardTest {
     void locksIdentityAfterBoundedFailuresAndClearsOnSuccess() {
         AuthenticationAttemptGuard guard =
                 new AuthenticationAttemptGuard(
-                        Clock.fixed(Instant.parse("2026-10-18T00:00:00Z"), ZoneOffset.UTC));
+                        Clock.fixed(Instant.parse("2026-10-18T00:00:00Z"), ZoneOffset.UTC),
+                        authPolicy());
 
         for (int attempt = 0; attempt < 4; attempt++) {
             guard.recordFailure("user@example.test", "client");
@@ -31,7 +33,7 @@ class AuthenticationAttemptGuardTest {
     void startsNewWindowAfterExpiry() {
         Instant now = Instant.parse("2026-10-18T00:00:00Z");
         AuthenticationAttemptGuard guard =
-                new AuthenticationAttemptGuard(Clock.fixed(now, ZoneOffset.UTC));
+                new AuthenticationAttemptGuard(Clock.fixed(now, ZoneOffset.UTC), authPolicy());
         assertThat(guard.allow(null, null)).isTrue();
         guard.recordFailure(null, null);
         assertThat(guard.allow(null, null)).isTrue();

@@ -1,5 +1,7 @@
 package com.scigraphrag.core.modules.identity.jwt;
 
+import com.scigraphrag.core.config.security.AuthPolicyProperties;
+import com.scigraphrag.core.config.security.CoreSecurityProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,21 +16,23 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 /** Issues short-lived asymmetric access tokens with only stable authentication claims. */
 public final class AccessTokenIssuer {
 
-    private static final Duration DEFAULT_LIFETIME = Duration.ofMinutes(10);
-
     private final JwtEncoder encoder;
     private final String issuer;
     private final String audience;
     private final Clock clock;
     private final Duration lifetime;
 
-    public AccessTokenIssuer(JwtEncoder encoder, AccessTokenProperties properties) {
+    public AccessTokenIssuer(
+            JwtEncoder encoder,
+            CoreSecurityProperties securityProperties,
+            AuthPolicyProperties policyProperties,
+            Clock clock) {
         this(
                 encoder,
-                properties.issuer(),
-                properties.audience(),
-                Clock.systemUTC(),
-                DEFAULT_LIFETIME);
+                securityProperties.jwtIssuer(),
+                securityProperties.jwtAudience(),
+                clock,
+                policyProperties.accessTokenLifetime());
     }
 
     AccessTokenIssuer(
@@ -64,8 +68,6 @@ public final class AccessTokenIssuer {
                                 JwsHeader.with(SignatureAlgorithm.RS256).build(), claims));
         return new IssuedAccessToken(token.getTokenValue(), expiresAt, lifetime.toSeconds());
     }
-
-    public record AccessTokenProperties(String issuer, String audience) {}
 
     public record IssuedAccessToken(String value, Instant expiresAt, long expiresInSeconds) {}
 }

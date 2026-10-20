@@ -1,19 +1,20 @@
 package com.scigraphrag.core.modules.messaging.outbox;
 
+import com.scigraphrag.core.common.api.ErrorCode;
+import com.scigraphrag.core.common.exception.ApiException;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@RequiredArgsConstructor
 public class TransactionalEventStore {
 
     private final JdbcTemplate jdbcTemplate;
-
-    public TransactionalEventStore(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
-    }
 
     @Transactional
     public void appendAuditAndOutbox(
@@ -51,7 +52,21 @@ public class TransactionalEventStore {
                         producer,
                         payloadHash,
                         OffsetDateTime.now());
-        return inserted == 1;
+        if (inserted == 1) return true;
+        String existingHash =
+                jdbcTemplate.queryForObject(
+                        "SELECT payload_hash FROM inbox_events WHERE message_id = ?",
+                        String.class,
+                        messageId);
+        if (!java.security.MessageDigest.isEqual(
+                payloadHash.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                existingHash.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    ErrorCode.IDEMPOTENCY_CONFLICT,
+                    "Message identity conflicts with existing payload");
+        }
+        return false;
     }
 
     @Transactional

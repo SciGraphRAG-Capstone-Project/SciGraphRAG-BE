@@ -11,14 +11,18 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
+import java.time.Clock;
 import java.util.Base64;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
@@ -26,11 +30,12 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 @Profile("prod")
 public class JwtKeyConfiguration {
     @Bean
-    AccessTokenIssuer accessTokenIssuer(JwtEncoder encoder, CoreSecurityProperties properties) {
-        return new AccessTokenIssuer(
-                encoder,
-                new AccessTokenIssuer.AccessTokenProperties(
-                        properties.jwtIssuer(), properties.jwtAudience()));
+    AccessTokenIssuer accessTokenIssuer(
+            JwtEncoder encoder,
+            CoreSecurityProperties properties,
+            AuthPolicyProperties policyProperties,
+            Clock clock) {
+        return new AccessTokenIssuer(encoder, properties, policyProperties, clock);
     }
 
     @Bean
@@ -45,24 +50,42 @@ public class JwtKeyConfiguration {
         return new NimbusJwtEncoder(new ImmutableJWKSet<>(new JWKSet(key)));
     }
 
-    @Bean
-    JwtDecoder jwtDecoder(CoreSecurityProperties properties) {
-        return NimbusJwtDecoder.withPublicKey(publicKey(properties.jwtPublicKey()))
-                .signatureAlgorithm(SignatureAlgorithm.RS256)
-                .build();
+    @Bean("accessJwtDecoder")
+    JwtDecoder accessJwtDecoder(CoreSecurityProperties properties) {
+        NimbusJwtDecoder decoder =
+                NimbusJwtDecoder.withPublicKey(publicKey(properties.jwtPublicKey()))
+                        .signatureAlgorithm(SignatureAlgorithm.RS256)
+                        .build();
+        var issuer = JwtValidators.createDefaultWithIssuer(properties.jwtIssuer());
+        var audience =
+                (org.springframework.security.oauth2.core.OAuth2TokenValidator<
+                                org.springframework.security.oauth2.jwt.Jwt>)
+                        token ->
+                                token.getAudience().contains(properties.jwtAudience())
+                                        ? OAuth2TokenValidatorResult.success()
+                                        : OAuth2TokenValidatorResult.failure(
+                                                new OAuth2Error(
+                                                        "invalid_token", "Invalid audience", null));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(issuer, audience));
+        return decoder;
     }
 
     @Bean("googleJwtDecoder")
-    JwtDecoder googleJwtDecoder() {
-        return NimbusJwtDecoder.withJwkSetUri("https://www.googleapis.com/oauth2/v3/certs").build();
+    JwtDecoder googleJwtDecoder(CoreSecurityProperties properties) {
+        return NimbusJwtDecoder.withJwkSetUri(properties.googleJwksUri()).build();
     }
 
     @Bean
     GoogleIdentityVerifier googleIdentityVerifier(
             @org.springframework.beans.factory.annotation.Qualifier("googleJwtDecoder") JwtDecoder decoder,
-            @Value("${CORE_GOOGLE_CLIENT_ID:}") String clientId) {
+            CoreSecurityProperties properties,
+            AuthPolicyProperties policyProperties,
+            Clock clock) {
         return new GoogleIdentityVerifier(
-                decoder, new GoogleIdentityVerifier.GoogleIdentityProperties(clientId));
+                decoder,
+                new GoogleIdentityVerifier.GoogleIdentityProperties(properties.googleClientId()),
+                clock,
+                policyProperties);
     }
 
     private static RSAPublicKey publicKey(String pem) {

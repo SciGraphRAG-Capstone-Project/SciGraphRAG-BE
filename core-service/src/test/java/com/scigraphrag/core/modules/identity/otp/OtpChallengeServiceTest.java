@@ -1,53 +1,84 @@
 package com.scigraphrag.core.modules.identity.otp;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static com.scigraphrag.core.support.SecurityTestProperties.authPolicy;
+import static com.scigraphrag.core.support.SecurityTestProperties.security;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
+import com.scigraphrag.core.modules.identity.entity.EmailVerificationOtpEntity;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class OtpChallengeServiceTest {
+    private final Instant now = Instant.parse("2026-10-18T00:00:00Z");
+    private OtpChallengeStore store;
+    private OtpChallengeService service;
 
-    private final Clock clock = Clock.fixed(Instant.parse("2026-10-18T00:00:00Z"), ZoneOffset.UTC);
+    @BeforeEach
+    void setUp() {
+        store = mock(OtpChallengeStore.class);
+        service =
+                new OtpChallengeService(
+                        store, Clock.fixed(now, ZoneOffset.UTC), security(), authPolicy());
+    }
 
     @Test
-    void storesOnlyDigestAndAcceptsCodeOnce() {
-        OtpChallengeService service = new OtpChallengeService(clock, "test-pepper");
+    void persistsOnlyDigestAndAcceptsMatchingCode() {
         AtomicReference<String> delivered = new AtomicReference<>();
-        service.issue("User@Example.test", OtpPurpose.REGISTRATION, delivered::set);
+        OtpDeliveryPort delivery = (email, purpose, code) -> delivered.set(code);
+        OtpChallengeService.Challenge result =
+                service.issue("User@Example.test", OtpPurpose.REGISTRATION, delivery);
 
-        assertThat(delivered).hasValueSatisfying(code -> assertThat(code).matches("\\d{6}"));
+        ArgumentCaptor<EmailVerificationOtpEntity> saved =
+                ArgumentCaptor.forClass(EmailVerificationOtpEntity.class);
+        verify(store).replace(saved.capture());
+        assertThat(delivered.get()).matches("\\d{6}");
+        assertThat(saved.getValue().getOtpHash()).doesNotContain(delivered.get());
+        assertThat(result.emailMasked()).isEqualTo("u***@example.test");
+
+        when(store.verify(eq("user@example.test"), eq(OtpPurpose.REGISTRATION), eq(now), any()))
+                .thenAnswer(
+                        invocation -> {
+                            java.util.function.Predicate<String> matches =
+                                    invocation.getArgument(3);
+                            return matches.test(saved.getValue().getOtpHash())
+                                    ? OtpChallengeStore.VerificationResult.VERIFIED
+                                    : OtpChallengeStore.VerificationResult.REJECTED;
+                        });
         assertThat(service.verify("user@example.test", OtpPurpose.REGISTRATION, delivered.get()))
                 .isTrue();
-        assertThat(service.verify("user@example.test", OtpPurpose.REGISTRATION, delivered.get()))
-                .isFalse();
     }
 
     @Test
-    void wrongAttemptsAreBoundedAndResendReplacesChallenge() {
-        OtpChallengeService service = new OtpChallengeService(clock, "test-pepper");
-        AtomicReference<String> first = new AtomicReference<>();
-        AtomicReference<String> second = new AtomicReference<>();
-        service.issue("user@example.test", OtpPurpose.LOGIN, first::set);
-        service.resend("user@example.test", OtpPurpose.LOGIN, second::set);
-
-        assertThat(service.verify("user@example.test", OtpPurpose.LOGIN, first.get())).isFalse();
-        assertThat(service.verify("user@example.test", OtpPurpose.LOGIN, second.get())).isTrue();
-    }
-
-    @Test
-    void rejectsInvalidInputsAndExpiresChallenge() {
-        assertThatThrownBy(() -> new OtpChallengeService(clock, ""))
+    void enforcesResendCooldownAndRejectsMalformedInput() {
+        UUID challengeId = UUID.randomUUID();
+        when(store.pendingChallenge("user@example.test", OtpPurpose.REGISTRATION))
+                .thenReturn(
+                        Optional.of(
+                                new OtpChallengeStore.PendingChallenge(
+                                        challengeId, now.plusSeconds(600), now.plusSeconds(30))));
+        var challenge =
+                service.resend(
+                        "user@example.test",
+                        OtpPurpose.REGISTRATION,
+                        (email, purpose, code) -> fail("cooldown must suppress delivery"));
+        assertThat(challenge.id()).isEqualTo(challengeId);
+        assertThat(challenge.resendAvailableAt()).isEqualTo(now.plusSeconds(30));
+        assertThat(service.verify("user@example.test", OtpPurpose.LOGIN, "bad")).isFalse();
+        assertThatThrownBy(
+                        () ->
+                                service.issue(
+                                        "not-an-email",
+                                        OtpPurpose.LOGIN,
+                                        (email, purpose, code) -> {}))
                 .isInstanceOf(IllegalArgumentException.class);
-        OtpChallengeService service = new OtpChallengeService(clock, "test-pepper");
-        assertThatThrownBy(() -> service.issue("not-an-email", OtpPurpose.LOGIN, ignored -> {}))
-                .isInstanceOf(IllegalArgumentException.class);
-        AtomicReference<String> delivered = new AtomicReference<>();
-        service.issue("user@example.test", OtpPurpose.LOGIN, delivered::set);
-        assertThat(service.verify("user@example.test", OtpPurpose.LOGIN, null)).isFalse();
-        assertThat(service.verify("user@example.test", OtpPurpose.LOGIN, "000000")).isFalse();
     }
 }

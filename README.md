@@ -12,3 +12,17 @@ Local ports bind to `127.0.0.1` only. LocalStack creates the bucket named by `S3
 The compose file builds a local/test-only hardened overlay from LocalStack `2026.08.3`. The overlay applies available Debian security updates and reviewed Python security fixes without changing the LocalStack service contract. It requires a LocalStack account token in the untracked `.env` file, but it does not require an AWS account. Never commit the LocalStack token. The exact production/release digest remains governed by `ARCH-P04`.
 
 Neo4j is intentionally absent from this Core bootstrap stack. Core must never connect to it.
+
+## Local Core and Swagger UI
+
+Run `com.scigraphrag.core.CoreApplication` from IntelliJ with JDK 21, the `local` Spring profile, and the variables from the untracked root `.env` file. Docker Compose does not start the Core JVM.
+
+After Core starts on its default local address, interactive documentation is available at:
+
+- Swagger UI: `http://127.0.0.1:8080/swagger-ui.html`
+- Generated OpenAPI JSON: `http://127.0.0.1:8080/v3/api-docs`
+- Generated OpenAPI YAML: `http://127.0.0.1:8080/v3/api-docs.yaml`
+
+Use the Swagger UI `Authorize` action for an access JWT. Login/refresh cookies remain `HttpOnly` browser cookies and are not copied into the OpenAPI payload. Runtime documentation is local-only and disabled by default and in production. `Harness/docs/06-api-contract.yaml` remains the authoritative API contract; generated documentation is only a development view.
+
+`CORE_LOCAL_API_ORIGIN` must exactly match the origin hosting local Swagger UI (default `http://127.0.0.1:8080`) so its browser can call refresh/logout without weakening the configured frontend origin. Change it together with the local Core address or port.

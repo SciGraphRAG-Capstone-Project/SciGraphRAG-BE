@@ -34,6 +34,21 @@ public class AuthSessionEntity {
     @Column(name = "revoked_at")
     private Instant revokedAt;
 
+    @Column(name = "family_id", nullable = false)
+    private UUID familyId;
+
+    @Column(name = "parent_session_id")
+    private UUID parentSessionId;
+
+    @Column(name = "replaced_by_session_id")
+    private UUID replacedBySessionId;
+
+    @Column(name = "used_at")
+    private Instant usedAt;
+
+    @Column(name = "device_info", length = 500)
+    private String deviceInfo;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -42,15 +57,26 @@ public class AuthSessionEntity {
             UserEntity user,
             String refreshTokenHash,
             Instant expiresAt,
+            UUID familyId,
+            UUID parentSessionId,
+            String deviceInfo,
             Instant createdAt) {
         this.id = id;
         this.user = user;
         this.refreshTokenHash = refreshTokenHash;
         this.expiresAt = expiresAt;
+        this.familyId = familyId;
+        this.parentSessionId = parentSessionId;
+        this.deviceInfo = deviceInfo;
         this.createdAt = createdAt;
     }
 
     public void revoke(Instant now) {
         this.revokedAt = now;
+    }
+
+    public void rotateTo(UUID replacementId, Instant now) {
+        this.usedAt = now;
+        this.replacedBySessionId = replacementId;
     }
 }

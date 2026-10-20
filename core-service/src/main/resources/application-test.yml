@@ -7,3 +7,22 @@ spring:
   flyway:
     clean-disabled: false
     locations: classpath:db/migration
+
+core:
+  security:
+    jwt-issuer: https://test.issuer.scigraphrag.invalid
+    jwt-audience: scigraphrag-test
+    jwt-public-key: generated-for-test-profile
+    jwt-private-key: generated-for-test-profile
+    refresh-token-pepper: isolated-test-refresh-pepper
+    otp-pepper: isolated-test-otp-pepper
+    google-client-id: test-client.apps.googleusercontent.com
+    google-jwks-uri: https://google.test.invalid/jwks
+    web-origin: http://localhost:5173
+  email:
+    host: localhost
+    port: 1025
+    username: ""
+    password: ""
+    authentication-required: false
+    from: no-reply@example.test

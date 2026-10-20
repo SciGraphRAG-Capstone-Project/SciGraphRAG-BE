@@ -16,3 +16,30 @@ server:
     include-message: never
     include-stacktrace: never
   shutdown: graceful
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+core:
+  auth:
+    access-token-lifetime: ${CORE_AUTH_ACCESS_TOKEN_LIFETIME:10m}
+    refresh-token-lifetime: ${CORE_AUTH_REFRESH_TOKEN_LIFETIME:14d}
+    refresh-token-bytes: ${CORE_AUTH_REFRESH_TOKEN_BYTES:32}
+    refresh-cookie-name: ${CORE_AUTH_REFRESH_COOKIE_NAME:scigraphrag_refresh}
+    refresh-cookie-path: ${CORE_AUTH_REFRESH_COOKIE_PATH:/api/v1/auth}
+    refresh-cookie-same-site: ${CORE_AUTH_REFRESH_COOKIE_SAME_SITE:Strict}
+    refresh-cookie-secure: ${CORE_AUTH_REFRESH_COOKIE_SECURE:true}
+    otp-lifetime: ${CORE_AUTH_OTP_LIFETIME:10m}
+    otp-resend-cooldown: ${CORE_AUTH_OTP_RESEND_COOLDOWN:60s}
+    otp-max-attempts: ${CORE_AUTH_OTP_MAX_ATTEMPTS:5}
+    login-max-attempts: ${CORE_AUTH_LOGIN_MAX_ATTEMPTS:5}
+    login-max-tracked-keys: ${CORE_AUTH_LOGIN_MAX_TRACKED_KEYS:10000}
+    login-attempt-window: ${CORE_AUTH_LOGIN_ATTEMPT_WINDOW:15m}
+    login-lock-duration: ${CORE_AUTH_LOGIN_LOCK_DURATION:15m}
+    google-trusted-issuers:
+      - https://accounts.google.com
+      - accounts.google.com
+    cors-max-age-seconds: ${CORE_AUTH_CORS_MAX_AGE_SECONDS:3600}

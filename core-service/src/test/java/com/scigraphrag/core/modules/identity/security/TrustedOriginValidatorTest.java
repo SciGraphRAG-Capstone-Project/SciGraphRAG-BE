@@ -1,13 +1,15 @@
 package com.scigraphrag.core.modules.identity.security;
 
+import static com.scigraphrag.core.support.SecurityTestProperties.security;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.util.Set;
+import com.scigraphrag.core.config.openapi.LocalDocumentationOrigin;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class TrustedOriginValidatorTest {
     private final TrustedOriginValidator validator =
-            new TrustedOriginValidator(Set.of("https://app.example.test"));
+            new TrustedOriginValidator(security("https://app.example.test"), Optional.empty());
 
     @Test
     void acceptsExactOriginOrRefererAndRejectsLookalikes() {
@@ -16,5 +18,16 @@ class TrustedOriginValidatorTest {
         assertThat(validator.isTrusted("https://app.example.test.evil", null)).isFalse();
         assertThat(validator.isTrusted(null, null)).isFalse();
         assertThat(validator.isTrusted(null, "not a url")).isFalse();
+    }
+
+    @Test
+    void acceptsConfiguredLocalDocumentationOriginWithoutChangingWebOrigin() {
+        TrustedOriginValidator localValidator =
+                new TrustedOriginValidator(
+                        security("http://localhost:5173"),
+                        Optional.of(new LocalDocumentationOrigin("http://127.0.0.1:8080")));
+
+        assertThat(localValidator.isTrusted("http://127.0.0.1:8080", null)).isTrue();
+        assertThat(localValidator.isTrusted("http://127.0.0.1:8081", null)).isFalse();
     }
 }

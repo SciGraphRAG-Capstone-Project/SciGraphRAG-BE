@@ -97,6 +97,15 @@ services:
     networks:
       - backend
 
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILHOG_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILHOG_UI_PORT:-8025}:8025"
+    networks:
+      - backend
+
 volumes:
   postgres-data:
   rabbitmq-data:

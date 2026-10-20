@@ -1,10 +1,11 @@
 package com.scigraphrag.core.modules.identity.security;
 
+import com.scigraphrag.core.config.security.AuthPolicyProperties;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
@@ -12,29 +13,19 @@ import org.springframework.stereotype.Component;
  * limiting.
  */
 @Component
+@RequiredArgsConstructor
 public final class AuthenticationAttemptGuard {
 
-    private static final int MAX_TRACKED_KEYS = 10_000;
-    private static final int MAX_ATTEMPTS = 5;
-    private static final Duration WINDOW = Duration.ofMinutes(15);
-    private static final Duration LOCK = Duration.ofMinutes(15);
-
     private final Clock clock;
+    private final AuthPolicyProperties properties;
     private final Map<String, AttemptState> attempts = new ConcurrentHashMap<>();
-
-    public AuthenticationAttemptGuard() {
-        this(Clock.systemUTC());
-    }
-
-    AuthenticationAttemptGuard(Clock clock) {
-        this.clock = clock;
-    }
 
     public boolean allow(String normalizedIdentity, String clientFingerprint) {
         String key = key(normalizedIdentity, clientFingerprint);
         Instant now = clock.instant();
         AttemptState state = attempts.get(key);
-        if (state == null || now.isAfter(state.windowStarted().plus(WINDOW))) {
+        if (state == null
+                || now.isAfter(state.windowStarted().plus(properties.loginAttemptWindow()))) {
             return true;
         }
         return state.lockedUntil() == null || now.isAfter(state.lockedUntil());
@@ -47,14 +38,19 @@ public final class AuthenticationAttemptGuard {
                 key,
                 (ignored, previous) -> {
                     AttemptState current = previous;
-                    if (current == null || now.isAfter(current.windowStarted().plus(WINDOW))) {
+                    if (current == null
+                            || now.isAfter(
+                                    current.windowStarted()
+                                            .plus(properties.loginAttemptWindow()))) {
                         current = new AttemptState(now, 0, null);
                     }
                     int count = current.failures() + 1;
                     return new AttemptState(
                             current.windowStarted(),
                             count,
-                            count >= MAX_ATTEMPTS ? now.plus(LOCK) : null);
+                            count >= properties.loginMaxAttempts()
+                                    ? now.plus(properties.loginLockDuration())
+                                    : null);
                 });
         evictIfNecessary();
     }
@@ -64,7 +60,7 @@ public final class AuthenticationAttemptGuard {
     }
 
     private void evictIfNecessary() {
-        if (attempts.size() > MAX_TRACKED_KEYS) {
+        if (attempts.size() > properties.loginMaxTrackedKeys()) {
             attempts.entrySet().stream()
                     .findAny()
                     .ifPresent(entry -> attempts.remove(entry.getKey(), entry.getValue()));

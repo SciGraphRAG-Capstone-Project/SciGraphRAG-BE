@@ -1,31 +1,25 @@
 package com.scigraphrag.core.modules.identity.security;
 
-import java.util.List;
+import com.scigraphrag.core.config.security.AuthPolicyProperties;
+import com.scigraphrag.core.config.security.CoreSecurityProperties;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration(proxyBeanMethods = false)
+@RequiredArgsConstructor
 public final class AuthCorsConfiguration implements WebMvcConfigurer {
-    private final List<String> allowedOrigins;
-
-    public AuthCorsConfiguration() {
-        this(List.of(System.getenv().getOrDefault("CORE_WEB_ORIGIN", "http://localhost:5173")));
-    }
-
-    AuthCorsConfiguration(List<String> allowedOrigins) {
-        if (allowedOrigins.isEmpty() || allowedOrigins.stream().anyMatch("*"::equals))
-            throw new IllegalArgumentException("Credentialed CORS requires explicit origins");
-        this.allowedOrigins = List.copyOf(allowedOrigins);
-    }
+    private final CoreSecurityProperties securityProperties;
+    private final AuthPolicyProperties policyProperties;
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         registry.addMapping("/api/v1/**")
-                .allowedOrigins(allowedOrigins.toArray(String[]::new))
+                .allowedOrigins(securityProperties.webOrigin())
                 .allowedMethods("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("Authorization", "Content-Type", "X-Correlation-Id")
                 .allowCredentials(true)
-                .maxAge(3600);
+                .maxAge(policyProperties.corsMaxAgeSeconds());
     }
 }

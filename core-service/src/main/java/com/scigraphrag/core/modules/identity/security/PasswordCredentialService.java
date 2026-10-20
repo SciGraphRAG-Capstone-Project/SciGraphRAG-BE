@@ -1,23 +1,16 @@
 package com.scigraphrag.core.modules.identity.security;
 
-import java.util.Objects;
-import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 /** Owns password hashing and comparison; raw passwords never cross this boundary. */
 @Service
+@RequiredArgsConstructor
 public final class PasswordCredentialService {
 
     private final PasswordEncoder passwordEncoder;
-
-    public PasswordCredentialService() {
-        this(Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8());
-    }
-
-    PasswordCredentialService(PasswordEncoder passwordEncoder) {
-        this.passwordEncoder = Objects.requireNonNull(passwordEncoder, "passwordEncoder");
-    }
+    private volatile String dummyHash;
 
     public String encode(CharSequence rawPassword) {
         requirePassword(rawPassword);
@@ -29,6 +22,17 @@ public final class PasswordCredentialService {
             return false;
         }
         return passwordEncoder.matches(rawPassword, encodedPassword);
+    }
+
+    String dummyHash() {
+        String cached = dummyHash;
+        if (cached != null) return cached;
+        synchronized (this) {
+            if (dummyHash == null) {
+                dummyHash = passwordEncoder.encode("dummy-password-for-timing-only");
+            }
+            return dummyHash;
+        }
     }
 
     private static void requirePassword(CharSequence rawPassword) {

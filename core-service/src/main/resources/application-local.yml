@@ -9,6 +9,45 @@ spring:
     driver-class-name: org.postgresql.Driver
   flyway:
     clean-disabled: true
+  mail:
+    host: ${CORE_EMAIL_HOST:127.0.0.1}
+    port: ${CORE_EMAIL_PORT:1025}
+
+core:
+  openapi:
+    origin: ${CORE_LOCAL_API_ORIGIN:http://127.0.0.1:8080}
+  security:
+    jwt-issuer: ${CORE_SECURITY_JWT_ISSUER:http://127.0.0.1:8080}
+    jwt-audience: ${CORE_SECURITY_JWT_AUDIENCE:scigraphrag-local}
+    jwt-public-key: local-ephemeral-key
+    jwt-private-key: local-ephemeral-key
+    refresh-token-pepper: ${CORE_SECURITY_REFRESH_TOKEN_PEPPER}
+    otp-pepper: ${CORE_SECURITY_OTP_PEPPER}
+    google-client-id: ${CORE_GOOGLE_CLIENT_ID}
+    google-jwks-uri: ${CORE_GOOGLE_JWKS_URI:https://www.googleapis.com/oauth2/v3/certs}
+    web-origin: ${CORE_WEB_ORIGIN:http://localhost:5173}
+  email:
+    host: ${CORE_EMAIL_HOST:127.0.0.1}
+    port: ${CORE_EMAIL_PORT:1025}
+    username: ""
+    password: ""
+    authentication-required: false
+    from: ${CORE_EMAIL_FROM:no-reply@scigraphrag.local}
+  auth:
+    refresh-cookie-secure: ${CORE_AUTH_REFRESH_COOKIE_SECURE:false}
 
 server:
   address: 127.0.0.1
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    display-request-duration: true
+    operations-sorter: method
+    persist-authorization: false
+    tags-sorter: alpha
+    try-it-out-enabled: true

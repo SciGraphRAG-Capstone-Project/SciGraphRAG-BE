@@ -1,0 +1,68 @@
+package com.scigraphrag.core.config.openapi;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles({"test", "local"})
+class OpenApiIT {
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES =
+            new PostgreSQLContainer<>("postgres:17.11-alpine3.24");
+
+    @LocalServerPort private int port;
+
+    @DynamicPropertySource
+    static void registerProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("core.security.refresh-token-pepper", () -> "openapi-test-refresh-pepper");
+        registry.add("core.security.otp-pepper", () -> "openapi-test-otp-pepper");
+        registry.add(
+                "core.security.google-client-id", () -> "openapi-test.apps.googleusercontent.com");
+        registry.add("springdoc.api-docs.enabled", () -> "true");
+        registry.add("springdoc.swagger-ui.enabled", () -> "true");
+    }
+
+    @Test
+    void servesGeneratedOpenApiAndSwaggerUiWithoutBearerAuthentication() throws Exception {
+        HttpClient client =
+                HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build();
+
+        HttpResponse<String> apiDocs = client.send(get("/v3/api-docs"), bodyHandler());
+        HttpResponse<String> swaggerUi = client.send(get("/swagger-ui.html"), bodyHandler());
+
+        assertThat(apiDocs.statusCode()).isEqualTo(200);
+        assertThat(apiDocs.headers().firstValue("content-type").orElseThrow())
+                .contains("application/json");
+        assertThat(apiDocs.body())
+                .contains("SciGraphRAG Core API", "bearerAuth", "/api/v1/auth/login");
+        assertThat(swaggerUi.statusCode()).isEqualTo(200);
+        assertThat(swaggerUi.body()).containsIgnoringCase("swagger");
+    }
+
+    private HttpRequest get(String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
+    }
+
+    private static HttpResponse.BodyHandler<String> bodyHandler() {
+        return HttpResponse.BodyHandlers.ofString();
+    }
+}

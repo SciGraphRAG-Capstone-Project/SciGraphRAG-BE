@@ -6,53 +6,62 @@ import com.scigraphrag.core.modules.identity.dto.request.GoogleLoginRequest;
 import com.scigraphrag.core.modules.identity.dto.request.LoginRequest;
 import com.scigraphrag.core.modules.identity.dto.request.RegisterRequest;
 import com.scigraphrag.core.modules.identity.dto.request.ResendOtpRequest;
+import com.scigraphrag.core.modules.identity.dto.response.OtpChallengeResponse;
 import com.scigraphrag.core.modules.identity.dto.response.TokenResponse;
-import com.scigraphrag.core.modules.identity.google.GoogleIdentityVerifier;
+import com.scigraphrag.core.modules.identity.dto.response.UserResponse;
 import com.scigraphrag.core.modules.identity.mapper.AuthMapper;
-import com.scigraphrag.core.modules.identity.security.TrustedOriginValidator;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
+import com.scigraphrag.core.modules.identity.service.AuthApplicationService.OtpChallenge;
+import com.scigraphrag.core.modules.identity.web.AuthCookieFactory;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@Profile("prod")
 @RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor
 public class AuthController {
     private final AuthApplicationService service;
-    private final TrustedOriginValidator origins;
-    private final GoogleIdentityVerifier google;
     private final AuthMapper mapper;
+    private final AuthCookieFactory cookies;
 
     @PostMapping("/register")
-    public ResponseEntity<ApiResponse<Void>> register(@Valid @RequestBody RegisterRequest request) {
-        service.register(request.email(), request.password(), request.displayName());
-        return ResponseEntity.accepted()
+    public ResponseEntity<ApiResponse<OtpChallengeResponse>> register(
+            @Valid @RequestBody RegisterRequest request) {
+        OtpChallenge challenge =
+                service.register(request.email(), request.password(), request.displayName());
+        return ResponseEntity.status(201)
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(ApiResponse.of(202, "Registration accepted", null));
+                .body(
+                        ApiResponse.of(
+                                201,
+                                "Verification challenge created",
+                                mapper.toOtpChallengeResponse(challenge)));
     }
 
     @PostMapping("/email-verifications/confirm")
-    public ResponseEntity<ApiResponse<Void>> confirm(
+    public ResponseEntity<ApiResponse<UserResponse>> confirm(
             @Valid @RequestBody ConfirmOtpRequest request) {
-        service.confirm(request.email(), request.otp());
+        UserResponse user = mapper.toUserResponse(service.confirm(request.email(), request.otp()));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(ApiResponse.of(200, "Email verified", null));
+                .body(ApiResponse.of(200, "Email verified", user));
     }
 
     @PostMapping("/email-verifications/resend")
-    public ResponseEntity<ApiResponse<Void>> resend(@Valid @RequestBody ResendOtpRequest request) {
-        service.resend(request.email());
-        return ResponseEntity.accepted()
+    public ResponseEntity<ApiResponse<OtpChallengeResponse>> resend(
+            @Valid @RequestBody ResendOtpRequest request) {
+        OtpChallenge challenge = service.resend(request.email());
+        return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                .body(ApiResponse.of(202, "Verification request accepted", null));
+                .body(
+                        ApiResponse.of(
+                                200,
+                                "Verification request accepted",
+                                mapper.toOtpChallengeResponse(challenge)));
     }
 
     @PostMapping("/login")
@@ -66,55 +75,34 @@ public class AuthController {
     @PostMapping("/google")
     public ResponseEntity<ApiResponse<TokenResponse>> google(
             @Valid @RequestBody GoogleLoginRequest request) {
-        return withCookie(service.google(google.verify(request.idToken())));
+        return withCookie(service.google(request.idToken()));
     }
 
     @PostMapping("/token/refresh")
     public ResponseEntity<ApiResponse<TokenResponse>> refresh(
-            @CookieValue(name = "__Host-scigraph-refresh", required = false) String token,
+            @CookieValue(name = "${core.auth.refresh-cookie-name}", required = false) String token,
             HttpServletRequest request) {
-        requireOrigin(request);
-        return withCookie(service.refresh(token));
+        return withCookie(service.refresh(token, request.getRemoteAddr()));
     }
 
     @PostMapping("/logout")
     public ResponseEntity<ApiResponse<Void>> logout(
-            @CookieValue(name = "__Host-scigraph-refresh", required = false) String token,
+            @CookieValue(name = "${core.auth.refresh-cookie-name}", required = false) String token,
             HttpServletRequest request) {
-        requireOrigin(request);
         service.logout(token);
-        return ResponseEntity.noContent()
-                .header(HttpHeaders.SET_COOKIE, serviceCookieClear())
-                .build();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, cookies.clear().toString())
+                .body(ApiResponse.of(200, "Logged out", null));
     }
 
     private ResponseEntity<ApiResponse<TokenResponse>> withCookie(
             AuthApplicationService.Session session) {
-        var access = session.access();
-        TokenResponse body = mapper.toTokenResponse(access);
+        TokenResponse body = mapper.toTokenResponse(session);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .header(HttpHeaders.PRAGMA, "no-cache")
-                .header(HttpHeaders.SET_COOKIE, session.refresh().cookie().toString())
+                .header(HttpHeaders.SET_COOKIE, cookies.create(session.refreshToken()).toString())
                 .body(ApiResponse.of(200, "Authenticated", body));
-    }
-
-    private String serviceCookieClear() {
-        return ResponseCookie.from("__Host-scigraph-refresh", "")
-                .httpOnly(true)
-                .secure(true)
-                .sameSite("Strict")
-                .path("/api/v1/auth")
-                .maxAge(0)
-                .build()
-                .toString();
-    }
-
-    private void requireOrigin(HttpServletRequest request) {
-        if (!origins.isTrusted(request.getHeader("Origin"), request.getHeader("Referer")))
-            throw new com.scigraphrag.core.common.exception.ApiException(
-                    org.springframework.http.HttpStatus.FORBIDDEN,
-                    com.scigraphrag.core.common.api.ErrorCode.CSRF_VALIDATION_FAILED,
-                    "Request origin is not trusted");
     }
 }

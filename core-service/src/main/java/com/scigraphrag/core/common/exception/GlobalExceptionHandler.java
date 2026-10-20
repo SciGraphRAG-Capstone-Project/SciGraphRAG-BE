@@ -4,11 +4,15 @@ import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.api.ErrorResponse;
 import com.scigraphrag.core.common.api.ValidationViolation;
 import com.scigraphrag.core.common.web.CorrelationIdFilter;
+import com.scigraphrag.core.modules.identity.google.GoogleIdentityVerifier;
+import com.scigraphrag.core.modules.identity.refresh.RefreshSessionService;
+import com.scigraphrag.core.modules.identity.security.CredentialAuthenticationException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -20,6 +24,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 @RestControllerAdvice
+@RequiredArgsConstructor
 public class GlobalExceptionHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
@@ -29,15 +34,26 @@ public class GlobalExceptionHandler {
 
     private final Clock clock;
 
-    public GlobalExceptionHandler(Clock clock) {
-        this.clock = clock;
-    }
-
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ErrorResponse> handleApiException(
             ApiException exception, HttpServletRequest request) {
         return response(
                 exception.status(), exception.errorCode(), exception.getMessage(), request, null);
+    }
+
+    @ExceptionHandler({
+        CredentialAuthenticationException.class,
+        GoogleIdentityVerifier.InvalidGoogleIdentityException.class,
+        RefreshSessionService.InvalidRefreshTokenException.class
+    })
+    ResponseEntity<ErrorResponse> handleInvalidCredential(
+            RuntimeException exception, HttpServletRequest request) {
+        return response(
+                HttpStatus.UNAUTHORIZED,
+                ErrorCode.INVALID_CREDENTIALS,
+                "Invalid credentials",
+                request,
+                null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

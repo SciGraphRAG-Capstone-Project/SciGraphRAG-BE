@@ -80,6 +80,11 @@ class TransactionalEventStoreIT {
         UUID messageId = UUID.randomUUID();
         assertThat(eventStore.claimInbox(messageId, "test.result", "worker", "hash")).isTrue();
         assertThat(eventStore.claimInbox(messageId, "test.result", "worker", "hash")).isFalse();
+        assertThatThrownBy(
+                        () ->
+                                eventStore.claimInbox(
+                                        messageId, "test.result", "worker", "different-hash"))
+                .hasMessage("Message identity conflicts with existing payload");
         eventStore.markInboxProcessed(messageId);
         assertThat(
                         jdbcTemplate.queryForObject(

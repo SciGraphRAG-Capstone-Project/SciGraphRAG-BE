@@ -1,6 +1,7 @@
 package com.scigraphrag.core.modules.billing.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.scigraphrag.core.modules.messaging.outbox.OutboxClaimService;
 import java.math.BigDecimal;
@@ -65,10 +66,16 @@ class WalletConcurrencyServiceIT {
 
         assertThat(walletConcurrencyService.reserveWallet(walletId, BigDecimal.valueOf(4), 0))
                 .isEqualTo(1);
-        assertThat(walletConcurrencyService.reserveWallet(walletId, BigDecimal.valueOf(4), 0))
-                .isEqualTo(0);
-        assertThat(walletConcurrencyService.reserveWallet(walletId, BigDecimal.valueOf(8), 1))
-                .isEqualTo(0);
+        assertThatThrownBy(
+                        () ->
+                                walletConcurrencyService.reserveWallet(
+                                        walletId, BigDecimal.valueOf(4), 0))
+                .hasMessage("Wallet reservation conflicted");
+        assertThatThrownBy(
+                        () ->
+                                walletConcurrencyService.reserveWallet(
+                                        walletId, BigDecimal.valueOf(8), 1))
+                .hasMessage("Wallet reservation conflicted");
         assertThat(
                         jdbcTemplate.queryForObject(
                                 "SELECT version FROM credit_wallets WHERE id = ?",

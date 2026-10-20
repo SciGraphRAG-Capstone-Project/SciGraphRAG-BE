@@ -1,5 +1,6 @@
 package com.scigraphrag.core.modules.identity.google;
 
+import static com.scigraphrag.core.support.SecurityTestProperties.authPolicy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -24,7 +25,8 @@ class GoogleIdentityVerifierTest {
         when(decoder.decode("signed-token"))
                 .thenReturn(
                         jwt("https://accounts.google.com", true, clock.instant().plusSeconds(60)));
-        GoogleIdentityVerifier verifier = new GoogleIdentityVerifier(decoder, "client-id", clock);
+        GoogleIdentityVerifier verifier =
+                new GoogleIdentityVerifier(decoder, "client-id", clock, authPolicy());
 
         assertThat(verifier.verify("signed-token").normalizedEmail())
                 .isEqualTo("user@example.test");
@@ -33,7 +35,8 @@ class GoogleIdentityVerifierTest {
     @Test
     void rejectsWrongAudienceIssuerExpiryOrUnverifiedEmail() {
         JwtDecoder decoder = mock(JwtDecoder.class);
-        GoogleIdentityVerifier verifier = new GoogleIdentityVerifier(decoder, "client-id", clock);
+        GoogleIdentityVerifier verifier =
+                new GoogleIdentityVerifier(decoder, "client-id", clock, authPolicy());
         when(decoder.decode("bad-audience"))
                 .thenReturn(
                         jwt(
@@ -54,7 +57,8 @@ class GoogleIdentityVerifierTest {
     @Test
     void rejectsMissingAndMalformedClaims() {
         JwtDecoder decoder = mock(JwtDecoder.class);
-        GoogleIdentityVerifier verifier = new GoogleIdentityVerifier(decoder, "client-id", clock);
+        GoogleIdentityVerifier verifier =
+                new GoogleIdentityVerifier(decoder, "client-id", clock, authPolicy());
         when(decoder.decode("null-issuer"))
                 .thenReturn(jwt(null, true, clock.instant().plusSeconds(60)));
         when(decoder.decode("expired"))

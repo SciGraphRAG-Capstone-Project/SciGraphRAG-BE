@@ -1,14 +1,17 @@
 package com.scigraphrag.core.modules.identity.security;
 
+import static com.scigraphrag.core.support.SecurityTestProperties.authPolicy;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 
 class PasswordCredentialServiceTest {
 
-    private final PasswordCredentialService service = new PasswordCredentialService();
+    private final PasswordCredentialService service =
+            new PasswordCredentialService(Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8());
 
     @Test
     void encodesWithAdaptiveHashAndNeverMatchesDifferentPassword() {
@@ -28,7 +31,9 @@ class PasswordCredentialServiceTest {
     @Test
     void missingIdentityAndWrongPasswordShareGenericFailure() {
         LocalCredentialAuthenticator authenticator =
-                new LocalCredentialAuthenticator(service, new AuthenticationAttemptGuard());
+                new LocalCredentialAuthenticator(
+                        service,
+                        new AuthenticationAttemptGuard(java.time.Clock.systemUTC(), authPolicy()));
         String hash = service.encode("correct horse battery staple");
 
         assertThatThrownBy(
@@ -65,7 +70,9 @@ class PasswordCredentialServiceTest {
     @Test
     void authenticatesKnownSubject() {
         LocalCredentialAuthenticator authenticator =
-                new LocalCredentialAuthenticator(service, new AuthenticationAttemptGuard());
+                new LocalCredentialAuthenticator(
+                        service,
+                        new AuthenticationAttemptGuard(java.time.Clock.systemUTC(), authPolicy()));
         String hash = service.encode("correct horse battery staple");
         String subject =
                 authenticator.authenticate(

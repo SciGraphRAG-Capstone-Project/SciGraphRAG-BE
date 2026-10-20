@@ -1,7 +1,7 @@
 package com.scigraphrag.core.modules.identity.google;
 
+import com.scigraphrag.core.config.security.AuthPolicyProperties;
 import java.time.Clock;
-import java.util.List;
 import java.util.Objects;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -10,21 +10,28 @@ import org.springframework.security.oauth2.jwt.JwtException;
 /** Validates Google identity tokens through a signature-verifying decoder and strict claims. */
 public final class GoogleIdentityVerifier {
 
-    private static final List<String> TRUSTED_ISSUERS =
-            List.of("https://accounts.google.com", "accounts.google.com");
-
     private final JwtDecoder decoder;
     private final String audience;
     private final Clock clock;
+    private final AuthPolicyProperties policyProperties;
 
-    public GoogleIdentityVerifier(JwtDecoder decoder, GoogleIdentityProperties properties) {
-        this(decoder, properties.clientId(), Clock.systemUTC());
+    public GoogleIdentityVerifier(
+            JwtDecoder decoder,
+            GoogleIdentityProperties properties,
+            Clock clock,
+            AuthPolicyProperties policyProperties) {
+        this(decoder, properties.clientId(), clock, policyProperties);
     }
 
-    GoogleIdentityVerifier(JwtDecoder decoder, String audience, Clock clock) {
+    GoogleIdentityVerifier(
+            JwtDecoder decoder,
+            String audience,
+            Clock clock,
+            AuthPolicyProperties policyProperties) {
         this.decoder = Objects.requireNonNull(decoder, "decoder");
         this.audience = Objects.requireNonNull(audience, "audience");
         this.clock = clock;
+        this.policyProperties = policyProperties;
     }
 
     public VerifiedGoogleIdentity verify(String rawIdToken) {
@@ -33,7 +40,9 @@ public final class GoogleIdentityVerifier {
         }
         try {
             Jwt jwt = decoder.decode(rawIdToken);
-            if (!TRUSTED_ISSUERS.contains(jwt.getIssuer() == null ? "" : jwt.getIssuer().toString())
+            if (!policyProperties
+                            .googleTrustedIssuers()
+                            .contains(jwt.getIssuer() == null ? "" : jwt.getIssuer().toString())
                     || !jwt.getAudience().contains(audience)
                     || jwt.getSubject() == null
                     || jwt.getExpiresAt() == null

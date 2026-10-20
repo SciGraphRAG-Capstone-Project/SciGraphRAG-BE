@@ -1,90 +1,110 @@
 package com.scigraphrag.core.modules.identity.controller;
 
+import static com.scigraphrag.core.support.SecurityTestProperties.authPolicy;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
-import com.scigraphrag.core.modules.identity.dto.request.ConfirmOtpRequest;
-import com.scigraphrag.core.modules.identity.dto.request.GoogleLoginRequest;
-import com.scigraphrag.core.modules.identity.dto.request.LoginRequest;
-import com.scigraphrag.core.modules.identity.dto.request.RegisterRequest;
-import com.scigraphrag.core.modules.identity.dto.request.ResendOtpRequest;
-import com.scigraphrag.core.modules.identity.dto.response.TokenResponse;
-import com.scigraphrag.core.modules.identity.google.GoogleIdentityVerifier;
-import com.scigraphrag.core.modules.identity.jwt.AccessTokenIssuer;
+import com.scigraphrag.core.modules.identity.dto.request.*;
+import com.scigraphrag.core.modules.identity.dto.response.*;
 import com.scigraphrag.core.modules.identity.mapper.AuthMapper;
-import com.scigraphrag.core.modules.identity.refresh.RefreshTokenService;
-import com.scigraphrag.core.modules.identity.security.TrustedOriginValidator;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
+import com.scigraphrag.core.modules.identity.web.AuthCookieFactory;
 import java.time.Instant;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.ResponseCookie;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 class AuthControllerTest {
     private AuthApplicationService service;
-    private GoogleIdentityVerifier google;
     private AuthMapper mapper;
+    private AuthCookieFactory cookies;
     private AuthController controller;
     private AuthApplicationService.Session session;
+    private AuthApplicationService.AuthenticatedUser user;
+    private final Instant now = Instant.parse("2026-10-20T00:00:00Z");
 
     @BeforeEach
     void setUp() {
         service = mock(AuthApplicationService.class);
-        google = mock(GoogleIdentityVerifier.class);
         mapper = mock(AuthMapper.class);
-        controller = new AuthController(service, new TrustedOriginValidator(), google, mapper);
-        AccessTokenIssuer.IssuedAccessToken access =
-                new AccessTokenIssuer.IssuedAccessToken(
-                        "access", Instant.now().plusSeconds(600), 600);
-        RefreshTokenService.IssuedRefreshToken refresh =
-                new RefreshTokenService.IssuedRefreshToken(
-                        "opaque",
-                        "digest",
-                        Instant.now().plusSeconds(1000),
-                        ResponseCookie.from("__Host-scigraph-refresh", "opaque")
-                                .httpOnly(true)
-                                .secure(true)
-                                .sameSite("Strict")
-                                .path("/api/v1/auth")
-                                .build());
-        session = new AuthApplicationService.Session(access, refresh);
+        cookies = new AuthCookieFactory(authPolicy());
+        controller = new AuthController(service, mapper, cookies);
+        user =
+                new AuthApplicationService.AuthenticatedUser(
+                        UUID.randomUUID(),
+                        "a@example.com",
+                        "A",
+                        "RESEARCHER",
+                        "ACTIVE",
+                        0,
+                        now,
+                        now);
+        session =
+                new AuthApplicationService.Session(
+                        "access", 600, "opaque", now.plusSeconds(1000), user);
     }
 
     @Test
-    void exposesAllAuthResponsesWithoutRefreshTokenInJson() throws Exception {
+    void matchesApprovedAuthContractAndNeverReturnsRefreshTokenInJson() {
+        var challenge =
+                new AuthApplicationService.OtpChallenge(
+                        UUID.randomUUID(),
+                        "a***@example.com",
+                        "REGISTER",
+                        now.plusSeconds(600),
+                        now.plusSeconds(60));
+        when(service.register(any(), any(), any())).thenReturn(challenge);
+        when(service.confirm(any(), any())).thenReturn(user);
+        when(service.resend(any())).thenReturn(challenge);
         when(service.login(any(), any(), any())).thenReturn(session);
-        when(service.google(any())).thenReturn(session);
-        when(service.refresh(any())).thenReturn(session);
-        when(google.verify("id-token"))
+        when(service.google("id-token")).thenReturn(session);
+        when(service.refresh(any(), any())).thenReturn(session);
+        OtpChallengeResponse challengeResponse =
+                new OtpChallengeResponse(
+                        challenge.id(),
+                        challenge.emailMasked(),
+                        "REGISTER",
+                        challenge.expiresAt(),
+                        challenge.resendAvailableAt());
+        when(mapper.toOtpChallengeResponse(challenge)).thenReturn(challengeResponse);
+        UserResponse userResponse =
+                new UserResponse(
+                        user.id(),
+                        user.email(),
+                        user.displayName(),
+                        user.role(),
+                        user.status(),
+                        now,
+                        now);
+        when(mapper.toUserResponse(user)).thenReturn(userResponse);
+        when(mapper.toTokenResponse(session))
                 .thenReturn(
-                        new GoogleIdentityVerifier.VerifiedGoogleIdentity("sub", "a@example.com"));
-        when(mapper.toTokenResponse(any())).thenReturn(new TokenResponse("access", 600));
+                        new TokenResponse(
+                                "Bearer", "access", 600, now.plusSeconds(1000), userResponse));
 
         assertThat(
                         controller
-                                .register(
-                                        new RegisterRequest("a@example.com", "long-password", "A"))
+                                .register(new RegisterRequest("a@example.com", "password", "A"))
                                 .getStatusCode()
                                 .value())
-                .isEqualTo(202);
+                .isEqualTo(201);
         assertThat(
                         controller
                                 .confirm(new ConfirmOtpRequest("a@example.com", "123456"))
-                                .getStatusCode()
-                                .value())
-                .isEqualTo(200);
+                                .getBody()
+                                .data())
+                .isEqualTo(userResponse);
         assertThat(controller.resend(new ResendOtpRequest("a@example.com")).getStatusCode().value())
-                .isEqualTo(202);
+                .isEqualTo(200);
         assertThat(
                         controller
                                 .login(
-                                        new LoginRequest("a@example.com", "long-password"),
+                                        new LoginRequest("a@example.com", "password"),
                                         new MockHttpServletRequest())
                                 .getHeaders()
                                 .getFirst("Set-Cookie"))
-                .contains("HttpOnly", "Secure", "SameSite=Strict");
+                .contains("scigraphrag_refresh", "HttpOnly", "Secure", "SameSite=Strict");
         assertThat(
                         controller
                                 .google(new GoogleLoginRequest("id-token"))
@@ -92,20 +112,12 @@ class AuthControllerTest {
                                 .data()
                                 .accessToken())
                 .isEqualTo("access");
+
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.addHeader("Origin", "http://localhost:5173");
         assertThat(controller.refresh("opaque", request).getHeaders().getFirst("Cache-Control"))
                 .isEqualTo("no-store");
-        assertThat(controller.logout("opaque", request).getStatusCode().value()).isEqualTo(204);
+        assertThat(controller.logout("opaque", request).getStatusCode().value()).isEqualTo(200);
         verify(service).logout("opaque");
-    }
-
-    @Test
-    void rejectsRefreshAndLogoutWithoutTrustedOrigin() {
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        assertThatThrownBy(() -> controller.refresh("opaque", request))
-                .hasMessage("Request origin is not trusted");
-        assertThatThrownBy(() -> controller.logout("opaque", request))
-                .hasMessage("Request origin is not trusted");
+        verify(service).google("id-token");
     }
 }

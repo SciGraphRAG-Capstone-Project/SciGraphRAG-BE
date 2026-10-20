@@ -1,25 +1,27 @@
 package com.scigraphrag.core.modules.identity.security;
 
+import com.scigraphrag.core.config.openapi.LocalDocumentationOrigin;
+import com.scigraphrag.core.config.security.CoreSecurityProperties;
 import java.net.URI;
-import java.util.Set;
+import java.util.Optional;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 @Component
+@RequiredArgsConstructor
 public final class TrustedOriginValidator {
-    private final Set<String> trustedOrigins;
-
-    public TrustedOriginValidator() {
-        this(Set.of(System.getenv().getOrDefault("CORE_WEB_ORIGIN", "http://localhost:5173")));
-    }
-
-    TrustedOriginValidator(Set<String> trustedOrigins) {
-        this.trustedOrigins = Set.copyOf(trustedOrigins);
-    }
+    private final CoreSecurityProperties properties;
+    private final Optional<LocalDocumentationOrigin> localDocumentationOrigin;
 
     public boolean isTrusted(String origin, String referer) {
         String candidate =
                 origin != null && !origin.isBlank() ? origin : originFromReferer(referer);
-        return candidate != null && trustedOrigins.contains(candidate);
+        return candidate != null
+                && (properties.webOrigin().equals(candidate)
+                        || localDocumentationOrigin
+                                .map(LocalDocumentationOrigin::value)
+                                .filter(candidate::equals)
+                                .isPresent());
     }
 
     private static String originFromReferer(String referer) {

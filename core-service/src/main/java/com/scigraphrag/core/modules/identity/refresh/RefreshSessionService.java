@@ -1,102 +1,112 @@
 package com.scigraphrag.core.modules.identity.refresh;
 
-import java.time.Clock;
+import com.scigraphrag.core.modules.identity.entity.AuthSessionEntity;
+import com.scigraphrag.core.modules.identity.entity.UserEntity;
+import com.scigraphrag.core.modules.identity.repository.AuthSessionJpaRepository;
+import com.scigraphrag.core.modules.identity.repository.UserJpaRepository;
+import com.scigraphrag.core.modules.identity.security.AuthenticationAttemptGuard;
 import java.time.Instant;
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-/** Maintains refresh rotation lineage and fails closed on replay. */
+/** Maintains durable refresh rotation lineage and fails closed on replay. */
 @Service
-public final class RefreshSessionService {
-
+@RequiredArgsConstructor
+public class RefreshSessionService {
     private final RefreshTokenService tokens;
-    private final Clock clock;
-    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
+    private final AuthSessionJpaRepository sessions;
+    private final UserJpaRepository users;
+    private final AuthenticationAttemptGuard attempts;
 
-    @Autowired
-    public RefreshSessionService(RefreshTokenService tokens) {
-        this(tokens, Clock.systemUTC());
-    }
-
-    RefreshSessionService(RefreshTokenService tokens, Clock clock) {
-        this.tokens = tokens;
-        this.clock = clock;
-    }
-
-    public RefreshTokenService.IssuedRefreshToken start(UUID userId, Instant now) {
+    @Transactional
+    public RefreshTokenService.IssuedRefreshToken start(
+            UUID userId, String deviceInfo, Instant now) {
         RefreshTokenService.IssuedRefreshToken issued = tokens.issue(now);
-        sessions.put(
-                issued.digest(),
-                new Session(userId, UUID.randomUUID(), issued.expiresAt(), false, false));
+        UUID sessionId = UUID.randomUUID();
+        UserEntity user = users.getReferenceById(userId);
+        sessions.save(
+                new AuthSessionEntity(
+                        sessionId,
+                        user,
+                        issued.digest(),
+                        issued.expiresAt(),
+                        sessionId,
+                        null,
+                        boundedDeviceInfo(deviceInfo),
+                        now));
         return issued;
     }
 
-    public RefreshTokenService.IssuedRefreshToken rotate(String rawToken, Instant now) {
-        String digest = tokens.digest(rawToken);
-        Session current = sessions.get(digest);
-        if (current == null
-                || current.revoked()
-                || current.used()
-                || !current.expiresAt().isAfter(now)) {
-            if (current != null) revokeFamily(current.family());
+    @Transactional(noRollbackFor = InvalidRefreshTokenException.class)
+    public Rotation rotate(String rawToken, String deviceInfo, Instant now) {
+        String attemptIdentity = "refresh";
+        if (!attempts.allow(attemptIdentity, deviceInfo)) {
+            attempts.recordFailure(attemptIdentity, deviceInfo);
             throw new InvalidRefreshTokenException();
         }
-        sessions.put(
-                digest,
-                new Session(current.userId(), current.family(), current.expiresAt(), true, false));
-        RefreshTokenService.IssuedRefreshToken replacement = tokens.issue(now);
-        sessions.put(
-                replacement.digest(),
-                new Session(
-                        current.userId(), current.family(), replacement.expiresAt(), false, false));
-        return replacement;
-    }
+        try {
+            String digest = digest(rawToken);
+            AuthSessionEntity current =
+                    sessions.findByDigestForUpdate(digest)
+                            .orElseThrow(InvalidRefreshTokenException::new);
+            if (current.getRevokedAt() != null
+                    || current.getUsedAt() != null
+                    || !current.getExpiresAt().isAfter(now)) {
+                sessions.revokeFamily(current.getFamilyId(), now);
+                throw new InvalidRefreshTokenException();
+            }
 
-    public UUID userId(String rawToken) {
-        Session session = sessions.get(tokens.digest(rawToken));
-        if (session == null || session.revoked()) throw new InvalidRefreshTokenException();
-        return session.userId();
-    }
-
-    public void logout(String rawToken) {
-        String digest = tokens.digest(rawToken);
-        Session session = sessions.get(digest);
-        if (session != null) {
-            revokeFamily(session.family());
+            RefreshTokenService.IssuedRefreshToken issued = tokens.issue(now);
+            UUID replacementId = UUID.randomUUID();
+            current.rotateTo(replacementId, now);
+            sessions.save(
+                    new AuthSessionEntity(
+                            replacementId,
+                            current.getUser(),
+                            issued.digest(),
+                            issued.expiresAt(),
+                            current.getFamilyId(),
+                            current.getId(),
+                            boundedDeviceInfo(deviceInfo),
+                            now));
+            attempts.recordSuccess(attemptIdentity, deviceInfo);
+            return new Rotation(current.getUser().getId(), issued);
+        } catch (InvalidRefreshTokenException exception) {
+            attempts.recordFailure(attemptIdentity, deviceInfo);
+            throw exception;
         }
     }
 
-    public void revokeUser(UUID userId) {
-        sessions.replaceAll(
-                (digest, session) ->
-                        session.userId().equals(userId)
-                                ? new Session(
-                                        session.userId(),
-                                        session.family(),
-                                        session.expiresAt(),
-                                        session.used(),
-                                        true)
-                                : session);
+    @Transactional
+    public void logout(String rawToken, Instant now) {
+        AuthSessionEntity current =
+                sessions.findByDigestForUpdate(digest(rawToken))
+                        .orElseThrow(InvalidRefreshTokenException::new);
+        sessions.revokeFamily(current.getFamilyId(), now);
     }
 
-    private void revokeFamily(UUID family) {
-        sessions.replaceAll(
-                (digest, session) ->
-                        session.family().equals(family)
-                                ? new Session(
-                                        session.userId(),
-                                        session.family(),
-                                        session.expiresAt(),
-                                        session.used(),
-                                        true)
-                                : session);
+    @Transactional
+    public void revokeUser(UUID userId, Instant now) {
+        sessions.revokeUser(userId, now);
     }
 
-    private record Session(
-            UUID userId, UUID family, Instant expiresAt, boolean used, boolean revoked) {}
+    private String digest(String rawToken) {
+        try {
+            return tokens.digest(rawToken);
+        } catch (IllegalArgumentException exception) {
+            throw new InvalidRefreshTokenException();
+        }
+    }
+
+    private static String boundedDeviceInfo(String value) {
+        if (value == null || value.isBlank()) return null;
+        String trimmed = value.trim();
+        return trimmed.length() <= 500 ? trimmed : trimmed.substring(0, 500);
+    }
+
+    public record Rotation(UUID userId, RefreshTokenService.IssuedRefreshToken refreshToken) {}
 
     public static final class InvalidRefreshTokenException extends RuntimeException {
         public InvalidRefreshTokenException() {
