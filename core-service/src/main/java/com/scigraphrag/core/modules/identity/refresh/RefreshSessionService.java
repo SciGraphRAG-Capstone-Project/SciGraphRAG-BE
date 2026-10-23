@@ -27,7 +27,7 @@ public class RefreshSessionService {
         UUID sessionId = UUID.randomUUID();
         UserEntity user = users.getReferenceById(userId);
         sessions.save(
-                new AuthSessionEntity(
+                AuthSessionEntity.create(
                         sessionId,
                         user,
                         issued.digest(),
@@ -62,7 +62,7 @@ public class RefreshSessionService {
             UUID replacementId = UUID.randomUUID();
             current.rotateTo(replacementId, now);
             sessions.save(
-                    new AuthSessionEntity(
+                    AuthSessionEntity.create(
                             replacementId,
                             current.getUser(),
                             issued.digest(),

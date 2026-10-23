@@ -37,7 +37,7 @@ class RefreshSessionServiceTest {
         when(attempts.allow(any(), any())).thenReturn(true);
         service = new RefreshSessionService(tokens, sessions, users, attempts);
         user =
-                new UserEntity(
+                UserEntity.create(
                         UUID.randomUUID(),
                         "a@example.com",
                         "A",
@@ -55,7 +55,7 @@ class RefreshSessionServiceTest {
         UUID currentId = UUID.randomUUID();
         UUID familyId = UUID.randomUUID();
         AuthSessionEntity current =
-                new AuthSessionEntity(
+                AuthSessionEntity.create(
                         currentId,
                         user,
                         tokens.digest("raw"),
@@ -82,7 +82,7 @@ class RefreshSessionServiceTest {
     void reuseRevokesFamilyAndUnknownCredentialFailsClosed() {
         UUID familyId = UUID.randomUUID();
         AuthSessionEntity used =
-                new AuthSessionEntity(
+                AuthSessionEntity.create(
                         UUID.randomUUID(),
                         user,
                         tokens.digest("used"),

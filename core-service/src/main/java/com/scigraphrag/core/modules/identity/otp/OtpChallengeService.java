@@ -39,7 +39,7 @@ public final class OtpChallengeService {
         Instant expiresAt = now.plus(policyProperties.otpLifetime());
         Instant resendAt = now.plus(policyProperties.otpResendCooldown());
         store.replace(
-                new EmailVerificationOtpEntity(
+                EmailVerificationOtpEntity.create(
                         id,
                         email,
                         purpose,

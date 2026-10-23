@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -18,6 +19,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "email_verification_otps")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class EmailVerificationOtpEntity {
 
     @Id private UUID id;
@@ -54,7 +56,7 @@ public class EmailVerificationOtpEntity {
     @Column(name = "resend_available_at", nullable = false)
     private Instant resendAvailableAt;
 
-    public EmailVerificationOtpEntity(
+    public static EmailVerificationOtpEntity create(
             UUID id,
             String normalizedEmail,
             OtpPurpose purpose,
@@ -63,15 +65,18 @@ public class EmailVerificationOtpEntity {
             int maxAttempts,
             Instant createdAt,
             Instant resendAvailableAt) {
-        this.id = id;
-        this.normalizedEmail = normalizedEmail;
-        this.purpose = purpose;
-        this.otpHash = otpHash;
-        this.status = OtpStatus.PENDING;
-        this.expiresAt = expiresAt;
-        this.maxAttempts = maxAttempts;
-        this.createdAt = createdAt;
-        this.resendAvailableAt = resendAvailableAt;
+        return new EmailVerificationOtpEntity(
+                id,
+                normalizedEmail,
+                purpose,
+                otpHash,
+                OtpStatus.PENDING,
+                expiresAt,
+                0,
+                maxAttempts,
+                createdAt,
+                null,
+                resendAvailableAt);
     }
 
     public void expire() {

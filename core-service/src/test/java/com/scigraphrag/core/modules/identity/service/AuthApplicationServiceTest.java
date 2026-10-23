@@ -69,7 +69,7 @@ class AuthApplicationServiceTest {
                         authPolicy(),
                         Clock.fixed(now, ZoneOffset.UTC));
         userEntity =
-                new UserEntity(
+                UserEntity.create(
                         UUID.randomUUID(),
                         "a@example.com",
                         "A",
@@ -126,7 +126,7 @@ class AuthApplicationServiceTest {
         verify(refreshSessions).logout(eq("raw"), any());
 
         UserEntity locked =
-                new UserEntity(
+                UserEntity.create(
                         user.id(),
                         user.email(),
                         user.displayName(),

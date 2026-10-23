@@ -16,6 +16,17 @@ public class TransactionalEventStore {
 
     private final JdbcTemplate jdbcTemplate;
 
+    public void append(UUID eventId, UUID aggregateId, String eventType, String payloadJson) {
+        jdbcTemplate.update(
+                "INSERT INTO outbox_events (id, event_id, aggregate_id, event_type, schema_version, payload_json, status, created_at) VALUES (?, ?, ?, ?, 1, ?::jsonb, 'PENDING', ?) ON CONFLICT (event_id) DO NOTHING",
+                UUID.randomUUID(),
+                eventId,
+                aggregateId,
+                eventType,
+                payloadJson,
+                OffsetDateTime.now());
+    }
+
     @Transactional
     public void appendAuditAndOutbox(
             UUID auditId,

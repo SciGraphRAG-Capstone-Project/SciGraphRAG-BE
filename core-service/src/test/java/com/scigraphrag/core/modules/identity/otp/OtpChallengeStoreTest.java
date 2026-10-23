@@ -79,7 +79,7 @@ class OtpChallengeStoreTest {
     }
 
     private static EmailVerificationOtpEntity challenge(Instant expiresAt) {
-        return new EmailVerificationOtpEntity(
+        return EmailVerificationOtpEntity.create(
                 UUID.randomUUID(),
                 expiresAt.equals(NOW) ? "b@example.com" : "a@example.com",
                 OtpPurpose.REGISTRATION,

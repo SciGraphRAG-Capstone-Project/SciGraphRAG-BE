@@ -13,6 +13,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -20,6 +21,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "auth_identities")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor
 public class AuthIdentityEntity {
 
     @Id private UUID id;
@@ -40,19 +42,4 @@ public class AuthIdentityEntity {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
-
-    public AuthIdentityEntity(
-            UUID id,
-            UserEntity user,
-            AuthProvider provider,
-            String providerSubject,
-            String passwordHash,
-            Instant createdAt) {
-        this.id = id;
-        this.user = user;
-        this.provider = provider;
-        this.providerSubject = providerSubject;
-        this.passwordHash = passwordHash;
-        this.createdAt = createdAt;
-    }
 }

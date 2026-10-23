@@ -100,6 +100,22 @@ class CoreArchitectureTest {
         rule.check(CORE_CLASSES);
     }
 
+    @Test
+    void projectAuthorizationDoesNotDependOnSystemAdministratorRole() {
+        ArchRule rule =
+                noClasses()
+                        .that()
+                        .resideInAPackage("..modules.project..")
+                        .should()
+                        .dependOnClassesThat()
+                        .haveFullyQualifiedName(
+                                "com.scigraphrag.core.modules.identity.enums.UserSystemRole")
+                        .because(
+                                "ADMIN is a system-operation role and must never bypass Project membership or effective permission");
+
+        rule.check(CORE_CLASSES);
+    }
+
     private static ArchCondition<JavaClass> haveFieldsAnnotatedForInjection() {
         return new ArchCondition<>("have fields annotated for injection") {
             @Override

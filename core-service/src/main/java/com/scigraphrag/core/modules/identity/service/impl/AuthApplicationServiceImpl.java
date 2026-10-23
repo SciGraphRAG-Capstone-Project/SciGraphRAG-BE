@@ -55,7 +55,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
         Instant now = clock.instant();
         UserEntity user =
                 users.save(
-                        new UserEntity(
+                        UserEntity.create(
                                 UUID.randomUUID(),
                                 normalized,
                                 displayName.trim(),
@@ -124,7 +124,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
             Instant now = clock.instant();
             user =
                     users.save(
-                            new UserEntity(
+                            UserEntity.create(
                                     UUID.randomUUID(),
                                     identity.normalizedEmail(),
                                     identity.normalizedEmail(),

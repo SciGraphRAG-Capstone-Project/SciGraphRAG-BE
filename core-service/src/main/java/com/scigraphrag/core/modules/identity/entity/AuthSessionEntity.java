@@ -10,6 +10,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -17,6 +18,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "auth_sessions")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class AuthSessionEntity {
 
     @Id private UUID id;
@@ -52,7 +54,7 @@ public class AuthSessionEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    public AuthSessionEntity(
+    public static AuthSessionEntity create(
             UUID id,
             UserEntity user,
             String refreshTokenHash,
@@ -61,14 +63,18 @@ public class AuthSessionEntity {
             UUID parentSessionId,
             String deviceInfo,
             Instant createdAt) {
-        this.id = id;
-        this.user = user;
-        this.refreshTokenHash = refreshTokenHash;
-        this.expiresAt = expiresAt;
-        this.familyId = familyId;
-        this.parentSessionId = parentSessionId;
-        this.deviceInfo = deviceInfo;
-        this.createdAt = createdAt;
+        return new AuthSessionEntity(
+                id,
+                user,
+                refreshTokenHash,
+                expiresAt,
+                null,
+                familyId,
+                parentSessionId,
+                null,
+                null,
+                deviceInfo,
+                createdAt);
     }
 
     public void revoke(Instant now) {

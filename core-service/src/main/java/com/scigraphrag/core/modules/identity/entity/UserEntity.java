@@ -11,6 +11,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -18,6 +19,7 @@ import lombok.NoArgsConstructor;
 @Table(name = "users")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor(access = AccessLevel.PRIVATE)
 public class UserEntity {
 
     @Id private UUID id;
@@ -45,21 +47,15 @@ public class UserEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
-    public UserEntity(
+    public static UserEntity create(
             UUID id,
             String normalizedEmail,
             String displayName,
             UserSystemRole systemRole,
             UserStatus status,
             Instant createdAt) {
-        this.id = id;
-        this.normalizedEmail = normalizedEmail;
-        this.displayName = displayName;
-        this.systemRole = systemRole;
-        this.status = status;
-        this.tokenVersion = 0;
-        this.createdAt = createdAt;
-        this.updatedAt = createdAt;
+        return new UserEntity(
+                id, normalizedEmail, displayName, systemRole, status, 0, createdAt, createdAt);
     }
 
     public void activate(Instant now) {

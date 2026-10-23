@@ -28,6 +28,15 @@ springdoc:
     enabled: false
 
 core:
+  payment:
+    payos:
+      base-url: ${CORE_PAYOS_BASE_URL:https://api-merchant.payos.vn}
+      client-id: ${CORE_PAYOS_CLIENT_ID}
+      api-key: ${CORE_PAYOS_API_KEY}
+      checksum-key: ${CORE_PAYOS_CHECKSUM_KEY}
+  project:
+    invitation:
+      token-pepper: ${CORE_PROJECT_INVITATION_TOKEN_PEPPER}
   security:
     jwt-issuer: ${CORE_SECURITY_JWT_ISSUER}
     jwt-audience: ${CORE_SECURITY_JWT_AUDIENCE}
