@@ -40,7 +40,7 @@ public class MemberServiceImpl implements MemberService {
     @Override
     @Transactional(readOnly = true)
     public MemberPage list(UUID actorUserId, UUID projectId, int page, int size) {
-        requirePermission(actorUserId, projectId, "PROJECT_MEMBER_VIEW");
+        requirePermission(actorUserId, projectId, "PROJECT_VIEW");
         Page<ProjectMemberEntity> result =
                 members.findAllByProjectId(
                         projectId,
@@ -63,7 +63,7 @@ public class MemberServiceImpl implements MemberService {
     @Transactional(readOnly = true)
     public List<ProjectPermissionService.PermissionDefinitionView> permissionCatalog(
             UUID actorUserId, UUID projectId) {
-        requirePermission(actorUserId, projectId, "PROJECT_MEMBER_VIEW");
+        requirePermission(actorUserId, projectId, "PROJECT_VIEW");
         return permissions.catalog();
     }
 
@@ -71,7 +71,7 @@ public class MemberServiceImpl implements MemberService {
     @Transactional
     public MemberView changeRole(
             UUID actorUserId, UUID projectId, UUID memberId, ProjectRole newRole) {
-        ProjectMemberEntity owner = requireOwner(actorUserId, projectId);
+        ProjectMemberEntity owner = requireOwner(actorUserId, projectId, false);
         ProjectMemberEntity target = requireMutableMember(projectId, memberId);
         requireInvitableRole(newRole);
         if (target.getRole() == newRole) return view(target);
@@ -94,7 +94,7 @@ public class MemberServiceImpl implements MemberService {
             UUID projectId,
             UUID memberId,
             List<ProjectPermissionService.OverrideDraft> requested) {
-        ProjectMemberEntity owner = requireOwner(actorUserId, projectId);
+        ProjectMemberEntity owner = requireOwner(actorUserId, projectId, false);
         ProjectMemberEntity target = requireMutableMember(projectId, memberId);
         Instant now = clock.instant();
         permissions.replaceOverrides(target.getId(), owner.getId(), requested, now);
@@ -112,7 +112,7 @@ public class MemberServiceImpl implements MemberService {
     @Override
     @Transactional
     public void remove(UUID actorUserId, UUID projectId, UUID memberId) {
-        ProjectMemberEntity owner = requireOwner(actorUserId, projectId);
+        ProjectMemberEntity owner = requireOwner(actorUserId, projectId, true);
         ProjectMemberEntity target = requireMutableMember(projectId, memberId);
         target.remove(clock.instant());
         audit.record(
@@ -125,13 +125,21 @@ public class MemberServiceImpl implements MemberService {
                 null);
     }
 
-    private ProjectMemberEntity requireOwner(UUID actorUserId, UUID projectId) {
-        if (projects.findByIdAndStatus(projectId, ProjectStatus.ACTIVE).isEmpty()) {
-            throw notFound("Active Project was not found");
+    private ProjectMemberEntity requireOwner(
+            UUID actorUserId, UUID projectId, boolean allowArchived) {
+        if (projects.findById(projectId)
+                .filter(
+                        project ->
+                                project.getStatus() == ProjectStatus.DRAFT
+                                        || project.getStatus() == ProjectStatus.ACTIVE
+                                        || (allowArchived
+                                                && project.getStatus() == ProjectStatus.ARCHIVED))
+                .isEmpty()) {
+            throw notFound("Project in a valid membership-management state was not found");
         }
         ProjectMemberEntity member = requireActiveMembership(actorUserId, projectId);
         if (member.getRole() != ProjectRole.OWNER
-                || !permissions.allows(member.getId(), member.getRole(), "PROJECT_MEMBER_MANAGE")) {
+                || !permissions.allows(member.getId(), member.getRole(), "MEMBER_MANAGE")) {
             throw forbidden("Project Owner permission is required");
         }
         return member;

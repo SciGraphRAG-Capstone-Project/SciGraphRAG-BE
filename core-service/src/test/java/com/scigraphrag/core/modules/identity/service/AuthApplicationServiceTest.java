@@ -90,7 +90,7 @@ class AuthApplicationServiceTest {
         when(passwords.encode(any())).thenReturn("hash");
         when(users.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(refreshSessions.start(any(), any(), any())).thenReturn(refresh);
-        when(accessTokens.issue(any(), any()))
+        when(accessTokens.issue(any(), any(), anyInt()))
                 .thenReturn(
                         new AccessTokenIssuer.IssuedAccessToken(
                                 "access", now.plusSeconds(600), 600));
@@ -131,7 +131,7 @@ class AuthApplicationServiceTest {
                         user.email(),
                         user.displayName(),
                         UserSystemRole.RESEARCHER,
-                        UserStatus.LOCKED,
+                        UserStatus.SUSPENDED,
                         now);
         when(users.findById(user.id())).thenReturn(Optional.of(locked));
         assertThatThrownBy(() -> service.refresh("raw", "client"))

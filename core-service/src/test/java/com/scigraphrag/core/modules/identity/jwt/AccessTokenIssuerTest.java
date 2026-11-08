@@ -30,7 +30,8 @@ class AccessTokenIssuerTest {
                         Clock.fixed(Instant.parse("2026-10-18T00:00:00Z"), ZoneOffset.UTC),
                         Duration.ofMinutes(10));
 
-        AccessTokenIssuer.IssuedAccessToken result = issuer.issue(UUID.randomUUID(), "RESEARCHER");
+        AccessTokenIssuer.IssuedAccessToken result =
+                issuer.issue(UUID.randomUUID(), "RESEARCHER", 7);
 
         assertThat(result.value()).isEqualTo("signed-access-token");
         assertThat(result.expiresInSeconds()).isEqualTo(600);

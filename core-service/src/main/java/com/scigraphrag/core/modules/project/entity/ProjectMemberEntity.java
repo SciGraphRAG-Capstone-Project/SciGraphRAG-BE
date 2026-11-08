@@ -57,14 +57,6 @@ public class ProjectMemberEntity {
                 id, projectId, userId, role, MemberStatus.ACTIVE, invitationId, now, null);
     }
 
-    public void reactivate(ProjectRole newRole, UUID sourceInvitationId, Instant now) {
-        this.role = newRole;
-        this.status = MemberStatus.ACTIVE;
-        this.invitationId = sourceInvitationId;
-        this.joinedAt = now;
-        this.removedAt = null;
-    }
-
     public void changeRole(ProjectRole newRole) {
         this.role = newRole;
     }

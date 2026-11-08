@@ -9,7 +9,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.config.project.ProjectInvitationProperties;
 import com.scigraphrag.core.modules.audit.service.AuditService;
-import com.scigraphrag.core.modules.authorization.enums.PermissionEffect;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.enums.UserStatus;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
@@ -62,14 +61,27 @@ class InvitationServiceTest {
                         Clock.fixed(now, ZoneOffset.UTC));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, ownerUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_MEMBER_MANAGE"))
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "MEMBER_MANAGE"))
                 .thenReturn(true);
         when(projects.findForUpdate(projectId))
                 .thenReturn(
                         Optional.of(
                                 ProjectEntity.create(
                                         projectId, "Project", null, ownerUserId, now)));
+        when(projects.findById(projectId))
+                .thenReturn(
+                        Optional.of(
+                                ProjectEntity.create(
+                                        projectId, "Project", null, ownerUserId, now)));
         when(identities.findByNormalizedEmail("invitee@gmail.com"))
+                .thenReturn(
+                        Optional.of(
+                                new IdentityDirectoryService.UserAccount(
+                                        inviteeUserId,
+                                        "invitee@gmail.com",
+                                        "Invitee",
+                                        UserStatus.ACTIVE)));
+        when(identities.findById(inviteeUserId))
                 .thenReturn(
                         Optional.of(
                                 new IdentityDirectoryService.UserAccount(
@@ -122,15 +134,13 @@ class InvitationServiceTest {
                                         projectId,
                                         "same-key",
                                         new InvitationService.InvitationDraft(
-                                                "invitee@gmail.com",
-                                                ProjectRole.CURATOR,
-                                                List.of())))
+                                                "invitee@gmail.com", ProjectRole.CURATOR)))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("Idempotency key");
 
         when(invitations.findById(any())).thenReturn(Optional.empty());
-        when(invitations.existsByProjectIdAndInviteeUserIdAndStatus(
-                        projectId, inviteeUserId, InvitationStatus.PENDING))
+        when(invitations.existsByProjectIdAndInviteeEmailSnapshotIgnoreCaseAndStatus(
+                        projectId, "invitee@gmail.com", InvitationStatus.PENDING))
                 .thenReturn(true);
         assertThatThrownBy(() -> service.create(ownerUserId, projectId, "other-key", draft()))
                 .isInstanceOf(ApiException.class)
@@ -153,10 +163,8 @@ class InvitationServiceTest {
                                         projectId,
                                         "key-b",
                                         new InvitationService.InvitationDraft(
-                                                "person@example.com",
-                                                ProjectRole.RESEARCHER,
-                                                List.of())))
-                .hasMessageContaining("Gmail");
+                                                "not-an-email", ProjectRole.RESEARCHER)))
+                .hasMessageContaining("invalid");
 
         when(members.findByProjectIdAndUserIdAndStatus(
                         projectId, inviteeUserId, MemberStatus.ACTIVE))
@@ -173,13 +181,13 @@ class InvitationServiceTest {
     }
 
     @Test
-    void acceptsExactlyOnceForIntendedActiveAccountAndAppliesOverrides() {
+    void acceptsExactlyOnceForIntendedActiveAccountWithFreshRoleDefaults() {
         InvitationService.IssuedInvitation issued =
                 service.create(ownerUserId, projectId, "accept-key", draft());
         ProjectInvitationEntity entity = invitation(issued, InvitationStatus.PENDING);
         when(invitations.findByTokenHashForUpdate(entity.getInvitationTokenHash()))
                 .thenReturn(Optional.of(entity));
-        when(projects.findByIdAndStatus(projectId, ProjectStatus.ACTIVE))
+        when(projects.findById(projectId))
                 .thenReturn(
                         Optional.of(
                                 ProjectEntity.create(
@@ -199,8 +207,7 @@ class InvitationServiceTest {
 
         assertThat(membership.userId()).isEqualTo(inviteeUserId);
         assertThat(entity.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
-        verify(permissions)
-                .applyInitialOverrides(eq(membership.id()), eq(owner.getId()), anyList(), eq(now));
+        verify(permissions, never()).applyInitialOverrides(any(), any(), anyList(), any());
         assertThatThrownBy(() -> service.accept(inviteeUserId, issued.rawToken()))
                 .isInstanceOf(ApiException.class)
                 .hasMessage("Invitation is not claimable");
@@ -214,18 +221,27 @@ class InvitationServiceTest {
         ProjectInvitationEntity pending = invitation(issued, InvitationStatus.PENDING);
         when(invitations.findByTokenHashForUpdate(pending.getInvitationTokenHash()))
                 .thenReturn(Optional.of(pending));
-        assertThatThrownBy(() -> service.accept(UUID.randomUUID(), issued.rawToken()))
+        UUID wrongUserId = UUID.randomUUID();
+        when(identities.findById(wrongUserId))
+                .thenReturn(
+                        Optional.of(
+                                new IdentityDirectoryService.UserAccount(
+                                        wrongUserId,
+                                        "wrong@example.org",
+                                        "Wrong",
+                                        UserStatus.ACTIVE)));
+        assertThatThrownBy(() -> service.accept(wrongUserId, issued.rawToken()))
                 .hasMessageContaining("does not belong");
 
-        service.reject(inviteeUserId, issued.rawToken());
-        assertThat(pending.getStatus()).isEqualTo(InvitationStatus.REJECTED);
-        verify(events).append(any(), eq(pending.getId()), eq("project.invitation.rejected"), any());
+        service.decline(inviteeUserId, issued.rawToken());
+        assertThat(pending.getStatus()).isEqualTo(InvitationStatus.DECLINED);
+        verify(events).append(any(), eq(pending.getId()), eq("project.invitation.declined"), any());
 
         ProjectInvitationEntity withdrawable = invitation(issued, InvitationStatus.PENDING);
         when(invitations.findByIdAndProjectIdForUpdate(withdrawable.getId(), projectId))
                 .thenReturn(Optional.of(withdrawable));
-        assertThat(service.withdraw(ownerUserId, projectId, withdrawable.getId()).status())
-                .isEqualTo(InvitationStatus.WITHDRAWN);
+        assertThat(service.revoke(ownerUserId, projectId, withdrawable.getId()).status())
+                .isEqualTo(InvitationStatus.REVOKED);
 
         ProjectInvitationEntity expired =
                 ProjectInvitationEntity.create(
@@ -245,13 +261,61 @@ class InvitationServiceTest {
         assertThat(expired.getStatus()).isEqualTo(InvitationStatus.EXPIRED);
     }
 
+    @Test
+    void createsInvitationForUnregisteredEmailWithoutPermissionOverrides() {
+        when(identities.findByNormalizedEmail("new.user@example.org")).thenReturn(Optional.empty());
+
+        InvitationService.IssuedInvitation issued =
+                service.create(
+                        ownerUserId,
+                        projectId,
+                        "unregistered-key",
+                        new InvitationService.InvitationDraft(
+                                "New.User@Example.org", ProjectRole.CURATOR));
+
+        assertThat(issued.invitation().email()).isEqualTo("new.user@example.org");
+        assertThat(issued.invitation().requestedPermissionOverrides()).isEmpty();
+    }
+
+    @Test
+    void rejectsMalformedTokenAndOwnerRoleInvitation() {
+        assertThatThrownBy(() -> service.accept(inviteeUserId, "short"))
+                .hasMessageContaining("malformed");
+        assertThatThrownBy(
+                        () ->
+                                service.create(
+                                        ownerUserId,
+                                        projectId,
+                                        "owner-role-key",
+                                        new InvitationService.InvitationDraft(
+                                                "invitee@gmail.com", ProjectRole.OWNER)))
+                .hasMessageContaining("RESEARCHER or CURATOR");
+    }
+
+    @Test
+    void listsAndExpiresPendingInvitations() {
+        ProjectInvitationEntity expired =
+                ProjectInvitationEntity.create(
+                        UUID.randomUUID(),
+                        projectId,
+                        inviteeUserId,
+                        owner.getId(),
+                        "invitee@gmail.com",
+                        ProjectRole.RESEARCHER,
+                        objectMapper.createArrayNode(),
+                        "expired-list-hash",
+                        now.minusSeconds(1),
+                        now.minus(Duration.ofDays(8)));
+        when(invitations.findAllByProjectId(eq(projectId), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(expired)));
+
+        InvitationService.InvitationPage result = service.list(ownerUserId, projectId, 0, 20);
+
+        assertThat(result.items().getFirst().status()).isEqualTo(InvitationStatus.EXPIRED);
+    }
+
     private InvitationService.InvitationDraft draft() {
-        return new InvitationService.InvitationDraft(
-                " Invitee@GMAIL.com ",
-                ProjectRole.RESEARCHER,
-                List.of(
-                        new InvitationService.OverrideDraft(
-                                "PAPER_VIEW", PermissionEffect.ALLOW, "Initial access")));
+        return new InvitationService.InvitationDraft(" Invitee@GMAIL.com ", ProjectRole.RESEARCHER);
     }
 
     private ProjectInvitationEntity invitation(
@@ -269,8 +333,8 @@ class InvitationServiceTest {
                         sha256(issued.rawToken()),
                         issued.invitation().expiresAt(),
                         issued.invitation().createdAt());
-        if (status == InvitationStatus.REJECTED) entity.reject();
-        if (status == InvitationStatus.WITHDRAWN) entity.withdraw();
+        if (status == InvitationStatus.DECLINED) entity.decline();
+        if (status == InvitationStatus.REVOKED) entity.revoke();
         if (status == InvitationStatus.EXPIRED) entity.expire();
         if (status == InvitationStatus.ACCEPTED) entity.accept(now);
         return entity;

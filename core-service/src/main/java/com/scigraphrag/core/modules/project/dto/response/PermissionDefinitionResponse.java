@@ -6,4 +6,6 @@ public record PermissionDefinitionResponse(
         String description,
         String resourceScope,
         boolean active,
+        boolean protectedPermission,
+        boolean customizable,
         RoleDefaultsResponse roleDefaults) {}

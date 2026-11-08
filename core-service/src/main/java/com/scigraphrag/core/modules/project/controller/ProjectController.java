@@ -75,36 +75,18 @@ public class ProjectController {
                 "Project updated",
                 mapper.toResponse(
                         service.updateProject(
-                                userId, projectId, request.name(), request.description())));
+                                userId,
+                                projectId,
+                                request.name(),
+                                request.description(),
+                                request.researchDomainId(),
+                                request.researchDomainId() != null)));
     }
 
-    @DeleteMapping("/api/v1/projects/{projectId}")
+    @PostMapping("/api/v1/projects/{projectId}/archive")
     public ApiResponse<Void> archiveProject(
             @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         service.archiveProject(userId, projectId);
         return ApiResponse.of(200, "Project archived", null);
-    }
-
-    @GetMapping("/api/v1/projects/{projectId}/topic-profiles")
-    public ApiResponse<List<TopicProfileResponse>> listTopicProfiles(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
-        return ApiResponse.of(
-                200,
-                "Topic profiles retrieved",
-                mapper.toTopicProfileResponses(service.listTopicProfiles(userId, projectId)));
-    }
-
-    @PostMapping("/api/v1/projects/{projectId}/topic-profiles")
-    public ResponseEntity<ApiResponse<TopicProfileResponse>> createTopicProfile(
-            @CurrentUserId UUID userId,
-            @PathVariable UUID projectId,
-            @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9._:-]{8,128}$") String idempotencyKey,
-            @Valid @RequestBody CreateTopicProfileRequest request) {
-        TopicProfileResponse response =
-                mapper.toResponse(
-                        service.createTopicProfile(
-                                userId, projectId, idempotencyKey, mapper.toDraft(request)));
-        return ResponseEntity.status(201)
-                .body(ApiResponse.of(201, "Topic profile activated", response));
     }
 }

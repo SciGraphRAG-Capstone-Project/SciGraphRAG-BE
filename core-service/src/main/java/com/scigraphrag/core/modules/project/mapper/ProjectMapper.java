@@ -3,7 +3,6 @@ package com.scigraphrag.core.modules.project.mapper;
 import com.scigraphrag.core.config.mapping.CoreMapperConfig;
 import com.scigraphrag.core.modules.project.dto.request.CreateInvitationRequest;
 import com.scigraphrag.core.modules.project.dto.request.CreateProjectRequest;
-import com.scigraphrag.core.modules.project.dto.request.CreateTopicProfileRequest;
 import com.scigraphrag.core.modules.project.dto.request.PermissionOverrideInput;
 import com.scigraphrag.core.modules.project.dto.response.*;
 import com.scigraphrag.core.modules.project.service.InvitationService;
@@ -17,8 +16,6 @@ import org.mapstruct.Mapping;
 public interface ProjectMapper {
     ProjectService.ProjectDraft toDraft(CreateProjectRequest request);
 
-    ProjectService.TopicProfileDraft toDraft(CreateTopicProfileRequest request);
-
     InvitationService.InvitationDraft toDraft(CreateInvitationRequest request);
 
     InvitationService.OverrideDraft toDraft(PermissionOverrideInput request);
@@ -29,11 +26,7 @@ public interface ProjectMapper {
 
     InvitationPageResponse toResponse(InvitationService.InvitationPage source);
 
-    DomainPathItemResponse toResponse(ProjectService.DomainPathItem source);
-
     ResearchDomainResponse toResponse(ProjectService.ResearchDomainView source);
-
-    TopicProfileResponse toResponse(ProjectService.TopicProfileView source);
 
     @Mapping(target = "userDisplayName", expression = "java(null)")
     @Mapping(target = "userEmail", expression = "java(null)")
@@ -59,6 +52,8 @@ public interface ProjectMapper {
                 source.description(),
                 source.resourceScope(),
                 source.active(),
+                source.protectedPermission(),
+                source.customizable(),
                 new RoleDefaultsResponse(
                         source.ownerDefault(),
                         source.researcherDefault(),
@@ -80,7 +75,4 @@ public interface ProjectMapper {
     ProjectPageResponse toResponse(ProjectService.ProjectPage source);
 
     List<ResearchDomainResponse> toDomainResponses(List<ProjectService.ResearchDomainView> source);
-
-    List<TopicProfileResponse> toTopicProfileResponses(
-            List<ProjectService.TopicProfileView> source);
 }

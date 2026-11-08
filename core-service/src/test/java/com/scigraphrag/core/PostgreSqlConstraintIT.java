@@ -69,7 +69,7 @@ class PostgreSqlConstraintIT {
     }
 
     @Test
-    void enforcesPrimaryUniqueCheckAndPartialUniqueConstraints() {
+    void enforcesIdentityConstraintsWithoutFreezingDuplicatePendingInvitationPolicy() {
         UUID userId = insertUser();
         OffsetDateTime now = OffsetDateTime.now();
         assertThatThrownBy(
@@ -99,9 +99,68 @@ class PostgreSqlConstraintIT {
         UUID projectId = insertProject(userId);
         UUID invitee = insertUser();
         insertInvitation(projectId, invitee, "PENDING");
-        assertThatThrownBy(() -> insertInvitation(projectId, invitee, "PENDING"))
-                .isInstanceOf(DataAccessException.class);
+        insertInvitation(projectId, invitee, "PENDING");
         insertInvitation(projectId, invitee, "EXPIRED");
+
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT count(*) FROM project_invitations WHERE project_id = ? AND status = 'PENDING'",
+                                Integer.class,
+                                projectId))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void enforcesProjectDomainLockArchivedReadOnlyAndRecycleWindow() {
+        UUID userId = insertUser();
+        UUID projectId = UUID.randomUUID();
+        UUID firstDomainId = insertDomain();
+        UUID secondDomainId = insertDomain();
+        OffsetDateTime now = OffsetDateTime.now();
+        jdbcTemplate.update(
+                "INSERT INTO projects (id, name, status, created_by_user_id, created_at, updated_at) VALUES (?, 'Draft', 'DRAFT', ?, ?, ?)",
+                projectId,
+                userId,
+                now,
+                now);
+
+        assertThat(
+                        jdbcTemplate.update(
+                                "UPDATE projects SET research_domain_id = ? WHERE id = ?",
+                                firstDomainId,
+                                projectId))
+                .isEqualTo(1);
+        jdbcTemplate.update("UPDATE projects SET status = 'ACTIVE' WHERE id = ?", projectId);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "UPDATE projects SET research_domain_id = ? WHERE id = ?",
+                                        secondDomainId,
+                                        projectId))
+                .isInstanceOf(DataAccessException.class);
+
+        jdbcTemplate.update("UPDATE projects SET status = 'ARCHIVED' WHERE id = ?", projectId);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "UPDATE projects SET name = 'Mutated' WHERE id = ?",
+                                        projectId))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "UPDATE projects SET status = 'RECYCLE_BIN', deleted_at = ?, purge_after = ?, pre_delete_status = 'ARCHIVED' WHERE id = ?",
+                                        now,
+                                        now.plusDays(29),
+                                        projectId))
+                .isInstanceOf(DataAccessException.class);
+        assertThat(
+                        jdbcTemplate.update(
+                                "UPDATE projects SET status = 'RECYCLE_BIN', deleted_at = ?, purge_after = ?, pre_delete_status = 'ARCHIVED' WHERE id = ?",
+                                now,
+                                now.plusDays(30),
+                                projectId))
+                .isEqualTo(1);
     }
 
     @Test
@@ -137,27 +196,12 @@ class PostgreSqlConstraintIT {
                                         secondBuild))
                 .isInstanceOf(DataAccessException.class);
 
-        UUID profileId = UUID.randomUUID();
-        UUID snapshotId = UUID.randomUUID();
-        UUID ledgerId = UUID.randomUUID();
         UUID curationId = UUID.randomUUID();
         insertWithoutForeignKeyChecks(
-                "INSERT INTO project_topic_profiles (id, project_id, version_number, research_domain_id, domain_path_snapshot_json, topic_name, scope_description, inclusion_criteria, exclusion_criteria, keywords_json, content_hash, status, created_at) VALUES ('"
-                        + profileId
-                        + "', gen_random_uuid(), 1, gen_random_uuid(), '{}', 'Topic', 'Scope', 'Include', 'Exclude', '[]', 'hash', 'ACTIVE', now())",
-                "INSERT INTO corpus_snapshots (id, project_id, corpus_id, topic_profile_id, snapshot_number, content_hash, created_by_member_id, created_at) VALUES ('"
-                        + snapshotId
-                        + "', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, 'hash', gen_random_uuid(), now())",
-                "INSERT INTO credit_ledger (id, wallet_id, entry_type, amount, available_after, reserved_after, idempotency_key, created_at) VALUES ('"
-                        + ledgerId
-                        + "', gen_random_uuid(), 'GRANT', 1, 1, 0, 'ledger-key', now())",
                 "INSERT INTO curation_actions (id, review_task_id, actor_member_id, action, proposed_value_json, reason, idempotency_key, status, created_at) VALUES ('"
                         + curationId
                         + "', gen_random_uuid(), gen_random_uuid(), 'ACCEPT', '{}', 'reason', 'curation-key', 'RECORDED', now())");
 
-        assertImmutableUpdate("project_topic_profiles", "topic_name = 'Mutated'", profileId);
-        assertImmutableUpdate("corpus_snapshots", "content_hash = 'mutated'", snapshotId);
-        assertImmutableUpdate("credit_ledger", "amount = 2", ledgerId);
         assertImmutableUpdate("curation_actions", "reason = 'mutated'", curationId);
         assertThat(
                         jdbcTemplate.update(
@@ -199,11 +243,25 @@ class PostgreSqlConstraintIT {
 
     private UUID insertProject(UUID userId) {
         UUID id = UUID.randomUUID();
+        UUID domainId = insertDomain();
         OffsetDateTime now = OffsetDateTime.now();
         jdbcTemplate.update(
-                "INSERT INTO projects (id, name, status, created_by_user_id, created_at, updated_at) VALUES (?, 'Project', 'ACTIVE', ?, ?, ?)",
+                "INSERT INTO projects (id, name, research_domain_id, status, created_by_user_id, created_at, updated_at) VALUES (?, 'Project', ?, 'ACTIVE', ?, ?, ?)",
                 id,
+                domainId,
                 userId,
+                now,
+                now);
+        return id;
+    }
+
+    private UUID insertDomain() {
+        UUID id = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now();
+        jdbcTemplate.update(
+                "INSERT INTO research_domains (id, code, name, status, created_at, updated_at) VALUES (?, ?, 'Domain', 'ACTIVE', ?, ?)",
+                id,
+                "domain-" + id,
                 now,
                 now);
         return id;
@@ -230,7 +288,7 @@ class PostgreSqlConstraintIT {
                 invitee + "@example.test",
                 UUID.randomUUID().toString(),
                 status,
-                now.plusHours(1),
+                now.plusDays(7),
                 now);
     }
 

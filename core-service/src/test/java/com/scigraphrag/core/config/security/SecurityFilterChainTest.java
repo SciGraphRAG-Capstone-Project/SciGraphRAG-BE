@@ -35,7 +35,6 @@ import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.WebApplicationContext;
@@ -110,17 +109,6 @@ class SecurityFilterChainTest {
     }
 
     @Test
-    void permitsPublicPlanDiscoveryWithoutBearerAuthentication() throws Exception {
-        mvc.perform(get("/api/v1/plans")).andExpect(status().isNoContent());
-    }
-
-    @Test
-    void permitsPayosWebhookWithoutBearerAuthentication() throws Exception {
-        mvc.perform(post("/api/v1/webhooks/payos").contentType("application/json").content("{}"))
-                .andExpect(status().isNoContent());
-    }
-
-    @Test
     void rejectsUnapprovedCredentialedCorsPreflight() throws Exception {
         mvc.perform(
                         options("/api/v1/auth/token/refresh")
@@ -166,12 +154,8 @@ class SecurityFilterChainTest {
 
     @RestController
     static class DocumentationRouteProbe {
-        @GetMapping({"/v3/api-docs", "/swagger-ui.html", "/api/v1/plans"})
+        @GetMapping({"/v3/api-docs", "/swagger-ui.html"})
         @ResponseStatus(HttpStatus.NO_CONTENT)
         void documentationRoute() {}
-
-        @PostMapping("/api/v1/webhooks/payos")
-        @ResponseStatus(HttpStatus.NO_CONTENT)
-        void payosWebhookRoute() {}
     }
 }

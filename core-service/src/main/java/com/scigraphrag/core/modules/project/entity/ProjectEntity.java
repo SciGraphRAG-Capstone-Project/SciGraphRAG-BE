@@ -22,8 +22,8 @@ public class ProjectEntity {
 
     private String description;
 
-    @Column(name = "active_topic_profile_id")
-    private UUID activeTopicProfileId;
+    @Column(name = "research_domain_id")
+    private UUID researchDomainId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
@@ -41,17 +41,18 @@ public class ProjectEntity {
     public static ProjectEntity create(
             UUID id, String name, String description, UUID createdByUserId, Instant now) {
         return new ProjectEntity(
-                id, name, description, null, ProjectStatus.ACTIVE, createdByUserId, now, now);
+                id, name, description, null, ProjectStatus.DRAFT, createdByUserId, now, now);
     }
 
-    public void activateProfile(UUID profileId, Instant now) {
-        this.activeTopicProfileId = profileId;
-        this.updatedAt = now;
-    }
-
-    public void updateMetadata(String name, String description, Instant now) {
+    public void updateSettings(
+            String name,
+            String description,
+            UUID researchDomainId,
+            boolean updateDomain,
+            Instant now) {
         if (name != null) this.name = name;
         if (description != null) this.description = description;
+        if (updateDomain) this.researchDomainId = researchDomainId;
         this.updatedAt = now;
     }
 

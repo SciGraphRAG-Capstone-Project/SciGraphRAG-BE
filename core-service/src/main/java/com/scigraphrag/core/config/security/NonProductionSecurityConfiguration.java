@@ -5,6 +5,7 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.scigraphrag.core.config.email.CoreEmailProperties;
 import com.scigraphrag.core.modules.identity.google.GoogleIdentityVerifier;
+import com.scigraphrag.core.modules.identity.jwt.AccessTokenAccountValidator;
 import com.scigraphrag.core.modules.identity.jwt.AccessTokenIssuer;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
@@ -52,7 +53,10 @@ public class NonProductionSecurityConfiguration {
     }
 
     @Bean("accessJwtDecoder")
-    JwtDecoder accessJwtDecoder(KeyPair keyPair, CoreSecurityProperties properties) {
+    JwtDecoder accessJwtDecoder(
+            KeyPair keyPair,
+            CoreSecurityProperties properties,
+            AccessTokenAccountValidator accountValidator) {
         NimbusJwtDecoder decoder =
                 NimbusJwtDecoder.withPublicKey((RSAPublicKey) keyPair.getPublic())
                         .signatureAlgorithm(SignatureAlgorithm.RS256)
@@ -67,7 +71,8 @@ public class NonProductionSecurityConfiguration {
                                         : OAuth2TokenValidatorResult.failure(
                                                 new OAuth2Error(
                                                         "invalid_token", "Invalid audience", null));
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(issuer, audience));
+        decoder.setJwtValidator(
+                new DelegatingOAuth2TokenValidator<>(issuer, audience, accountValidator));
         return decoder;
     }
 

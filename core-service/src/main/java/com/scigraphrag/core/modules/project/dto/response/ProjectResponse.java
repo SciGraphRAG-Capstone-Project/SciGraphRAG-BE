@@ -11,7 +11,7 @@ public record ProjectResponse(
         String name,
         String description,
         ProjectStatus status,
-        TopicProfileResponse activeTopicProfile,
+        UUID researchDomainId,
         ProjectMembershipResponse currentMembership,
         Instant createdAt,
         Instant updatedAt) {}

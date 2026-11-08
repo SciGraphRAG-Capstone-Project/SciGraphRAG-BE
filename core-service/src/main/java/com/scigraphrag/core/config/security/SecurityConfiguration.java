@@ -73,10 +73,6 @@ public class SecurityConfiguration {
                                                 "/api/v1/auth/token/refresh",
                                                 "/api/v1/auth/logout")
                                         .permitAll()
-                                        .requestMatchers(HttpMethod.GET, "/api/v1/plans")
-                                        .permitAll()
-                                        .requestMatchers(HttpMethod.POST, "/api/v1/webhooks/payos")
-                                        .permitAll()
                                         .anyRequest()
                                         .authenticated())
                 .oauth2ResourceServer(

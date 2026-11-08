@@ -9,12 +9,6 @@ spring:
     locations: classpath:db/migration
 
 core:
-  payment:
-    payos:
-      base-url: http://127.0.0.1:9
-      client-id: test-only-client-id
-      api-key: test-only-api-key
-      checksum-key: test-only-checksum-key
   project:
     invitation:
       token-pepper: test-only-invitation-token-pepper

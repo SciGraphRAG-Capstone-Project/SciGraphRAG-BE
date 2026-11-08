@@ -55,7 +55,7 @@ class SystemAuthorizationServiceTest {
                                         inactiveAdminId,
                                         "admin@gmail.com",
                                         "Admin",
-                                        UserStatus.DISABLED,
+                                        UserStatus.SUSPENDED,
                                         UserSystemRole.ADMIN)));
 
         assertThatThrownBy(() -> service.requireAdministrator(researcherId))
