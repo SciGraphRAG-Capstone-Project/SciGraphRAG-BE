@@ -49,7 +49,7 @@ public final class AccessTokenIssuer {
         this.lifetime = lifetime;
     }
 
-    public IssuedAccessToken issue(UUID userId, String systemRole) {
+    public IssuedAccessToken issue(UUID userId, String systemRole, int tokenVersion) {
         Instant issuedAt = clock.instant();
         Instant expiresAt = issuedAt.plus(lifetime);
         JwtClaimsSet claims =
@@ -61,6 +61,7 @@ public final class AccessTokenIssuer {
                         .expiresAt(expiresAt)
                         .id(UUID.randomUUID().toString())
                         .claim("role", systemRole)
+                        .claim("ver", tokenVersion)
                         .build();
         Jwt token =
                 encoder.encode(

@@ -14,32 +14,17 @@ public interface ProjectService {
 
     ProjectView getProject(UUID userId, UUID projectId);
 
-    ProjectView updateProject(UUID userId, UUID projectId, String name, String description);
-
-    void archiveProject(UUID userId, UUID projectId);
-
-    List<TopicProfileView> listTopicProfiles(UUID userId, UUID projectId);
-
-    TopicProfileView createTopicProfile(
-            UUID userId, UUID projectId, String idempotencyKey, TopicProfileDraft draft);
-
-    record ProjectDraft(
+    ProjectView updateProject(
+            UUID userId,
+            UUID projectId,
             String name,
             String description,
             UUID researchDomainId,
-            String topicName,
-            String scopeDescription,
-            List<String> inclusionCriteria,
-            List<String> exclusionCriteria,
-            List<String> keywords) {}
+            boolean updateDomain);
 
-    record TopicProfileDraft(
-            UUID researchDomainId,
-            String topicName,
-            String scopeDescription,
-            List<String> inclusionCriteria,
-            List<String> exclusionCriteria,
-            List<String> keywords) {}
+    void archiveProject(UUID userId, UUID projectId);
+
+    record ProjectDraft(String name, String description, UUID researchDomainId) {}
 
     record DomainPathItem(UUID id, String code, String name, int level) {}
 
@@ -52,23 +37,6 @@ public interface ProjectService {
             DomainStatus status,
             int level,
             List<ResearchDomainView> children) {}
-
-    record TopicProfileView(
-            UUID id,
-            UUID projectId,
-            int versionNumber,
-            UUID researchDomainId,
-            List<DomainPathItem> domainPath,
-            String topicName,
-            String scopeDescription,
-            List<String> inclusionCriteria,
-            List<String> exclusionCriteria,
-            List<String> keywords,
-            boolean active,
-            String contentHash,
-            UUID createdByMemberId,
-            Instant createdAt,
-            Instant supersededAt) {}
 
     record MembershipView(
             UUID id,
@@ -85,7 +53,7 @@ public interface ProjectService {
             String name,
             String description,
             ProjectStatus status,
-            TopicProfileView activeTopicProfile,
+            UUID researchDomainId,
             MembershipView currentMembership,
             Instant createdAt,
             Instant updatedAt) {}

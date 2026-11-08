@@ -55,14 +55,14 @@ public class InvitationController {
     }
 
     @DeleteMapping("/api/v1/projects/{projectId}/invitations/{invitationId}")
-    public ApiResponse<ProjectInvitationResponse> withdraw(
+    public ApiResponse<ProjectInvitationResponse> revoke(
             @CurrentUserId UUID actorUserId,
             @PathVariable UUID projectId,
             @PathVariable UUID invitationId) {
         return ApiResponse.of(
                 200,
-                "Project invitation withdrawn",
-                mapper.toResponse(service.withdraw(actorUserId, projectId, invitationId)));
+                "Project invitation revoked",
+                mapper.toResponse(service.revoke(actorUserId, projectId, invitationId)));
     }
 
     @PostMapping("/api/v1/project-invitations/{invitationToken}/accept")
@@ -75,11 +75,11 @@ public class InvitationController {
                 mapper.toResponse(service.accept(actorUserId, invitationToken)));
     }
 
-    @PostMapping("/api/v1/project-invitations/{invitationToken}/reject")
-    public ApiResponse<Void> reject(
+    @PostMapping("/api/v1/project-invitations/{invitationToken}/decline")
+    public ApiResponse<Void> decline(
             @CurrentUserId UUID actorUserId,
             @PathVariable @Size(min = 32, max = 512) String invitationToken) {
-        service.reject(actorUserId, invitationToken);
-        return ApiResponse.of(200, "Project invitation rejected", null);
+        service.decline(actorUserId, invitationToken);
+        return ApiResponse.of(200, "Project invitation declined", null);
     }
 }

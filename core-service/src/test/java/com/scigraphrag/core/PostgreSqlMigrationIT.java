@@ -2,7 +2,9 @@ package com.scigraphrag.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,6 +12,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -37,24 +40,131 @@ class PostgreSqlMigrationIT {
     @Autowired private JdbcTemplate jdbcTemplate;
 
     @Test
-    void migratesFromZeroAndCreatesExactlyThirtySevenBusinessTables() {
-        Integer tableCount =
+    void migratesFromZeroAndReconcilesImplementedAuthProjectMembershipSchema() {
+        Integer activeTopicPointerCount =
                 jdbcTemplate.queryForObject(
                         """
                         SELECT count(*)
-                        FROM information_schema.tables
+                        FROM information_schema.columns
                         WHERE table_schema = 'public'
-                          AND table_type = 'BASE TABLE'
-                          AND table_name <> 'flyway_schema_history'
+                          AND table_name = 'projects'
+                          AND column_name = 'active_topic_profile_id'
                         """,
                         Integer.class);
+        Integer canonicalPermissionCount =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM permissions WHERE active = true", Integer.class);
+        Boolean pendingEmailIndexIsUnique =
+                jdbcTemplate.queryForObject(
+                        """
+                        SELECT indisunique
+                        FROM pg_index
+                        WHERE indexrelid = 'ix_project_invitations_pending_email'::regclass
+                        """,
+                        Boolean.class);
 
-        assertThat(tableCount).isEqualTo(37);
+        assertThat(activeTopicPointerCount).isZero();
+        assertThat(canonicalPermissionCount).isEqualTo(21);
+        assertThat(pendingEmailIndexIsUnique).isFalse();
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202610220115");
+        assertThat(flywayRow.get("version")).isEqualTo("202611080100");
         assertThat(flywayRow.get("success")).isEqualTo(true);
+    }
+
+    @Test
+    void seedsExactMemPerm01CatalogAndRoleDefaults() {
+        Map<String, PermissionPolicy> catalog = new HashMap<>();
+        jdbcTemplate.query(
+                """
+                SELECT code, protected_permission, customizable
+                FROM permissions
+                WHERE active = true
+                ORDER BY code
+                """,
+                (RowCallbackHandler)
+                        resultSet ->
+                                catalog.put(
+                                        resultSet.getString("code"),
+                                        new PermissionPolicy(
+                                                resultSet.getBoolean("protected_permission"),
+                                                resultSet.getBoolean("customizable"))));
+
+        PermissionPolicy protectedPolicy = new PermissionPolicy(true, false);
+        PermissionPolicy customizablePolicy = new PermissionPolicy(false, true);
+        assertThat(catalog)
+                .containsExactlyInAnyOrderEntriesOf(
+                        Map.ofEntries(
+                                Map.entry("PROJECT_VIEW", protectedPolicy),
+                                Map.entry("PROJECT_METADATA_EDIT", customizablePolicy),
+                                Map.entry("PROJECT_LIFECYCLE_MANAGE", protectedPolicy),
+                                Map.entry("MEMBER_MANAGE", protectedPolicy),
+                                Map.entry("OWNERSHIP_TRANSFER", protectedPolicy),
+                                Map.entry("PAPER_SEARCH", customizablePolicy),
+                                Map.entry("PAPER_INGEST", customizablePolicy),
+                                Map.entry("PAPER_REPROCESS", customizablePolicy),
+                                Map.entry("PAPER_INGEST_CANCEL", customizablePolicy),
+                                Map.entry("PAPER_UNLINK", protectedPolicy),
+                                Map.entry("PAPER_CONTENT_VIEW", customizablePolicy),
+                                Map.entry("PAPER_CONTENT_DOWNLOAD", customizablePolicy),
+                                Map.entry("GRAPH_BUILD_INITIATE", protectedPolicy),
+                                Map.entry("GRAPH_VIEW", customizablePolicy),
+                                Map.entry("GRAPH_EVIDENCE_VIEW", customizablePolicy),
+                                Map.entry("GRAPH_QA", customizablePolicy),
+                                Map.entry("GRAPH_HIDDEN_PATH_DISCOVER", customizablePolicy),
+                                Map.entry("GRAPH_REVIEW", customizablePolicy),
+                                Map.entry("GRAPH_CURATE", customizablePolicy),
+                                Map.entry("FINDING_VIEW", customizablePolicy),
+                                Map.entry("FINDING_MANAGE", customizablePolicy)));
+
+        Map<String, Set<String>> allowedByRole = new HashMap<>();
+        jdbcTemplate.query(
+                """
+                SELECT role, p.code
+                FROM project_role_permissions rp
+                JOIN permissions p ON p.id = rp.permission_id
+                WHERE rp.effect = 'ALLOW' AND p.active = true
+                ORDER BY role, p.code
+                """,
+                (RowCallbackHandler)
+                        resultSet ->
+                                allowedByRole
+                                        .computeIfAbsent(
+                                                resultSet.getString("role"),
+                                                ignored -> new java.util.HashSet<>())
+                                        .add(resultSet.getString("code")));
+
+        assertThat(allowedByRole.get("OWNER"))
+                .containsExactlyInAnyOrderElementsOf(catalog.keySet());
+        assertThat(allowedByRole.get("RESEARCHER"))
+                .containsExactlyInAnyOrder(
+                        "PROJECT_VIEW",
+                        "PAPER_SEARCH",
+                        "PAPER_INGEST",
+                        "PAPER_REPROCESS",
+                        "PAPER_INGEST_CANCEL",
+                        "PAPER_CONTENT_VIEW",
+                        "PAPER_CONTENT_DOWNLOAD",
+                        "GRAPH_VIEW",
+                        "GRAPH_EVIDENCE_VIEW",
+                        "GRAPH_QA",
+                        "GRAPH_HIDDEN_PATH_DISCOVER",
+                        "FINDING_VIEW",
+                        "FINDING_MANAGE");
+        assertThat(allowedByRole.get("CURATOR"))
+                .containsExactlyInAnyOrder(
+                        "PROJECT_VIEW",
+                        "PAPER_CONTENT_VIEW",
+                        "GRAPH_VIEW",
+                        "GRAPH_EVIDENCE_VIEW",
+                        "GRAPH_REVIEW",
+                        "GRAPH_CURATE",
+                        "FINDING_VIEW");
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT count(*) FROM project_role_permissions", Integer.class))
+                .isEqualTo(63);
     }
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -65,4 +175,6 @@ class PostgreSqlMigrationIT {
             return new JdbcTemplate(dataSource);
         }
     }
+
+    private record PermissionPolicy(boolean protectedPermission, boolean customizable) {}
 }

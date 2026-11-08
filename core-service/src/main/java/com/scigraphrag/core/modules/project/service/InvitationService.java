@@ -13,16 +13,15 @@ public interface InvitationService {
     IssuedInvitation create(
             UUID actorUserId, UUID projectId, String idempotencyKey, InvitationDraft draft);
 
-    InvitationView withdraw(UUID actorUserId, UUID projectId, UUID invitationId);
+    InvitationView revoke(UUID actorUserId, UUID projectId, UUID invitationId);
 
     ProjectService.MembershipView accept(UUID actorUserId, String rawToken);
 
-    void reject(UUID actorUserId, String rawToken);
+    void decline(UUID actorUserId, String rawToken);
 
     record OverrideDraft(String permissionCode, PermissionEffect effect, String reason) {}
 
-    record InvitationDraft(
-            String email, ProjectRole role, List<OverrideDraft> permissionOverrides) {}
+    record InvitationDraft(String email, ProjectRole role) {}
 
     record InvitationView(
             UUID id,

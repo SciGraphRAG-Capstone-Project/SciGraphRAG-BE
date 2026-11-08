@@ -53,14 +53,14 @@ class MemberServiceTest {
                         permissions,
                         audit,
                         Clock.fixed(now, ZoneOffset.UTC));
-        when(projects.findByIdAndStatus(projectId, ProjectStatus.ACTIVE))
+        when(projects.findById(projectId))
                 .thenReturn(
                         Optional.of(
                                 ProjectEntity.create(
                                         projectId, "Project", null, ownerUserId, now)));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, ownerUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_MEMBER_MANAGE"))
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "MEMBER_MANAGE"))
                 .thenReturn(true);
         when(members.findByIdAndProjectIdForUpdate(member.getId(), projectId))
                 .thenReturn(Optional.of(member));
@@ -164,8 +164,7 @@ class MemberServiceTest {
 
     @Test
     void listsHistoricalMembersWithIdentityAndEffectivePermission() {
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_MEMBER_VIEW"))
-                .thenReturn(true);
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_VIEW")).thenReturn(true);
         when(members.findAllByProjectId(eq(projectId), any()))
                 .thenReturn(new PageImpl<>(List.of(owner, member)));
 
@@ -181,7 +180,7 @@ class MemberServiceTest {
         when(members.findByProjectIdAndUserIdAndStatus(
                         projectId, memberUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(member));
-        when(permissions.allows(member.getId(), ProjectRole.RESEARCHER, "PROJECT_MEMBER_VIEW"))
+        when(permissions.allows(member.getId(), ProjectRole.RESEARCHER, "PROJECT_VIEW"))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.permissionCatalog(memberUserId, projectId))

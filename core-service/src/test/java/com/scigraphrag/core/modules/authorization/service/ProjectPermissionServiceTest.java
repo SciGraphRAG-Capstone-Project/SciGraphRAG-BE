@@ -1,8 +1,10 @@
 package com.scigraphrag.core.modules.authorization.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
+import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.authorization.entity.*;
 import com.scigraphrag.core.modules.authorization.enums.PermissionEffect;
 import com.scigraphrag.core.modules.authorization.repository.*;
@@ -15,7 +17,75 @@ import org.junit.jupiter.api.Test;
 
 class ProjectPermissionServiceTest {
     @Test
-    void ownerAlwaysAllowedAndReceivesActiveCatalog() {
+    void acceptsMissingOverridesAsNoOp() {
+        PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);
+        ProjectRolePermissionJpaRepository defaults =
+                mock(ProjectRolePermissionJpaRepository.class);
+        ProjectMemberPermissionOverrideJpaRepository overrides =
+                mock(ProjectMemberPermissionOverrideJpaRepository.class);
+        ProjectPermissionService service =
+                new ProjectPermissionServiceImpl(permissions, defaults, overrides);
+
+        service.validateOverrides(null);
+        service.validateOverrides(List.of());
+        service.applyInitialOverrides(
+                UUID.randomUUID(), UUID.randomUUID(), null, Instant.parse("2026-11-08T00:00:00Z"));
+
+        verifyNoInteractions(permissions, defaults, overrides);
+    }
+
+    @Test
+    void rejectsDuplicateUnknownAndNonCustomizableOverrides() {
+        PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);
+        ProjectRolePermissionJpaRepository defaults =
+                mock(ProjectRolePermissionJpaRepository.class);
+        ProjectMemberPermissionOverrideJpaRepository overrides =
+                mock(ProjectMemberPermissionOverrideJpaRepository.class);
+        ProjectPermissionService service =
+                new ProjectPermissionServiceImpl(permissions, defaults, overrides);
+        ProjectPermissionService.OverrideDraft draft =
+                new ProjectPermissionService.OverrideDraft(
+                        "PAPER_VIEW", PermissionEffect.ALLOW, "Needed");
+
+        assertThatThrownBy(() -> service.validateOverrides(List.of(draft, draft)))
+                .isInstanceOf(ApiException.class);
+
+        when(permissions.findAllByCodeInAndActiveTrue(any())).thenReturn(List.of());
+        assertThatThrownBy(() -> service.validateOverrides(List.of(draft)))
+                .isInstanceOf(ApiException.class);
+
+        PermissionEntity protectedPermission = permission(UUID.randomUUID(), "PAPER_VIEW");
+        when(protectedPermission.isCustomizable()).thenReturn(false);
+        when(permissions.findAllByCodeInAndActiveTrue(any()))
+                .thenReturn(List.of(protectedPermission));
+        assertThatThrownBy(() -> service.validateOverrides(List.of(draft)))
+                .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void hidesOverridesWhosePermissionDefinitionWasRemoved() {
+        PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);
+        ProjectRolePermissionJpaRepository defaults =
+                mock(ProjectRolePermissionJpaRepository.class);
+        ProjectMemberPermissionOverrideJpaRepository overrides =
+                mock(ProjectMemberPermissionOverrideJpaRepository.class);
+        ProjectPermissionService service =
+                new ProjectPermissionServiceImpl(permissions, defaults, overrides);
+        UUID memberId = UUID.randomUUID();
+        ProjectMemberPermissionOverrideEntity orphan =
+                mock(ProjectMemberPermissionOverrideEntity.class);
+        when(orphan.getPermissionId()).thenReturn(UUID.randomUUID());
+        when(orphan.getEffect()).thenReturn(PermissionEffect.ALLOW);
+        when(orphan.getReason()).thenReturn("Legacy");
+        when(orphan.getCreatedAt()).thenReturn(Instant.parse("2026-11-08T00:00:00Z"));
+        when(permissions.findAllByOrderByCodeAsc()).thenReturn(List.of());
+        when(overrides.findAllByProjectMemberId(memberId)).thenReturn(List.of(orphan));
+
+        assertThat(service.overrides(memberId)).isEmpty();
+    }
+
+    @Test
+    void ownerReceivesOnlyActiveCatalogPermissions() {
         PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);
         ProjectRolePermissionJpaRepository defaults =
                 mock(ProjectRolePermissionJpaRepository.class);
@@ -30,8 +100,9 @@ class ProjectPermissionServiceTest {
 
         assertThat(service.resolve(UUID.randomUUID(), ProjectRole.OWNER))
                 .containsExactly("PROJECT_EDIT");
-        assertThat(service.allows(UUID.randomUUID(), ProjectRole.OWNER, "ANY_OWNER_PERMISSION"))
-                .isTrue();
+        assertThat(service.allows(UUID.randomUUID(), ProjectRole.OWNER, "PROJECT_EDIT")).isTrue();
+        assertThat(service.allows(UUID.randomUUID(), ProjectRole.OWNER, "UNKNOWN_PERMISSION"))
+                .isFalse();
     }
 
     @Test
@@ -85,6 +156,7 @@ class ProjectPermissionServiceTest {
         when(permission.getName()).thenReturn("View paper");
         when(permission.getResourceScope()).thenReturn("PROJECT");
         when(permission.isActive()).thenReturn(true);
+        when(permission.isCustomizable()).thenReturn(true);
         when(permissions.findAllByOrderByCodeAsc()).thenReturn(List.of(permission));
         when(permissions.findAllByCodeInAndActiveTrue(any())).thenReturn(List.of(permission));
         ProjectRolePermissionEntity roleDefault = mock(ProjectRolePermissionEntity.class);

@@ -154,7 +154,9 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
                             .map(this::toAuthenticatedUser)
                             .orElseThrow(AuthApplicationServiceImpl::authFailure);
             return toSession(
-                    accessTokens.issue(user.id(), user.role()), rotation.refreshToken(), user);
+                    accessTokens.issue(user.id(), user.role(), user.tokenVersion()),
+                    rotation.refreshToken(),
+                    user);
         } catch (RefreshSessionService.InvalidRefreshTokenException exception) {
             throw authFailure();
         }
@@ -184,7 +186,8 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
     private Session issue(AuthenticatedUser user, String deviceInfo) {
         RefreshTokenService.IssuedRefreshToken refresh =
                 refreshSessions.start(user.id(), deviceInfo, clock.instant());
-        return toSession(accessTokens.issue(user.id(), user.role()), refresh, user);
+        return toSession(
+                accessTokens.issue(user.id(), user.role(), user.tokenVersion()), refresh, user);
     }
 
     private AuthenticatedUser toAuthenticatedUser(UserEntity user) {

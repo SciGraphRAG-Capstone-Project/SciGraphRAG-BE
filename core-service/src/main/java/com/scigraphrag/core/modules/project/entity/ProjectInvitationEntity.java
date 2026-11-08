@@ -24,7 +24,7 @@ public class ProjectInvitationEntity {
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
-    @Column(name = "invitee_user_id", nullable = false)
+    @Column(name = "invitee_user_id")
     private UUID inviteeUserId;
 
     @Column(name = "inviter_member_id")
@@ -87,12 +87,16 @@ public class ProjectInvitationEntity {
         if (status == InvitationStatus.PENDING) status = InvitationStatus.EXPIRED;
     }
 
-    public void withdraw() {
-        status = InvitationStatus.WITHDRAWN;
+    public void revoke() {
+        status = InvitationStatus.REVOKED;
     }
 
-    public void reject() {
-        status = InvitationStatus.REJECTED;
+    public void decline() {
+        status = InvitationStatus.DECLINED;
+    }
+
+    public void bindInvitee(UUID userId) {
+        if (inviteeUserId == null) inviteeUserId = userId;
     }
 
     public void accept(Instant now) {

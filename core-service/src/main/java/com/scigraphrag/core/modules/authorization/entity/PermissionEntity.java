@@ -31,6 +31,12 @@ public class PermissionEntity {
     @Column(nullable = false)
     private boolean active;
 
+    @Column(name = "protected_permission", nullable = false)
+    private boolean protectedPermission;
+
+    @Column(nullable = false)
+    private boolean customizable;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }

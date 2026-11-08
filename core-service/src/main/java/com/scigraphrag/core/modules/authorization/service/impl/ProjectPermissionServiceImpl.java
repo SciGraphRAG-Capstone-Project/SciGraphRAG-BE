@@ -51,7 +51,7 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
 
     @Override
     public boolean allows(UUID memberId, ProjectRole role, String permissionCode) {
-        return role == ProjectRole.OWNER || resolve(memberId, role).contains(permissionCode);
+        return resolve(memberId, role).contains(permissionCode);
     }
 
     @Override
@@ -61,11 +61,13 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
         Set<String> codes =
                 requested.stream().map(OverrideDraft::permissionCode).collect(Collectors.toSet());
         if (codes.size() != requested.size()
-                || permissions.findAllByCodeInAndActiveTrue(codes).size() != codes.size()) {
+                || permissions.findAllByCodeInAndActiveTrue(codes).size() != codes.size()
+                || permissions.findAllByCodeInAndActiveTrue(codes).stream()
+                        .anyMatch(value -> !value.isCustomizable())) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_ENTITY,
                     ErrorCode.VALIDATION_ERROR,
-                    "Permission overrides must contain unique active permission codes");
+                    "Permission overrides must contain unique active customizable permission codes");
         }
     }
 
@@ -152,6 +154,8 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
                                         value.getDescription(),
                                         value.getResourceScope(),
                                         value.isActive(),
+                                        value.isProtectedPermission(),
+                                        value.isCustomizable(),
                                         PermissionEffect.ALLOW,
                                         roleDefaults
                                                 .get(ProjectRole.RESEARCHER)

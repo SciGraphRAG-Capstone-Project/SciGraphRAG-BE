@@ -14,12 +14,6 @@ spring:
     port: ${CORE_EMAIL_PORT:1025}
 
 core:
-  payment:
-    payos:
-      base-url: ${CORE_PAYOS_BASE_URL:http://127.0.0.1:19090}
-      client-id: ${CORE_PAYOS_CLIENT_ID:local-only-client-id}
-      api-key: ${CORE_PAYOS_API_KEY:local-only-api-key}
-      checksum-key: ${CORE_PAYOS_CHECKSUM_KEY:local-only-checksum-key}
   project:
     invitation:
       token-pepper: ${CORE_PROJECT_INVITATION_TOKEN_PEPPER:local-only-invitation-token-pepper}

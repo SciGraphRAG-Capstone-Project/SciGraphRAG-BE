@@ -36,6 +36,8 @@ public interface ProjectPermissionService {
             String description,
             String resourceScope,
             boolean active,
+            boolean protectedPermission,
+            boolean customizable,
             PermissionEffect ownerDefault,
             PermissionEffect researcherDefault,
             PermissionEffect curatorDefault) {}

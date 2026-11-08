@@ -47,6 +47,9 @@ public class UserEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "soft_deleted_at")
+    private Instant softDeletedAt;
+
     public static UserEntity create(
             UUID id,
             String normalizedEmail,
@@ -55,7 +58,15 @@ public class UserEntity {
             UserStatus status,
             Instant createdAt) {
         return new UserEntity(
-                id, normalizedEmail, displayName, systemRole, status, 0, createdAt, createdAt);
+                id,
+                normalizedEmail,
+                displayName,
+                systemRole,
+                status,
+                0,
+                createdAt,
+                createdAt,
+                null);
     }
 
     public void activate(Instant now) {

@@ -24,8 +24,8 @@ public interface ProjectInvitationJpaRepository
     Optional<ProjectInvitationEntity> findByIdAndProjectIdForUpdate(
             @Param("id") UUID id, @Param("projectId") UUID projectId);
 
-    boolean existsByProjectIdAndInviteeUserIdAndStatus(
-            UUID projectId, UUID inviteeUserId, InvitationStatus status);
+    boolean existsByProjectIdAndInviteeEmailSnapshotIgnoreCaseAndStatus(
+            UUID projectId, String inviteeEmailSnapshot, InvitationStatus status);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query(
@@ -35,9 +35,9 @@ public interface ProjectInvitationJpaRepository
 
     @Modifying
     @Query(
-            "update ProjectInvitationEntity invitation set invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.EXPIRED where invitation.projectId = :projectId and invitation.inviteeUserId = :inviteeUserId and invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.PENDING and invitation.expiresAt <= :now")
+            "update ProjectInvitationEntity invitation set invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.EXPIRED where invitation.projectId = :projectId and lower(invitation.inviteeEmailSnapshot) = lower(:email) and invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.PENDING and invitation.expiresAt <= :now")
     int expirePending(
             @Param("projectId") UUID projectId,
-            @Param("inviteeUserId") UUID inviteeUserId,
+            @Param("email") String email,
             @Param("now") Instant now);
 }
