@@ -73,4 +73,26 @@ public class UserEntity {
         this.status = UserStatus.ACTIVE;
         this.updatedAt = now;
     }
+
+    public void changeStatus(UserStatus nextStatus, Instant now) {
+        if (nextStatus == UserStatus.PENDING_VERIFICATION) {
+            throw new IllegalArgumentException(
+                    "Account cannot transition back to pending verification");
+        }
+        this.status = nextStatus;
+        incrementTokenVersion(now);
+    }
+
+    public void softDelete(Instant now) {
+        if (softDeletedAt != null) {
+            throw new IllegalStateException("Account is already soft-deleted");
+        }
+        softDeletedAt = now;
+        incrementTokenVersion(now);
+    }
+
+    private void incrementTokenVersion(Instant now) {
+        tokenVersion++;
+        updatedAt = now;
+    }
 }

@@ -19,7 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class PostgreSqlUpgradeMigrationIT {
 
     private static final String LEGACY_VERSION = "202610220115";
-    private static final String LATEST_VERSION = "202611080100";
+    private static final String LATEST_VERSION = "202611090100";
     private static final String SCHEMA = "core_upgrade";
 
     @Container
@@ -59,7 +59,7 @@ class PostgreSqlUpgradeMigrationIT {
     }
 
     @Test
-    void upgradesLegacySchemaWithoutDestroyingHistoricalCommercialOrTopicData() {
+    void upgradesLegacySchemaAndRemovesExcludedLegacyTables() {
         assertThat(
                         jdbcTemplate.queryForObject(
                                 "SELECT status FROM users WHERE normalized_email = 'locked@example.test'",
@@ -79,8 +79,8 @@ class PostgreSqlUpgradeMigrationIT {
         assertThat(project.get("research_domain_id").toString())
                 .isEqualTo("20000000-0000-0000-0000-000000000001");
 
-        assertThat(tableExists("project_topic_profiles")).isTrue();
-        assertThat(tableExists("plans")).isTrue();
+        assertThat(tableExists("project_topic_profiles")).isFalse();
+        assertThat(tableExists("plans")).isFalse();
         assertThat(columnExists("projects", "active_topic_profile_id")).isFalse();
         assertThat(
                         jdbcTemplate.queryForList(

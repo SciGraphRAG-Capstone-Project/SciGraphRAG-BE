@@ -14,8 +14,7 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithBusinessBaselineReconciliation()
-            throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithLegacyTableCleanup() throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -27,7 +26,7 @@ class FlywayMigrationInventoryTest {
                         "V202610201200__add_auth_rotation_lineage.sql",
                         "V202610201300__protect_immutable_decision_fields.sql",
                         "V202610220115__add_payment_plan_reference.sql")
-                .endsWith("V202611080100__reconcile_current_backend_with_business_baseline.sql");
+                .endsWith("V202611090100__remove_excluded_legacy_tables.sql");
     }
 
     @Test

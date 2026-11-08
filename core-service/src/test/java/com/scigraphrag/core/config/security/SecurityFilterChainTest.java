@@ -18,6 +18,7 @@ import com.scigraphrag.core.modules.identity.refresh.RefreshTokenService;
 import com.scigraphrag.core.modules.identity.security.AuthCorsConfiguration;
 import com.scigraphrag.core.modules.identity.security.TrustedOriginValidator;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
+import com.scigraphrag.core.modules.identity.service.GoogleIdentityLinkingService;
 import com.scigraphrag.core.modules.identity.web.AuthCookieFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,7 @@ class SecurityFilterChainTest {
     private MockMvc mvc;
 
     @MockitoBean private AuthApplicationService service;
+    @MockitoBean private GoogleIdentityLinkingService googleLinking;
     @MockitoBean private TrustedOriginValidator origins;
     @MockitoBean private GoogleIdentityVerifier google;
     @MockitoBean private AuthMapper mapper;

@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.web.CorrelationIdFilter;
+import com.scigraphrag.core.modules.identity.security.CredentialAuthenticationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.time.Clock;
@@ -61,6 +62,8 @@ class GlobalExceptionHandlerTest {
                                 .content("{\"name\":\"\"}"))
                 .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.errorCode").value("VALIDATION_ERROR"))
+                .andExpect(
+                        jsonPath("$.message").value("Validation failed: name: must not be blank"))
                 .andExpect(jsonPath("$.details[0].field").value("name"))
                 .andExpect(jsonPath("$.details[0].reason").value("must not be blank"))
                 .andExpect(jsonPath("$.details[0].rejectedValue").doesNotExist());
@@ -77,6 +80,14 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value("Request body is malformed"));
     }
 
+    @Test
+    void mapsLocalCredentialFailureToUserFriendlySafeMessage() throws Exception {
+        mockMvc.perform(get("/test/login"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"))
+                .andExpect(jsonPath("$.message").value("Username or password is incorrect"));
+    }
+
     @RestController
     @RequestMapping("/test")
     static class FailingController {
@@ -89,6 +100,11 @@ class GlobalExceptionHandlerTest {
 
         @PostMapping("/validate")
         void validate(@Valid @RequestBody TestRequest request) {}
+
+        @GetMapping("/login")
+        void login() {
+            throw new CredentialAuthenticationException();
+        }
     }
 
     record TestRequest(@NotBlank String name) {}

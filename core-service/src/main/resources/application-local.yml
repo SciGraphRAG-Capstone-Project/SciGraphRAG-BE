@@ -10,8 +10,17 @@ spring:
   flyway:
     clean-disabled: true
   mail:
-    host: ${CORE_EMAIL_HOST:127.0.0.1}
-    port: ${CORE_EMAIL_PORT:1025}
+    host: ${CORE_EMAIL_HOST}
+    port: ${CORE_EMAIL_PORT}
+    username: ${CORE_EMAIL_USERNAME}
+    password: ${CORE_EMAIL_PASSWORD}
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
 
 core:
   project:
@@ -30,12 +39,12 @@ core:
     google-jwks-uri: ${CORE_GOOGLE_JWKS_URI:https://www.googleapis.com/oauth2/v3/certs}
     web-origin: ${CORE_WEB_ORIGIN:http://localhost:5173}
   email:
-    host: ${CORE_EMAIL_HOST:127.0.0.1}
-    port: ${CORE_EMAIL_PORT:1025}
-    username: ""
-    password: ""
-    authentication-required: false
-    from: ${CORE_EMAIL_FROM:no-reply@scigraphrag.local}
+    host: ${CORE_EMAIL_HOST}
+    port: ${CORE_EMAIL_PORT}
+    username: ${CORE_EMAIL_USERNAME}
+    password: ${CORE_EMAIL_PASSWORD}
+    authentication-required: true
+    from: ${CORE_EMAIL_FROM}
   auth:
     refresh-cookie-secure: ${CORE_AUTH_REFRESH_COOKIE_SECURE:false}
 

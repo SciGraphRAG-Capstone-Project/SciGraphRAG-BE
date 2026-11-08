@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,12 +49,12 @@ public class GlobalExceptionHandler {
     })
     ResponseEntity<ErrorResponse> handleInvalidCredential(
             RuntimeException exception, HttpServletRequest request) {
+        String message =
+                exception instanceof CredentialAuthenticationException
+                        ? "Username or password is incorrect"
+                        : "Invalid credentials";
         return response(
-                HttpStatus.UNAUTHORIZED,
-                ErrorCode.INVALID_CREDENTIALS,
-                "Invalid credentials",
-                request,
-                null);
+                HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS, message, request, null);
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -66,7 +67,7 @@ public class GlobalExceptionHandler {
         return response(
                 HttpStatus.UNPROCESSABLE_CONTENT,
                 ErrorCode.VALIDATION_ERROR,
-                GENERIC_VALIDATION_MESSAGE,
+                validationMessage(details),
                 request,
                 details);
     }
@@ -101,6 +102,15 @@ public class GlobalExceptionHandler {
                         ? GENERIC_VALIDATION_MESSAGE
                         : error.getDefaultMessage();
         return new ValidationViolation(error.getField(), reason);
+    }
+
+    private String validationMessage(List<ValidationViolation> details) {
+        if (details.isEmpty()) {
+            return GENERIC_VALIDATION_MESSAGE;
+        }
+        return details.stream()
+                .map(violation -> violation.field() + ": " + violation.reason())
+                .collect(Collectors.joining("; ", "Validation failed: ", ""));
     }
 
     private ResponseEntity<ErrorResponse> response(

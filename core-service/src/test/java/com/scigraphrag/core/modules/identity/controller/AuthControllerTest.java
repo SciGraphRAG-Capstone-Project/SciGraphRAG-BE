@@ -8,6 +8,7 @@ import com.scigraphrag.core.modules.identity.dto.request.*;
 import com.scigraphrag.core.modules.identity.dto.response.*;
 import com.scigraphrag.core.modules.identity.mapper.AuthMapper;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
+import com.scigraphrag.core.modules.identity.service.GoogleIdentityLinkingService;
 import com.scigraphrag.core.modules.identity.web.AuthCookieFactory;
 import java.time.Instant;
 import java.util.UUID;
@@ -19,6 +20,7 @@ class AuthControllerTest {
     private AuthApplicationService service;
     private AuthMapper mapper;
     private AuthCookieFactory cookies;
+    private GoogleIdentityLinkingService googleLinking;
     private AuthController controller;
     private AuthApplicationService.Session session;
     private AuthApplicationService.AuthenticatedUser user;
@@ -29,7 +31,8 @@ class AuthControllerTest {
         service = mock(AuthApplicationService.class);
         mapper = mock(AuthMapper.class);
         cookies = new AuthCookieFactory(authPolicy());
-        controller = new AuthController(service, mapper, cookies);
+        googleLinking = mock(GoogleIdentityLinkingService.class);
+        controller = new AuthController(service, googleLinking, mapper, cookies);
         user =
                 new AuthApplicationService.AuthenticatedUser(
                         UUID.randomUUID(),

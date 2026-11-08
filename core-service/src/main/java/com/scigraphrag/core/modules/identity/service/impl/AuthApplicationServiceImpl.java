@@ -81,6 +81,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
         UserEntity user =
                 users.findByNormalizedEmail(normalized)
                         .orElseThrow(AuthApplicationServiceImpl::authFailure);
+        if (user.getSoftDeletedAt() != null) throw authFailure();
         user.activate(clock.instant());
         return toAuthenticatedUser(user);
     }
@@ -140,6 +141,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
                             null,
                             now));
         }
+        if (!isActiveAccount(user)) throw authFailure();
         return issue(toAuthenticatedUser(user), "google");
     }
 
@@ -150,7 +152,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
                     refreshSessions.rotate(rawToken, fingerprint, clock.instant());
             AuthenticatedUser user =
                     users.findById(rotation.userId())
-                            .filter(candidate -> candidate.getStatus() == UserStatus.ACTIVE)
+                            .filter(this::isActiveAccount)
                             .map(this::toAuthenticatedUser)
                             .orElseThrow(AuthApplicationServiceImpl::authFailure);
             return toSession(
@@ -171,8 +173,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
     private Optional<LocalCredentialAuthenticator.CredentialRecord<AuthenticatedUser>>
             localCredential(String normalizedEmail) {
         Optional<UserEntity> user =
-                users.findByNormalizedEmail(normalizedEmail)
-                        .filter(candidate -> candidate.getStatus() == UserStatus.ACTIVE);
+                users.findByNormalizedEmail(normalizedEmail).filter(this::isActiveAccount);
         if (user.isEmpty()) return Optional.empty();
         return identities
                 .findByProviderAndProviderSubject(AuthProvider.LOCAL, normalizedEmail)
@@ -188,6 +189,10 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
                 refreshSessions.start(user.id(), deviceInfo, clock.instant());
         return toSession(
                 accessTokens.issue(user.id(), user.role(), user.tokenVersion()), refresh, user);
+    }
+
+    private boolean isActiveAccount(UserEntity user) {
+        return user.getStatus() == UserStatus.ACTIVE && user.getSoftDeletedAt() == null;
     }
 
     private AuthenticatedUser toAuthenticatedUser(UserEntity user) {

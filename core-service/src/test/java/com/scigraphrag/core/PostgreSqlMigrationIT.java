@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,14 +63,60 @@ class PostgreSqlMigrationIT {
                         WHERE indexrelid = 'ix_project_invitations_pending_email'::regclass
                         """,
                         Boolean.class);
+        Integer excludedLegacyTableCount =
+                jdbcTemplate.queryForObject(
+                        """
+                        SELECT count(*)
+                        FROM information_schema.tables
+                        WHERE table_schema = 'public'
+                          AND table_name IN (
+                              'ai_jobs', 'corpora', 'corpus_papers', 'corpus_snapshot_papers',
+                              'corpus_snapshots', 'credit_ledger', 'credit_wallets',
+                              'curation_actions', 'entitlement_features', 'graph_builds',
+                              'graph_exports', 'paper_inclusion_decisions',
+                              'paper_processing_versions', 'paper_validation_runs', 'papers',
+                              'payment_transactions', 'plan_features', 'plans',
+                              'project_topic_profiles', 'review_tasks', 'subscriptions',
+                              'usage_events', 'webhook_events'
+                          )
+                        """,
+                        Integer.class);
+        Set<String> currentCoreTables =
+                new TreeSet<>(
+                        jdbcTemplate.queryForList(
+                                """
+                                SELECT table_name
+                                FROM information_schema.tables
+                                WHERE table_schema = 'public'
+                                  AND table_name <> 'flyway_schema_history'
+                                ORDER BY table_name
+                                """,
+                                String.class));
 
         assertThat(activeTopicPointerCount).isZero();
         assertThat(canonicalPermissionCount).isEqualTo(21);
         assertThat(pendingEmailIndexIsUnique).isFalse();
+        assertThat(excludedLegacyTableCount).isZero();
+        assertThat(currentCoreTables)
+                .containsExactlyInAnyOrder(
+                        "audit_events",
+                        "auth_identities",
+                        "auth_sessions",
+                        "email_verification_otps",
+                        "inbox_events",
+                        "outbox_events",
+                        "permissions",
+                        "project_invitations",
+                        "project_member_permission_overrides",
+                        "project_members",
+                        "project_role_permissions",
+                        "projects",
+                        "research_domains",
+                        "users");
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611080100");
+        assertThat(flywayRow.get("version")).isEqualTo("202611090100");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 

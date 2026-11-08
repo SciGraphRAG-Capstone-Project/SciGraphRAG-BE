@@ -1,6 +1,7 @@
 package com.scigraphrag.core.modules.identity.controller;
 
 import com.scigraphrag.core.common.api.ApiResponse;
+import com.scigraphrag.core.common.web.CurrentUserId;
 import com.scigraphrag.core.modules.identity.dto.request.ConfirmOtpRequest;
 import com.scigraphrag.core.modules.identity.dto.request.GoogleLoginRequest;
 import com.scigraphrag.core.modules.identity.dto.request.LoginRequest;
@@ -12,9 +13,11 @@ import com.scigraphrag.core.modules.identity.dto.response.UserResponse;
 import com.scigraphrag.core.modules.identity.mapper.AuthMapper;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService.OtpChallenge;
+import com.scigraphrag.core.modules.identity.service.GoogleIdentityLinkingService;
 import com.scigraphrag.core.modules.identity.web.AuthCookieFactory;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +28,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class AuthController {
     private final AuthApplicationService service;
+    private final GoogleIdentityLinkingService googleLinking;
     private final AuthMapper mapper;
     private final AuthCookieFactory cookies;
 
@@ -76,6 +80,13 @@ public class AuthController {
     public ResponseEntity<ApiResponse<TokenResponse>> google(
             @Valid @RequestBody GoogleLoginRequest request) {
         return withCookie(service.google(request.idToken()));
+    }
+
+    @PostMapping("/google/link")
+    public ResponseEntity<ApiResponse<UserResponse>> linkGoogle(
+            @CurrentUserId UUID userId, @Valid @RequestBody GoogleLoginRequest request) {
+        UserResponse user = mapper.toUserResponse(googleLinking.link(userId, request.idToken()));
+        return ResponseEntity.ok(ApiResponse.of(200, "Google identity linked", user));
     }
 
     @PostMapping("/token/refresh")

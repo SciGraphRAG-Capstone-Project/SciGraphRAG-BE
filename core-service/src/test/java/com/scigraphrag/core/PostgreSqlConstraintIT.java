@@ -3,7 +3,6 @@ package com.scigraphrag.core;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.sql.Statement;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -14,7 +13,6 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -164,53 +162,6 @@ class PostgreSqlConstraintIT {
     }
 
     @Test
-    void enforcesReadyActiveBuildAndImmutableHistory() {
-        UUID projectId = UUID.randomUUID();
-        UUID firstBuild = UUID.randomUUID();
-        UUID secondBuild = UUID.randomUUID();
-        insertWithoutForeignKeyChecks(
-                "INSERT INTO graph_builds (id, project_id, corpus_snapshot_id, topic_profile_id, ai_job_id, build_number, schema_version, configuration_id, manifest_object_key, manifest_hash, status, active, created_at) VALUES ('"
-                        + firstBuild
-                        + "', '"
-                        + projectId
-                        + "', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, 1, 'test', 'manifest', 'hash', 'READY', false, now())",
-                "INSERT INTO graph_builds (id, project_id, corpus_snapshot_id, topic_profile_id, ai_job_id, build_number, schema_version, configuration_id, manifest_object_key, manifest_hash, status, active, created_at) VALUES ('"
-                        + secondBuild
-                        + "', '"
-                        + projectId
-                        + "', gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 2, 1, 'test', 'manifest', 'hash', 'READY', false, now())");
-        assertThat(
-                        jdbcTemplate.update(
-                                "UPDATE graph_builds SET active = true WHERE id = ?", firstBuild))
-                .isEqualTo(1);
-        assertThatThrownBy(
-                        () ->
-                                jdbcTemplate.update(
-                                        "UPDATE graph_builds SET status = 'RUNNING' WHERE id = ?",
-                                        firstBuild))
-                .isInstanceOf(DataAccessException.class);
-        assertThatThrownBy(
-                        () ->
-                                jdbcTemplate.update(
-                                        "UPDATE graph_builds SET active = true WHERE id = ?",
-                                        secondBuild))
-                .isInstanceOf(DataAccessException.class);
-
-        UUID curationId = UUID.randomUUID();
-        insertWithoutForeignKeyChecks(
-                "INSERT INTO curation_actions (id, review_task_id, actor_member_id, action, proposed_value_json, reason, idempotency_key, status, created_at) VALUES ('"
-                        + curationId
-                        + "', gen_random_uuid(), gen_random_uuid(), 'ACCEPT', '{}', 'reason', 'curation-key', 'RECORDED', now())");
-
-        assertImmutableUpdate("curation_actions", "reason = 'mutated'", curationId);
-        assertThat(
-                        jdbcTemplate.update(
-                                "UPDATE curation_actions SET status = 'APPLYING' WHERE id = ?",
-                                curationId))
-                .isEqualTo(1);
-    }
-
-    @Test
     void immutableAuditEventRejectsUpdateAndDelete() {
         UUID eventId = UUID.randomUUID();
         jdbcTemplate.update(
@@ -290,31 +241,6 @@ class PostgreSqlConstraintIT {
                 status,
                 now.plusDays(7),
                 now);
-    }
-
-    private void assertImmutableUpdate(String table, String assignment, UUID id) {
-        assertThatThrownBy(
-                        () ->
-                                jdbcTemplate.update(
-                                        "UPDATE " + table + " SET " + assignment + " WHERE id = ?",
-                                        id))
-                .isInstanceOf(DataAccessException.class);
-    }
-
-    private void insertWithoutForeignKeyChecks(String... statements) {
-        jdbcTemplate.execute(
-                (ConnectionCallback<Void>)
-                        connection -> {
-                            try (Statement statement = connection.createStatement()) {
-                                statement.execute("SET session_replication_role = replica");
-                                try {
-                                    for (String sql : statements) statement.executeUpdate(sql);
-                                } finally {
-                                    statement.execute("SET session_replication_role = origin");
-                                }
-                            }
-                            return null;
-                        });
     }
 
     @TestConfiguration(proxyBeanMethods = false)
