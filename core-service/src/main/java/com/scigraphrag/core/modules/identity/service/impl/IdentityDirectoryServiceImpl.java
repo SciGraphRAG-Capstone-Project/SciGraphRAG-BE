@@ -26,6 +26,19 @@ public class IdentityDirectoryServiceImpl implements IdentityDirectoryService {
         return users.findById(userId).map(this::view);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isActive(UUID userId) {
+        return users.findById(userId)
+                .filter(
+                        user ->
+                                user.getStatus()
+                                        == com.scigraphrag.core.modules.identity.enums.UserStatus
+                                                .ACTIVE)
+                .filter(user -> user.getSoftDeletedAt() == null)
+                .isPresent();
+    }
+
     private UserAccount view(UserEntity user) {
         return new UserAccount(
                 user.getId(),

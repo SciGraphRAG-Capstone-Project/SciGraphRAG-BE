@@ -91,6 +91,10 @@ public class UserEntity {
         incrementTokenVersion(now);
     }
 
+    public void revokeAllSessions(Instant now) {
+        incrementTokenVersion(now);
+    }
+
     private void incrementTokenVersion(Instant now) {
         tokenVersion++;
         updatedAt = now;

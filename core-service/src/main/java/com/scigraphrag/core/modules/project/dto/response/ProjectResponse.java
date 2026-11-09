@@ -13,5 +13,7 @@ public record ProjectResponse(
         ProjectStatus status,
         UUID researchDomainId,
         ProjectMembershipResponse currentMembership,
+        Instant deletedAt,
+        Instant purgeAfter,
         Instant createdAt,
         Instant updatedAt) {}

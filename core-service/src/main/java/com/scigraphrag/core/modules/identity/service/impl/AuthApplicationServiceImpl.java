@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.identity.service.impl;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.config.security.AuthPolicyProperties;
+import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.identity.entity.AuthIdentityEntity;
 import com.scigraphrag.core.modules.identity.entity.UserEntity;
 import com.scigraphrag.core.modules.identity.enums.AuthProvider;
@@ -44,6 +45,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
     private final GoogleIdentityVerifier googleIdentityVerifier;
     private final AuthPolicyProperties properties;
     private final Clock clock;
+    private final AuditService audit;
 
     @Override
     @Transactional
@@ -155,10 +157,13 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
                             .filter(this::isActiveAccount)
                             .map(this::toAuthenticatedUser)
                             .orElseThrow(AuthApplicationServiceImpl::authFailure);
-            return toSession(
-                    accessTokens.issue(user.id(), user.role(), user.tokenVersion()),
-                    rotation.refreshToken(),
-                    user);
+            Session session =
+                    toSession(
+                            accessTokens.issue(user.id(), user.role(), user.tokenVersion()),
+                            rotation.refreshToken(),
+                            user);
+            audit.record(user.id(), null, null, "AUTH_SESSION_ROTATED", "USER", user.id(), null);
+            return session;
         } catch (RefreshSessionService.InvalidRefreshTokenException exception) {
             throw authFailure();
         }
@@ -167,7 +172,26 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
     @Override
     public void logout(String rawToken) {
         if (rawToken == null || rawToken.isBlank()) throw authFailure();
-        refreshSessions.logout(rawToken, clock.instant());
+        UUID userId = refreshSessions.logout(rawToken, clock.instant());
+        audit.record(userId, null, null, "AUTH_SESSION_LOGGED_OUT", "USER", userId, null);
+    }
+
+    @Override
+    @Transactional
+    public void logoutAll(UUID userId, String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) throw authFailure();
+        Instant now = clock.instant();
+        UserEntity user =
+                users.findById(userId)
+                        .filter(this::isActiveAccount)
+                        .orElseThrow(AuthApplicationServiceImpl::authFailure);
+        try {
+            refreshSessions.revokeAllOwnedBy(userId, rawToken, now);
+        } catch (RefreshSessionService.InvalidRefreshTokenException exception) {
+            throw authFailure();
+        }
+        user.revokeAllSessions(now);
+        audit.record(userId, null, null, "AUTH_ALL_SESSIONS_REVOKED", "USER", userId, null);
     }
 
     private Optional<LocalCredentialAuthenticator.CredentialRecord<AuthenticatedUser>>
@@ -187,8 +211,13 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
     private Session issue(AuthenticatedUser user, String deviceInfo) {
         RefreshTokenService.IssuedRefreshToken refresh =
                 refreshSessions.start(user.id(), deviceInfo, clock.instant());
-        return toSession(
-                accessTokens.issue(user.id(), user.role(), user.tokenVersion()), refresh, user);
+        Session session =
+                toSession(
+                        accessTokens.issue(user.id(), user.role(), user.tokenVersion()),
+                        refresh,
+                        user);
+        audit.record(user.id(), null, null, "AUTH_SESSION_CREATED", "USER", user.id(), null);
+        return session;
     }
 
     private boolean isActiveAccount(UserEntity user) {

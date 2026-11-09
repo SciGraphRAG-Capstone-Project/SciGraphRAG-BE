@@ -10,6 +10,8 @@ public interface IdentityDirectoryService {
 
     Optional<UserAccount> findById(UUID userId);
 
+    boolean isActive(UUID userId);
+
     record UserAccount(
             UUID id,
             String normalizedEmail,

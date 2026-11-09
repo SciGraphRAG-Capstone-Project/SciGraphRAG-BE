@@ -107,6 +107,18 @@ public class AuthController {
                 .body(ApiResponse.of(200, "Logged out", null));
     }
 
+    @PostMapping("/logout-all")
+    public ResponseEntity<ApiResponse<Void>> logoutAll(
+            @CurrentUserId UUID userId,
+            @CookieValue(name = "${core.auth.refresh-cookie-name}", required = false)
+                    String token) {
+        service.logoutAll(userId, token);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, cookies.clear().toString())
+                .body(ApiResponse.of(200, "All sessions logged out", null));
+    }
+
     private ResponseEntity<ApiResponse<TokenResponse>> withCookie(
             AuthApplicationService.Session session) {
         TokenResponse body = mapper.toTokenResponse(session);

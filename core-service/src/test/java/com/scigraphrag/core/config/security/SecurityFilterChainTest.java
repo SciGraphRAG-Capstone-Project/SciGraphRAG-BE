@@ -129,6 +129,15 @@ class SecurityFilterChainTest {
         verifyNoInteractions(service);
     }
 
+    @Test
+    void rejectsLogoutAllWithoutTrustedOriginBeforeBearerAuthentication() throws Exception {
+        mvc.perform(post("/api/v1/auth/logout-all"))
+                .andExpect(status().isForbidden())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.errorCode").value("CSRF_VALIDATION_FAILED"));
+        verifyNoInteractions(service);
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @EnableWebSecurity

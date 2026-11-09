@@ -20,6 +20,8 @@ public interface AuthApplicationService {
 
     void logout(String rawToken);
 
+    void logoutAll(UUID userId, String rawToken);
+
     record AuthenticatedUser(
             UUID id,
             String email,

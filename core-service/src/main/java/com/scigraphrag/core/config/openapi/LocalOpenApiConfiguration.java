@@ -3,6 +3,7 @@ package com.scigraphrag.core.config.openapi;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.security.SecurityRequirement;
 import io.swagger.v3.oas.models.security.SecurityScheme;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -33,7 +34,8 @@ public class LocalOpenApiConfiguration {
                                 .version("v1")
                                 .description(
                                         "Local generated API view. Harness/docs/06-api-contract.yaml is the authoritative contract."))
-                .components(new Components().addSecuritySchemes(BEARER_AUTH, bearerScheme));
+                .components(new Components().addSecuritySchemes(BEARER_AUTH, bearerScheme))
+                .addSecurityItem(new SecurityRequirement().addList(BEARER_AUTH));
     }
 
     @Bean

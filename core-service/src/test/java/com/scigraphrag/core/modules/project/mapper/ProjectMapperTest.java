@@ -49,6 +49,8 @@ class ProjectMapperTest {
                         ProjectStatus.ACTIVE,
                         domainId,
                         membership,
+                        null,
+                        null,
                         now,
                         now);
         ProjectService.ProjectPage page =

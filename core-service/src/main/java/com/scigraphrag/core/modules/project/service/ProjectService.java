@@ -22,7 +22,17 @@ public interface ProjectService {
             UUID researchDomainId,
             boolean updateDomain);
 
-    void archiveProject(UUID userId, UUID projectId);
+    ProjectView archiveProject(UUID userId, UUID projectId);
+
+    ProjectView activateProject(UUID userId, UUID projectId);
+
+    ProjectView unarchiveProject(UUID userId, UUID projectId);
+
+    void moveToRecycleBin(UUID userId, UUID projectId);
+
+    ProjectView restoreProject(UUID userId, UUID projectId);
+
+    void permanentlyDeleteProject(UUID userId, UUID projectId);
 
     record ProjectDraft(String name, String description, UUID researchDomainId) {}
 
@@ -55,6 +65,8 @@ public interface ProjectService {
             ProjectStatus status,
             UUID researchDomainId,
             MembershipView currentMembership,
+            Instant deletedAt,
+            Instant purgeAfter,
             Instant createdAt,
             Instant updatedAt) {}
 
