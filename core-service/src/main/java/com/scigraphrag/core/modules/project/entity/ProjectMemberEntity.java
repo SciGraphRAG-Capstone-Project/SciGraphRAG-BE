@@ -65,4 +65,9 @@ public class ProjectMemberEntity {
         this.status = MemberStatus.REMOVED;
         this.removedAt = now;
     }
+
+    public void leave(Instant now) {
+        this.status = MemberStatus.LEFT;
+        this.removedAt = now;
+    }
 }

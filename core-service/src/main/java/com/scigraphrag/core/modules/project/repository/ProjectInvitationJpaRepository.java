@@ -1,7 +1,6 @@
 package com.scigraphrag.core.modules.project.repository;
 
 import com.scigraphrag.core.modules.project.entity.ProjectInvitationEntity;
-import com.scigraphrag.core.modules.project.enums.InvitationStatus;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Optional;
@@ -24,8 +23,11 @@ public interface ProjectInvitationJpaRepository
     Optional<ProjectInvitationEntity> findByIdAndProjectIdForUpdate(
             @Param("id") UUID id, @Param("projectId") UUID projectId);
 
-    boolean existsByProjectIdAndInviteeEmailSnapshotIgnoreCaseAndStatus(
-            UUID projectId, String inviteeEmailSnapshot, InvitationStatus status);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query(
+            "select invitation from ProjectInvitationEntity invitation where invitation.projectId = :projectId and lower(invitation.inviteeEmailSnapshot) = lower(:email) and invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.PENDING")
+    Optional<ProjectInvitationEntity> findPendingByProjectIdAndEmailForUpdate(
+            @Param("projectId") UUID projectId, @Param("email") String email);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query(

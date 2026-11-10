@@ -60,7 +60,7 @@ class PostgreSqlMigrationIT {
                         """
                         SELECT indisunique
                         FROM pg_index
-                        WHERE indexrelid = 'ix_project_invitations_pending_email'::regclass
+                        WHERE indexrelid = 'uq_project_invitations_pending_email'::regclass
                         """,
                         Boolean.class);
         Integer excludedLegacyTableCount =
@@ -95,7 +95,7 @@ class PostgreSqlMigrationIT {
 
         assertThat(activeTopicPointerCount).isZero();
         assertThat(canonicalPermissionCount).isEqualTo(21);
-        assertThat(pendingEmailIndexIsUnique).isFalse();
+        assertThat(pendingEmailIndexIsUnique).isTrue();
         assertThat(excludedLegacyTableCount).isZero();
         assertThat(currentCoreTables)
                 .containsExactlyInAnyOrder(
@@ -105,10 +105,12 @@ class PostgreSqlMigrationIT {
                         "email_verification_otps",
                         "inbox_events",
                         "outbox_events",
+                        "ownership_recovery_cases",
                         "permissions",
                         "project_invitations",
                         "project_member_permission_overrides",
                         "project_members",
+                        "project_ownership_transfers",
                         "project_role_permissions",
                         "projects",
                         "research_domains",
@@ -116,7 +118,7 @@ class PostgreSqlMigrationIT {
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611090100");
+        assertThat(flywayRow.get("version")).isEqualTo("202611091900");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 

@@ -16,6 +16,7 @@ import com.scigraphrag.core.modules.project.entity.ProjectInvitationEntity;
 import com.scigraphrag.core.modules.project.entity.ProjectMemberEntity;
 import com.scigraphrag.core.modules.project.enums.*;
 import com.scigraphrag.core.modules.project.repository.*;
+import com.scigraphrag.core.modules.project.service.InvitationDeliveryPort;
 import com.scigraphrag.core.modules.project.service.InvitationService;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.nio.ByteBuffer;
@@ -34,6 +35,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @RequiredArgsConstructor
@@ -49,6 +52,7 @@ public class InvitationServiceImpl implements InvitationService {
     private final ProjectPermissionService permissions;
     private final AuditService audit;
     private final TransactionalEventStore events;
+    private final InvitationDeliveryPort delivery;
     private final ProjectInvitationProperties properties;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -106,14 +110,25 @@ public class InvitationServiceImpl implements InvitationService {
                         ErrorCode.IDEMPOTENCY_CONFLICT,
                         "Idempotency key was reused with a different invitation request");
             }
+            if (existing.get().getStatus() == InvitationStatus.PENDING) {
+                deliverAfterCommit(email, rawToken, existing.get().getExpiresAt());
+            }
             return new IssuedInvitation(original, rawToken);
         }
 
         Instant now = clock.instant();
         invitations.expirePending(projectId, email, now);
-        if (invitations.existsByProjectIdAndInviteeEmailSnapshotIgnoreCaseAndStatus(
-                projectId, email, InvitationStatus.PENDING)) {
-            throw duplicate("An active invitation already exists for this email and Project");
+        Optional<ProjectInvitationEntity> pending =
+                invitations.findPendingByProjectIdAndEmailForUpdate(projectId, email);
+        if (pending.isPresent()) {
+            ProjectInvitationEntity existingPending = pending.get();
+            if (existingPending.getRole() != draft.role()) {
+                throw duplicate(
+                        "A pending invitation with a different role already exists for this email and Project");
+            }
+            String existingToken = rawToken(existingPending.getId());
+            deliverAfterCommit(email, existingToken, existingPending.getExpiresAt());
+            return new IssuedInvitation(view(existingPending), existingToken);
         }
         ProjectInvitationEntity invitation =
                 invitations.save(
@@ -137,6 +152,7 @@ public class InvitationServiceImpl implements InvitationService {
                 invitationId,
                 null);
         appendEvent(invitation, "project.invitation.created");
+        deliverAfterCommit(email, rawToken, invitation.getExpiresAt());
         return new IssuedInvitation(view(invitation), rawToken);
     }
 
@@ -169,28 +185,46 @@ public class InvitationServiceImpl implements InvitationService {
     @Transactional
     public ProjectService.MembershipView accept(UUID actorUserId, String rawToken) {
         Instant now = clock.instant();
-        ProjectInvitationEntity invitation = requireClaimable(rawToken, now);
-        requireActiveProject(invitation.getProjectId());
+        ProjectInvitationEntity invitation = requireByToken(rawToken);
+        expireIfNeeded(invitation, now);
+        if (invitation.getStatus() == InvitationStatus.EXPIRED) {
+            throw invitationExpired();
+        }
+        requireActiveProjectForUpdate(invitation.getProjectId());
         IdentityDirectoryService.UserAccount invitee =
                 identities
                         .findById(actorUserId)
                         .filter(value -> value.status() == UserStatus.ACTIVE)
-                        .orElseThrow(() -> invalidState("Invitation is not claimable"));
+                        .filter(value -> identities.isActive(value.id()))
+                        .orElseThrow(() -> invalidInvitation("Invitation is not claimable"));
+        if (invitation.getStatus() == InvitationStatus.ACCEPTED
+                && actorUserId.equals(invitation.getInviteeUserId())) {
+            ProjectMemberEntity existingMember =
+                    members.findByInvitationId(invitation.getId())
+                            .orElseThrow(
+                                    () ->
+                                            invalidInvitation(
+                                                    "Accepted invitation has no membership outcome"));
+            return membershipView(existingMember);
+        }
+        if (invitation.getStatus() != InvitationStatus.PENDING) {
+            throw invalidInvitation("Invitation is not claimable");
+        }
         if (!MessageDigest.isEqual(
                 invitee.normalizedEmail().getBytes(StandardCharsets.UTF_8),
                 invitation.getInviteeEmailSnapshot().getBytes(StandardCharsets.UTF_8))) {
-            throw forbidden("Invitation does not belong to the authenticated account");
+            throw invitationEmailMismatch();
         }
         if (invitation.getInviteeUserId() != null
                 && !invitation.getInviteeUserId().equals(actorUserId)) {
-            throw forbidden("Invitation does not belong to the authenticated account");
+            throw invitationEmailMismatch();
         }
         invitation.bindInvitee(actorUserId);
 
         if (members.findByProjectIdAndUserIdAndStatus(
                         invitation.getProjectId(), actorUserId, MemberStatus.ACTIVE)
                 .isPresent()) {
-            throw invalidState("Invitation is not claimable");
+            throw invalidInvitation("Invitation is not claimable");
         }
         ProjectMemberEntity member =
                 members.save(
@@ -211,28 +245,26 @@ public class InvitationServiceImpl implements InvitationService {
                 invitation.getId(),
                 null);
         appendEvent(invitation, "project.invitation.accepted");
-        return new ProjectService.MembershipView(
-                member.getId(),
-                member.getProjectId(),
-                member.getUserId(),
-                member.getRole(),
-                member.getStatus(),
-                permissions.resolve(member.getId(), member.getRole()),
-                member.getJoinedAt(),
-                member.getRemovedAt());
+        return membershipView(member);
     }
 
     @Override
     @Transactional
     public void decline(UUID actorUserId, String rawToken) {
-        ProjectInvitationEntity invitation = requireClaimable(rawToken, clock.instant());
+        ProjectInvitationEntity invitation = requireByToken(rawToken);
+        expireIfNeeded(invitation, clock.instant());
+        if (invitation.getStatus() == InvitationStatus.EXPIRED) throw invitationExpired();
+        if (invitation.getStatus() != InvitationStatus.PENDING) {
+            throw invalidInvitation("Invitation is not claimable");
+        }
         IdentityDirectoryService.UserAccount invitee =
                 identities
                         .findById(actorUserId)
                         .filter(value -> value.status() == UserStatus.ACTIVE)
-                        .orElseThrow(() -> invalidState("Invitation is not claimable"));
+                        .filter(value -> identities.isActive(value.id()))
+                        .orElseThrow(() -> invalidInvitation("Invitation is not claimable"));
         if (!invitee.normalizedEmail().equals(invitation.getInviteeEmailSnapshot())) {
-            throw forbidden("Invitation does not belong to the authenticated account");
+            throw invitationEmailMismatch();
         }
         invitation.bindInvitee(actorUserId);
         invitation.decline();
@@ -247,7 +279,7 @@ public class InvitationServiceImpl implements InvitationService {
         appendEvent(invitation, "project.invitation.declined");
     }
 
-    private ProjectInvitationEntity requireClaimable(String rawToken, Instant now) {
+    private ProjectInvitationEntity requireByToken(String rawToken) {
         if (rawToken == null || rawToken.length() < 32 || rawToken.length() > 512) {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
@@ -257,15 +289,14 @@ public class InvitationServiceImpl implements InvitationService {
         ProjectInvitationEntity invitation =
                 invitations
                         .findByTokenHashForUpdate(sha256Hex(rawToken))
-                        .orElseThrow(() -> invalidState("Invitation is not claimable"));
-        expireIfNeeded(invitation, now);
-        if (invitation.getStatus() != InvitationStatus.PENDING) {
-            throw invalidState("Invitation is not claimable");
-        }
+                        .orElseThrow(() -> invalidInvitation("Invitation is not claimable"));
         return invitation;
     }
 
     private ProjectMemberEntity requireOwner(UUID actorUserId, UUID projectId) {
+        if (!identities.isActive(actorUserId)) {
+            throw forbidden("Active account is required");
+        }
         ProjectMemberEntity member =
                 members.findByProjectIdAndUserIdAndStatus(
                                 projectId, actorUserId, MemberStatus.ACTIVE)
@@ -277,17 +308,6 @@ public class InvitationServiceImpl implements InvitationService {
         return member;
     }
 
-    private void requireActiveProject(UUID projectId) {
-        if (projects.findById(projectId)
-                .filter(
-                        value ->
-                                value.getStatus() == ProjectStatus.DRAFT
-                                        || value.getStatus() == ProjectStatus.ACTIVE)
-                .isEmpty()) {
-            throw notFound("Project accepting invitations was not found");
-        }
-    }
-
     private void requireActiveProjectForUpdate(UUID projectId) {
         if (projects.findForUpdate(projectId)
                 .filter(
@@ -295,8 +315,34 @@ public class InvitationServiceImpl implements InvitationService {
                                 value.getStatus() == ProjectStatus.DRAFT
                                         || value.getStatus() == ProjectStatus.ACTIVE)
                 .isEmpty()) {
-            throw notFound("Active Project was not found");
+            throw membershipLocked("Project does not accept membership changes");
         }
+    }
+
+    private ProjectService.MembershipView membershipView(ProjectMemberEntity member) {
+        return new ProjectService.MembershipView(
+                member.getId(),
+                member.getProjectId(),
+                member.getUserId(),
+                member.getRole(),
+                member.getStatus(),
+                permissions.resolve(member.getId(), member.getRole()),
+                member.getJoinedAt(),
+                member.getRemovedAt());
+    }
+
+    private void deliverAfterCommit(String email, String token, Instant expiresAt) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            delivery.deliver(email, token, expiresAt);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        delivery.deliver(email, token, expiresAt);
+                    }
+                });
     }
 
     private void expireIfNeeded(ProjectInvitationEntity invitation, Instant now) {
@@ -321,20 +367,6 @@ public class InvitationServiceImpl implements InvitationService {
     private List<OverrideDraft> readOverrides(JsonNode value) {
         if (value == null || value.isNull()) return List.of();
         return objectMapper.convertValue(value, OVERRIDE_LIST);
-    }
-
-    private List<OverrideDraft> safeOverrides(List<OverrideDraft> value) {
-        return value == null ? List.of() : List.copyOf(value);
-    }
-
-    private List<ProjectPermissionService.OverrideDraft> toPermissionDrafts(
-            List<OverrideDraft> values) {
-        return values.stream()
-                .map(
-                        value ->
-                                new ProjectPermissionService.OverrideDraft(
-                                        value.permissionCode(), value.effect(), value.reason()))
-                .toList();
     }
 
     private boolean sameDraft(
@@ -433,6 +465,26 @@ public class InvitationServiceImpl implements InvitationService {
 
     private ApiException invalidState(String message) {
         return new ApiException(HttpStatus.CONFLICT, ErrorCode.INVALID_STATE_TRANSITION, message);
+    }
+
+    private ApiException invalidInvitation(String message) {
+        return new ApiException(HttpStatus.CONFLICT, ErrorCode.INVITATION_INVALID_OR_USED, message);
+    }
+
+    private ApiException invitationExpired() {
+        return new ApiException(
+                HttpStatus.CONFLICT, ErrorCode.INVITATION_EXPIRED, "Invitation has expired");
+    }
+
+    private ApiException invitationEmailMismatch() {
+        return new ApiException(
+                HttpStatus.FORBIDDEN,
+                ErrorCode.INVITATION_EMAIL_MISMATCH,
+                "Invitation does not belong to the authenticated account");
+    }
+
+    private ApiException membershipLocked(String message) {
+        return new ApiException(HttpStatus.CONFLICT, ErrorCode.PROJECT_MEMBERSHIP_LOCKED, message);
     }
 
     private ApiException forbidden(String message) {

@@ -7,6 +7,7 @@ import com.scigraphrag.core.modules.project.dto.request.PermissionOverrideInput;
 import com.scigraphrag.core.modules.project.dto.response.*;
 import com.scigraphrag.core.modules.project.service.InvitationService;
 import com.scigraphrag.core.modules.project.service.MemberService;
+import com.scigraphrag.core.modules.project.service.OwnershipTransferService;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.util.List;
 import org.mapstruct.Mapper;
@@ -40,6 +41,8 @@ public interface ProjectMapper {
                     source);
 
     MemberPageResponse toResponse(MemberService.MemberPage source);
+
+    OwnershipTransferResponse toResponse(OwnershipTransferService.TransferView source);
 
     default PermissionDefinitionResponse toResponse(
             com.scigraphrag.core.modules.authorization.service.ProjectPermissionService

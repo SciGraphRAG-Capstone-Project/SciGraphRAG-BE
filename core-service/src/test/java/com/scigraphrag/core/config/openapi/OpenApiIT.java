@@ -73,7 +73,15 @@ class OpenApiIT {
                         "/api/v1/projects/{projectId}/archive",
                         "/api/v1/projects/{projectId}/unarchive",
                         "/api/v1/projects/{projectId}/restore",
-                        "/api/v1/projects/{projectId}/permanent-delete");
+                        "/api/v1/projects/{projectId}/permanent-delete",
+                        "/api/v1/projects/{projectId}/invitations",
+                        "/api/v1/project-invitations/{invitationToken}/accept",
+                        "/api/v1/project-invitations/{invitationToken}/decline",
+                        "/api/v1/projects/{projectId}/members",
+                        "/api/v1/projects/{projectId}/members/me",
+                        "/api/v1/projects/{projectId}/permissions",
+                        "/api/v1/projects/{projectId}/ownership-transfers",
+                        "/api/v1/ownership-transfers/{transferId}/accept");
         assertThat(swaggerUi.statusCode()).isEqualTo(200);
         assertThat(swaggerUi.body()).containsIgnoringCase("swagger");
     }

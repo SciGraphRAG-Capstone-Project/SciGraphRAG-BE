@@ -23,6 +23,8 @@ public interface MemberService {
 
     void remove(UUID actorUserId, UUID projectId, UUID memberId);
 
+    void leave(UUID actorUserId, UUID projectId);
+
     record MemberView(
             UUID id,
             UUID projectId,

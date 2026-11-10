@@ -58,6 +58,13 @@ class MemberServiceTest {
                         Optional.of(
                                 ProjectEntity.create(
                                         projectId, "Project", null, ownerUserId, now)));
+        when(projects.findForUpdate(projectId))
+                .thenReturn(
+                        Optional.of(
+                                ProjectEntity.create(
+                                        projectId, "Project", null, ownerUserId, now)));
+        when(identities.isActive(ownerUserId)).thenReturn(true);
+        when(identities.isActive(memberUserId)).thenReturn(true);
         when(members.findByProjectIdAndUserIdAndStatus(projectId, ownerUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
         when(permissions.allows(owner.getId(), ProjectRole.OWNER, "MEMBER_MANAGE"))
@@ -124,6 +131,7 @@ class MemberServiceTest {
 
         assertThat(member.getStatus()).isEqualTo(MemberStatus.REMOVED);
         assertThat(member.getRemovedAt()).isEqualTo(now);
+        verify(permissions).clearOverrides(member.getId());
         verify(members, never()).delete(any());
         verify(audit)
                 .record(
@@ -193,5 +201,48 @@ class MemberServiceTest {
                                         member.getId(),
                                         ProjectRole.CURATOR))
                 .hasMessage("Project Owner permission is required");
+    }
+
+    @Test
+    void nonOwnerLeavesAndOldAccessIsImmediatelyDenied() {
+        when(members.findActiveByProjectIdAndUserIdForUpdate(projectId, memberUserId))
+                .thenReturn(Optional.of(member));
+
+        service.leave(memberUserId, projectId);
+
+        assertThat(member.getStatus()).isEqualTo(MemberStatus.LEFT);
+        assertThat(member.getRemovedAt()).isEqualTo(now);
+        verify(permissions).clearOverrides(member.getId());
+        verify(audit)
+                .record(
+                        memberUserId,
+                        member.getId(),
+                        projectId,
+                        "PROJECT_MEMBER_LEFT",
+                        "PROJECT_MEMBER",
+                        member.getId(),
+                        null);
+
+        when(members.findByProjectIdAndUserIdAndStatus(
+                        projectId, memberUserId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.permissionCatalog(memberUserId, projectId))
+                .hasMessage("Active Project membership is required");
+    }
+
+    @Test
+    void ownerCannotLeaveAndCrossProjectMemberIdIsNotMutable() {
+        when(members.findActiveByProjectIdAndUserIdForUpdate(projectId, ownerUserId))
+                .thenReturn(Optional.of(owner));
+        assertThatThrownBy(() -> service.leave(ownerUserId, projectId))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("transfer ownership");
+
+        UUID foreignMemberId = UUID.randomUUID();
+        when(members.findByIdAndProjectIdForUpdate(foreignMemberId, projectId))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.remove(ownerUserId, projectId, foreignMemberId))
+                .isInstanceOf(ApiException.class)
+                .hasMessage("Project member was not found");
     }
 }
