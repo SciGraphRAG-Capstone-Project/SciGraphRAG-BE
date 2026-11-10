@@ -19,6 +19,7 @@
 # Python
 **/.venv/
 **/__pycache__/
+**/dist/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/

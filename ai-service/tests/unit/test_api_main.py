@@ -1,0 +1,23 @@
+import pytest
+
+from scigraphrag.bootstrap import api_main
+
+
+@pytest.mark.unit
+def test_api_console_entrypoint_runs_uvicorn_with_private_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    invocation: dict[str, object] = {}
+
+    def capture_run(app: str, *, host: str, port: int) -> None:
+        invocation.update(app=app, host=host, port=port)
+
+    monkeypatch.setattr(api_main.uvicorn, "run", capture_run)
+
+    api_main.main()
+
+    assert invocation == {
+        "app": "scigraphrag.bootstrap.api_main:app",
+        "host": "0.0.0.0",
+        "port": 8000,
+    }
