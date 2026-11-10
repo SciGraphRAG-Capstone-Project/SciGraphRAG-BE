@@ -46,14 +46,8 @@ class RefreshSessionServiceIT {
 
     @Test
     void replayRevokesTheWholeFamilyEvenThoughRefreshFails() {
-        UUID userId = UUID.randomUUID();
+        UUID userId = insertActiveUser();
         OffsetDateTime createdAt = OffsetDateTime.parse("2026-10-20T00:00:00Z");
-        jdbcTemplate.update(
-                "INSERT INTO users (id, normalized_email, display_name, system_role, status, created_at, updated_at) VALUES (?, ?, 'User', 'RESEARCHER', 'ACTIVE', ?, ?)",
-                userId,
-                userId + "@example.test",
-                createdAt,
-                createdAt);
         Instant now = createdAt.toInstant();
         RefreshTokenService.IssuedRefreshToken first = sessions.start(userId, "client", now);
         sessions.rotate(first.rawValue(), "client", now.plusSeconds(1));
@@ -67,6 +61,44 @@ class RefreshSessionServiceIT {
                         Integer.class,
                         userId);
         assertThat(revoked).isEqualTo(2);
+    }
+
+    @Test
+    void logoutCurrentKeepsOtherSessionUsableAndLogoutAllRevokesEverySession() {
+        UUID userId = insertActiveUser();
+        Instant now = Instant.parse("2026-10-20T00:00:00Z");
+        RefreshTokenService.IssuedRefreshToken first = sessions.start(userId, "first", now);
+        RefreshTokenService.IssuedRefreshToken second = sessions.start(userId, "second", now);
+
+        assertThat(sessions.logout(first.rawValue(), now.plusSeconds(1))).isEqualTo(userId);
+        RefreshSessionService.Rotation secondRotation =
+                sessions.rotate(second.rawValue(), "second", now.plusSeconds(2));
+        sessions.revokeAllOwnedBy(
+                userId, secondRotation.refreshToken().rawValue(), now.plusSeconds(3));
+
+        Integer revoked =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM auth_sessions WHERE user_id = ? AND revoked_at IS NOT NULL",
+                        Integer.class,
+                        userId);
+        Integer total =
+                jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM auth_sessions WHERE user_id = ?",
+                        Integer.class,
+                        userId);
+        assertThat(revoked).isEqualTo(total).isEqualTo(3);
+    }
+
+    private UUID insertActiveUser() {
+        UUID userId = UUID.randomUUID();
+        OffsetDateTime createdAt = OffsetDateTime.parse("2026-10-20T00:00:00Z");
+        jdbcTemplate.update(
+                "INSERT INTO users (id, normalized_email, display_name, system_role, status, created_at, updated_at) VALUES (?, ?, 'User', 'RESEARCHER', 'ACTIVE', ?, ?)",
+                userId,
+                userId + "@example.test",
+                createdAt,
+                createdAt);
+        return userId;
     }
 
     @TestConfiguration(proxyBeanMethods = false)

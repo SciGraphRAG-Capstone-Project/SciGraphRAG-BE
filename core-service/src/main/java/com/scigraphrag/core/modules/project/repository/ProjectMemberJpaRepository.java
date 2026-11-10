@@ -18,8 +18,6 @@ public interface ProjectMemberJpaRepository extends JpaRepository<ProjectMemberE
     Optional<ProjectMemberEntity> findByProjectIdAndUserIdAndStatus(
             UUID projectId, UUID userId, MemberStatus status);
 
-    Optional<ProjectMemberEntity> findByProjectIdAndUserId(UUID projectId, UUID userId);
-
     Page<ProjectMemberEntity> findAllByProjectId(UUID projectId, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -28,8 +26,16 @@ public interface ProjectMemberJpaRepository extends JpaRepository<ProjectMemberE
     Optional<ProjectMemberEntity> findByIdAndProjectIdForUpdate(
             @Param("memberId") UUID memberId, @Param("projectId") UUID projectId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query(
+            "select member from ProjectMemberEntity member where member.projectId = :projectId and member.userId = :userId and member.status = com.scigraphrag.core.modules.project.enums.MemberStatus.ACTIVE")
+    Optional<ProjectMemberEntity> findActiveByProjectIdAndUserIdForUpdate(
+            @Param("projectId") UUID projectId, @Param("userId") UUID userId);
+
     List<ProjectMemberEntity> findAllByUserIdAndStatus(UUID userId, MemberStatus status);
 
     Optional<ProjectMemberEntity> findByProjectIdAndRoleAndStatus(
             UUID projectId, ProjectRole role, MemberStatus status);
+
+    Optional<ProjectMemberEntity> findByInvitationId(UUID invitationId);
 }

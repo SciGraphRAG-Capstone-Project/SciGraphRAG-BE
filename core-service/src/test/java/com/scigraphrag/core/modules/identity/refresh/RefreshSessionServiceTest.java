@@ -111,4 +111,25 @@ class RefreshSessionServiceTest {
         verify(attempts).recordFailure("refresh", "client");
         verifyNoInteractions(sessions);
     }
+
+    @Test
+    void logoutAllRequiresCookieOwnedByBearerAccount() {
+        AuthSessionEntity current =
+                AuthSessionEntity.create(
+                        UUID.randomUUID(),
+                        user,
+                        tokens.digest("raw"),
+                        now.plusSeconds(600),
+                        UUID.randomUUID(),
+                        null,
+                        null,
+                        now);
+        when(sessions.findByDigestForUpdate(tokens.digest("raw"))).thenReturn(Optional.of(current));
+
+        service.revokeAllOwnedBy(user.getId(), "raw", now);
+        verify(sessions).revokeUser(user.getId(), now);
+
+        assertThatThrownBy(() -> service.revokeAllOwnedBy(UUID.randomUUID(), "raw", now))
+                .isInstanceOf(RefreshSessionService.InvalidRefreshTokenException.class);
+    }
 }

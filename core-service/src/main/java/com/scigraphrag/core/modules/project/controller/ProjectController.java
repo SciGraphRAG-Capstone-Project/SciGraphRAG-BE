@@ -84,9 +84,52 @@ public class ProjectController {
     }
 
     @PostMapping("/api/v1/projects/{projectId}/archive")
-    public ApiResponse<Void> archiveProject(
+    public ApiResponse<ProjectResponse> archiveProject(
             @CurrentUserId UUID userId, @PathVariable UUID projectId) {
-        service.archiveProject(userId, projectId);
-        return ApiResponse.of(200, "Project archived", null);
+        return ApiResponse.of(
+                200,
+                "Project archived",
+                mapper.toResponse(service.archiveProject(userId, projectId)));
+    }
+
+    @PostMapping("/api/v1/projects/{projectId}/activate")
+    public ApiResponse<ProjectResponse> activateProject(
+            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        return ApiResponse.of(
+                200,
+                "Project activated",
+                mapper.toResponse(service.activateProject(userId, projectId)));
+    }
+
+    @PostMapping("/api/v1/projects/{projectId}/unarchive")
+    public ApiResponse<ProjectResponse> unarchiveProject(
+            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        return ApiResponse.of(
+                200,
+                "Project unarchived",
+                mapper.toResponse(service.unarchiveProject(userId, projectId)));
+    }
+
+    @DeleteMapping("/api/v1/projects/{projectId}")
+    public ApiResponse<Void> moveToRecycleBin(
+            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        service.moveToRecycleBin(userId, projectId);
+        return ApiResponse.of(200, "Project moved to Recycle Bin", null);
+    }
+
+    @PostMapping("/api/v1/projects/{projectId}/restore")
+    public ApiResponse<ProjectResponse> restoreProject(
+            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        return ApiResponse.of(
+                200,
+                "Project restored",
+                mapper.toResponse(service.restoreProject(userId, projectId)));
+    }
+
+    @DeleteMapping("/api/v1/projects/{projectId}/permanent-delete")
+    public ResponseEntity<Void> permanentlyDeleteProject(
+            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        service.permanentlyDeleteProject(userId, projectId);
+        return ResponseEntity.noContent().build();
     }
 }

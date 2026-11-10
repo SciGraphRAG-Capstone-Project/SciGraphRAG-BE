@@ -38,6 +38,7 @@ class InvitationServiceTest {
     private final ProjectPermissionService permissions = mock(ProjectPermissionService.class);
     private final AuditService audit = mock(AuditService.class);
     private final TransactionalEventStore events = mock(TransactionalEventStore.class);
+    private final InvitationDeliveryPort delivery = mock(InvitationDeliveryPort.class);
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     private InvitationService service;
     private ProjectMemberEntity owner;
@@ -56,6 +57,7 @@ class InvitationServiceTest {
                         permissions,
                         audit,
                         events,
+                        delivery,
                         new ProjectInvitationProperties(Duration.ofDays(7), PEPPER),
                         objectMapper,
                         Clock.fixed(now, ZoneOffset.UTC));
@@ -64,11 +66,6 @@ class InvitationServiceTest {
         when(permissions.allows(owner.getId(), ProjectRole.OWNER, "MEMBER_MANAGE"))
                 .thenReturn(true);
         when(projects.findForUpdate(projectId))
-                .thenReturn(
-                        Optional.of(
-                                ProjectEntity.create(
-                                        projectId, "Project", null, ownerUserId, now)));
-        when(projects.findById(projectId))
                 .thenReturn(
                         Optional.of(
                                 ProjectEntity.create(
@@ -89,6 +86,8 @@ class InvitationServiceTest {
                                         "invitee@gmail.com",
                                         "Invitee",
                                         UserStatus.ACTIVE)));
+        when(identities.isActive(ownerUserId)).thenReturn(true);
+        when(identities.isActive(inviteeUserId)).thenReturn(true);
         when(invitations.save(any())).thenAnswer(call -> call.getArgument(0));
         when(members.save(any())).thenAnswer(call -> call.getArgument(0));
     }
@@ -118,6 +117,8 @@ class InvitationServiceTest {
                         any(),
                         isNull());
         verify(events, times(1)).append(any(), any(), eq("project.invitation.created"), any());
+        verify(delivery, times(2))
+                .deliver("invitee@gmail.com", first.rawToken(), now.plus(Duration.ofDays(7)));
     }
 
     @Test
@@ -139,12 +140,21 @@ class InvitationServiceTest {
                 .hasMessageContaining("Idempotency key");
 
         when(invitations.findById(any())).thenReturn(Optional.empty());
-        when(invitations.existsByProjectIdAndInviteeEmailSnapshotIgnoreCaseAndStatus(
-                        projectId, "invitee@gmail.com", InvitationStatus.PENDING))
-                .thenReturn(true);
-        assertThatThrownBy(() -> service.create(ownerUserId, projectId, "other-key", draft()))
+        when(invitations.findPendingByProjectIdAndEmailForUpdate(projectId, "invitee@gmail.com"))
+                .thenReturn(Optional.of(invitation(first, InvitationStatus.PENDING)));
+        assertThat(service.create(ownerUserId, projectId, "other-key", draft()).invitation().id())
+                .isEqualTo(first.invitation().id());
+
+        assertThatThrownBy(
+                        () ->
+                                service.create(
+                                        ownerUserId,
+                                        projectId,
+                                        "different-role-key",
+                                        new InvitationService.InvitationDraft(
+                                                "invitee@gmail.com", ProjectRole.CURATOR)))
                 .isInstanceOf(ApiException.class)
-                .hasMessageContaining("active invitation");
+                .hasMessageContaining("different role");
     }
 
     @Test
@@ -187,11 +197,6 @@ class InvitationServiceTest {
         ProjectInvitationEntity entity = invitation(issued, InvitationStatus.PENDING);
         when(invitations.findByTokenHashForUpdate(entity.getInvitationTokenHash()))
                 .thenReturn(Optional.of(entity));
-        when(projects.findById(projectId))
-                .thenReturn(
-                        Optional.of(
-                                ProjectEntity.create(
-                                        projectId, "Project", null, ownerUserId, now)));
         when(identities.findById(inviteeUserId))
                 .thenReturn(
                         Optional.of(
@@ -208,9 +213,18 @@ class InvitationServiceTest {
         assertThat(membership.userId()).isEqualTo(inviteeUserId);
         assertThat(entity.getStatus()).isEqualTo(InvitationStatus.ACCEPTED);
         verify(permissions, never()).applyInitialOverrides(any(), any(), anyList(), any());
-        assertThatThrownBy(() -> service.accept(inviteeUserId, issued.rawToken()))
-                .isInstanceOf(ApiException.class)
-                .hasMessage("Invitation is not claimable");
+        when(members.findByInvitationId(entity.getId()))
+                .thenReturn(
+                        Optional.of(
+                                ProjectMemberEntity.create(
+                                        membership.id(),
+                                        projectId,
+                                        inviteeUserId,
+                                        ProjectRole.RESEARCHER,
+                                        entity.getId(),
+                                        now)));
+        assertThat(service.accept(inviteeUserId, issued.rawToken()).id())
+                .isEqualTo(membership.id());
         verify(members, times(1)).save(any());
     }
 
@@ -230,6 +244,7 @@ class InvitationServiceTest {
                                         "wrong@example.org",
                                         "Wrong",
                                         UserStatus.ACTIVE)));
+        when(identities.isActive(wrongUserId)).thenReturn(true);
         assertThatThrownBy(() -> service.accept(wrongUserId, issued.rawToken()))
                 .hasMessageContaining("does not belong");
 
@@ -257,7 +272,7 @@ class InvitationServiceTest {
                         now.minus(Duration.ofDays(8)));
         when(invitations.findByTokenHashForUpdate(anyString())).thenReturn(Optional.of(expired));
         assertThatThrownBy(() -> service.accept(inviteeUserId, "x".repeat(32)))
-                .hasMessage("Invitation is not claimable");
+                .hasMessage("Invitation has expired");
         assertThat(expired.getStatus()).isEqualTo(InvitationStatus.EXPIRED);
     }
 

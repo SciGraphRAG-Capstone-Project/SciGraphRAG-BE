@@ -3,13 +3,12 @@ package com.scigraphrag.core.modules.project.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
+import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.ProjectEntity;
 import com.scigraphrag.core.modules.project.entity.ProjectMemberEntity;
 import com.scigraphrag.core.modules.project.entity.ResearchDomainEntity;
@@ -40,6 +39,7 @@ class ProjectServiceTest {
     private ResearchDomainJpaRepository domains;
     private ProjectPermissionService permissions;
     private AuditService audit;
+    private IdentityDirectoryService identities;
     private ProjectService service;
 
     @BeforeEach
@@ -49,6 +49,7 @@ class ProjectServiceTest {
         domains = mock(ResearchDomainJpaRepository.class);
         permissions = mock(ProjectPermissionService.class);
         audit = mock(AuditService.class);
+        identities = mock(IdentityDirectoryService.class);
         service =
                 new ProjectServiceImpl(
                         projects,
@@ -56,7 +57,9 @@ class ProjectServiceTest {
                         domains,
                         permissions,
                         audit,
-                        Clock.fixed(now, ZoneOffset.UTC));
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        identities);
+        when(identities.isActive(userId)).thenReturn(true);
         when(projects.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(members.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(permissions.resolve(any(), any())).thenReturn(List.of("PROJECT_VIEW"));
@@ -75,6 +78,31 @@ class ProjectServiceTest {
         assertThat(result.currentMembership().role()).isEqualTo(ProjectRole.OWNER);
         verify(projects).save(any(ProjectEntity.class));
         verify(members).save(any(ProjectMemberEntity.class));
+    }
+
+    @Test
+    void deniesProjectCreationForNonActiveAccount() {
+        when(identities.isActive(userId)).thenReturn(false);
+
+        assertThatThrownBy(
+                        () ->
+                                service.createProject(
+                                        userId,
+                                        "project-key-inactive",
+                                        new ProjectService.ProjectDraft("Alpha", null, null)))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("active account");
+        verifyNoInteractions(projects);
+    }
+
+    @Test
+    void deniesDirectProjectLookupBeforeReadingProjectForNonMember() {
+        UUID projectId = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.getProject(userId, projectId))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("membership");
+        verify(projects, never()).findById(projectId);
     }
 
     @Test
@@ -131,9 +159,9 @@ class ProjectServiceTest {
     @Test
     void archivesWithCanonicalLifecyclePermission() {
         UUID projectId = UUID.randomUUID();
-        ProjectEntity project = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        ProjectEntity project = activeProject(projectId);
         ProjectMemberEntity owner = owner(projectId);
-        when(projects.findById(projectId)).thenReturn(Optional.of(project));
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
         when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
@@ -142,6 +170,128 @@ class ProjectServiceTest {
         service.archiveProject(userId, projectId);
 
         assertThat(project.getStatus()).isEqualTo(ProjectStatus.ARCHIVED);
+    }
+
+    @Test
+    void activatesReadyDraftAndRestoresActiveProjectToRecordedState() {
+        UUID projectId = UUID.randomUUID();
+        ProjectEntity project = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        ProjectMemberEntity owner = owner(projectId);
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(owner));
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.archiveProject(userId, projectId))
+                .hasMessageContaining("active");
+
+        project.updateSettings(null, null, domainId, true, now);
+        ResearchDomainEntity domain = mock(ResearchDomainEntity.class);
+        when(domain.getStatus()).thenReturn(DomainStatus.ACTIVE);
+        when(domains.findById(domainId)).thenReturn(Optional.of(domain));
+        assertThat(service.activateProject(userId, projectId).status())
+                .isEqualTo(ProjectStatus.ACTIVE);
+
+        project.moveToRecycleBin(now);
+        assertThat(service.restoreProject(userId, projectId).status())
+                .isEqualTo(ProjectStatus.ACTIVE);
+        assertThat(project.getDeletedAt()).isNull();
+        assertThat(project.getPurgeAfter()).isNull();
+        verify(audit)
+                .record(
+                        userId,
+                        owner.getId(),
+                        projectId,
+                        "PROJECT_ACTIVATED",
+                        "PROJECT",
+                        projectId,
+                        null);
+        verify(audit)
+                .record(
+                        userId,
+                        owner.getId(),
+                        projectId,
+                        "PROJECT_RESTORED",
+                        "PROJECT",
+                        projectId,
+                        null);
+    }
+
+    @Test
+    void rejectsExpiredRestoreAndActiveRestoreWhenDomainIsNoLongerReady() {
+        UUID projectId = UUID.randomUUID();
+        ProjectEntity project = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        project.updateSettings(null, null, domainId, true, now);
+        project.activate(now);
+        project.moveToRecycleBin(now.minusSeconds(30L * 24 * 60 * 60));
+        ProjectMemberEntity owner = owner(projectId);
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(owner));
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.restoreProject(userId, projectId))
+                .hasMessageContaining("expired");
+
+        ProjectEntity unready = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        unready.updateSettings(null, null, domainId, true, now);
+        unready.activate(now);
+        unready.moveToRecycleBin(now);
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(unready));
+        ResearchDomainEntity domain = mock(ResearchDomainEntity.class);
+        when(domain.getStatus()).thenReturn(DomainStatus.INACTIVE);
+        when(domains.findById(domainId)).thenReturn(Optional.of(domain));
+
+        assertThatThrownBy(() -> service.restoreProject(userId, projectId))
+                .hasMessageContaining("active");
+        assertThat(unready.getStatus()).isEqualTo(ProjectStatus.RECYCLE_BIN);
+    }
+
+    @Test
+    void lifecycleRaceLoserGetsConflictAfterRestoreOrPermanentDeleteWins() {
+        UUID projectId = UUID.randomUUID();
+        ProjectMemberEntity owner = owner(projectId);
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(owner));
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+                .thenReturn(true);
+
+        ProjectEntity restored = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        restored.moveToRecycleBin(now);
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(restored));
+        service.restoreProject(userId, projectId);
+        assertThatThrownBy(() -> service.permanentlyDeleteProject(userId, projectId))
+                .hasMessageContaining("recycled");
+
+        ProjectEntity purged = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        purged.moveToRecycleBin(now);
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(purged));
+        service.permanentlyDeleteProject(userId, projectId);
+        assertThatThrownBy(() -> service.restoreProject(userId, projectId))
+                .hasMessageContaining("recycled");
+    }
+
+    @Test
+    void unarchivesAndMovesProjectThroughRecycleBinToPurgedMarker() {
+        UUID projectId = UUID.randomUUID();
+        ProjectEntity project = activeProject(projectId);
+        project.archive(now);
+        ProjectMemberEntity owner = owner(projectId);
+        when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(owner));
+        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+                .thenReturn(true);
+
+        assertThat(service.unarchiveProject(userId, projectId).status())
+                .isEqualTo(ProjectStatus.ACTIVE);
+        service.moveToRecycleBin(userId, projectId);
+        assertThat(project.getStatus()).isEqualTo(ProjectStatus.RECYCLE_BIN);
+        assertThat(project.getPurgeAfter()).isEqualTo(now.plusSeconds(30L * 24 * 60 * 60));
+        service.permanentlyDeleteProject(userId, projectId);
+        assertThat(project.getStatus()).isEqualTo(ProjectStatus.PURGED);
     }
 
     @Test
@@ -190,7 +340,7 @@ class ProjectServiceTest {
     @Test
     void locksDomainOutsideDraftAndRejectsArchivedMutation() {
         UUID projectId = UUID.randomUUID();
-        ProjectEntity project = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        ProjectEntity project = activeProject(projectId);
         ProjectMemberEntity owner = owner(projectId);
         project.archive(now);
         when(projects.findById(projectId)).thenReturn(Optional.of(project));
@@ -249,5 +399,46 @@ class ProjectServiceTest {
     private ProjectMemberEntity owner(UUID projectId) {
         return ProjectMemberEntity.create(
                 UUID.randomUUID(), projectId, userId, ProjectRole.OWNER, now);
+    }
+
+    private ProjectEntity activeProject(UUID projectId) {
+        ProjectEntity project = mock(ProjectEntity.class);
+        when(project.getId()).thenReturn(projectId);
+        when(project.getName()).thenReturn("Alpha");
+        when(project.getStatus()).thenReturn(ProjectStatus.ACTIVE);
+        when(project.getResearchDomainId()).thenReturn(domainId);
+        when(project.getCreatedAt()).thenReturn(now);
+        when(project.getUpdatedAt()).thenReturn(now);
+        doAnswer(
+                        ignored -> {
+                            when(project.getStatus()).thenReturn(ProjectStatus.ARCHIVED);
+                            return null;
+                        })
+                .when(project)
+                .archive(any());
+        doAnswer(
+                        ignored -> {
+                            when(project.getStatus()).thenReturn(ProjectStatus.ACTIVE);
+                            return null;
+                        })
+                .when(project)
+                .unarchive(any());
+        doAnswer(
+                        ignored -> {
+                            when(project.getStatus()).thenReturn(ProjectStatus.RECYCLE_BIN);
+                            when(project.getPurgeAfter())
+                                    .thenReturn(now.plusSeconds(30L * 24 * 60 * 60));
+                            return null;
+                        })
+                .when(project)
+                .moveToRecycleBin(any());
+        doAnswer(
+                        ignored -> {
+                            when(project.getStatus()).thenReturn(ProjectStatus.PURGED);
+                            return null;
+                        })
+                .when(project)
+                .markPurged(any());
+        return project;
     }
 }

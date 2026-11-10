@@ -18,7 +18,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles({"test", "local"})
+@ActiveProfiles({"local", "test"})
 class OpenApiIT {
 
     @Container
@@ -33,6 +33,16 @@ class OpenApiIT {
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.mail.host", () -> "localhost");
+        registry.add("spring.mail.port", () -> "1025");
+        registry.add("spring.mail.username", () -> "");
+        registry.add("spring.mail.password", () -> "");
+        registry.add("core.email.host", () -> "localhost");
+        registry.add("core.email.port", () -> "1025");
+        registry.add("core.email.username", () -> "");
+        registry.add("core.email.password", () -> "");
+        registry.add("core.email.from", () -> "no-reply@example.test");
+        registry.add("core.openapi.origin", () -> "http://127.0.0.1:8080");
         registry.add("core.security.refresh-token-pepper", () -> "openapi-test-refresh-pepper");
         registry.add("core.security.otp-pepper", () -> "openapi-test-otp-pepper");
         registry.add(
@@ -53,7 +63,25 @@ class OpenApiIT {
         assertThat(apiDocs.headers().firstValue("content-type").orElseThrow())
                 .contains("application/json");
         assertThat(apiDocs.body())
-                .contains("SciGraphRAG Core API", "bearerAuth", "/api/v1/auth/login");
+                .contains(
+                        "SciGraphRAG Core API",
+                        "bearerAuth",
+                        "\"security\":[{\"bearerAuth\":[]}]",
+                        "/api/v1/auth/login",
+                        "/api/v1/auth/logout-all",
+                        "/api/v1/projects/{projectId}/activate",
+                        "/api/v1/projects/{projectId}/archive",
+                        "/api/v1/projects/{projectId}/unarchive",
+                        "/api/v1/projects/{projectId}/restore",
+                        "/api/v1/projects/{projectId}/permanent-delete",
+                        "/api/v1/projects/{projectId}/invitations",
+                        "/api/v1/project-invitations/{invitationToken}/accept",
+                        "/api/v1/project-invitations/{invitationToken}/decline",
+                        "/api/v1/projects/{projectId}/members",
+                        "/api/v1/projects/{projectId}/members/me",
+                        "/api/v1/projects/{projectId}/permissions",
+                        "/api/v1/projects/{projectId}/ownership-transfers",
+                        "/api/v1/ownership-transfers/{transferId}/accept");
         assertThat(swaggerUi.statusCode()).isEqualTo(200);
         assertThat(swaggerUi.body()).containsIgnoringCase("swagger");
     }

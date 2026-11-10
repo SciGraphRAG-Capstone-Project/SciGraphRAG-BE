@@ -14,7 +14,7 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithLegacyTableCleanup() throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithMembershipLifecycle() throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -26,7 +26,7 @@ class FlywayMigrationInventoryTest {
                         "V202610201200__add_auth_rotation_lineage.sql",
                         "V202610201300__protect_immutable_decision_fields.sql",
                         "V202610220115__add_payment_plan_reference.sql")
-                .endsWith("V202611090100__remove_excluded_legacy_tables.sql");
+                .endsWith("V202611091900__complete_membership_lifecycle.sql");
     }
 
     @Test
@@ -46,5 +46,20 @@ class FlywayMigrationInventoryTest {
                 .contains("CREATE TRIGGER trg_projects_business_baseline")
                 .contains("CREATE TRIGGER trg_project_member_permission_override_policy")
                 .doesNotContain("CREATE UNIQUE INDEX uq_project_invitations_pending_email");
+    }
+
+    @Test
+    void membershipMigrationFreezesApprovedInvitationAndRecoveryPolicies() throws IOException {
+        String sql =
+                Files.readString(
+                        MIGRATION_DIRECTORY.resolve(
+                                "V202611091900__complete_membership_lifecycle.sql"),
+                        StandardCharsets.UTF_8);
+
+        assertThat(sql)
+                .contains("CREATE UNIQUE INDEX uq_project_invitations_pending_email")
+                .contains("CREATE TABLE project_ownership_transfers")
+                .contains("CREATE TABLE ownership_recovery_cases")
+                .contains("ck_ownership_recovery_distinct_admins");
     }
 }

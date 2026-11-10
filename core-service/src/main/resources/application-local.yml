@@ -23,6 +23,12 @@ spring:
       mail.smtp.writetimeout: 5000
 
 core:
+  admin:
+    seed:
+      enabled: ${CORE_ADMIN_SEED_ENABLED:false}
+      email: ${CORE_ADMIN_SEED_EMAIL:}
+      password: ${CORE_ADMIN_SEED_PASSWORD:}
+      display-name: ${CORE_ADMIN_SEED_DISPLAY_NAME:}
   project:
     invitation:
       token-pepper: ${CORE_PROJECT_INVITATION_TOKEN_PEPPER:local-only-invitation-token-pepper}

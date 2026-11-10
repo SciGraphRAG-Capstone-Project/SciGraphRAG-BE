@@ -67,7 +67,7 @@ class PostgreSqlConstraintIT {
     }
 
     @Test
-    void enforcesIdentityConstraintsWithoutFreezingDuplicatePendingInvitationPolicy() {
+    void enforcesIdentityAndSinglePendingInvitationConstraints() {
         UUID userId = insertUser();
         OffsetDateTime now = OffsetDateTime.now();
         assertThatThrownBy(
@@ -97,7 +97,8 @@ class PostgreSqlConstraintIT {
         UUID projectId = insertProject(userId);
         UUID invitee = insertUser();
         insertInvitation(projectId, invitee, "PENDING");
-        insertInvitation(projectId, invitee, "PENDING");
+        assertThatThrownBy(() -> insertInvitation(projectId, invitee, "PENDING"))
+                .isInstanceOf(DataAccessException.class);
         insertInvitation(projectId, invitee, "EXPIRED");
 
         assertThat(
@@ -105,7 +106,69 @@ class PostgreSqlConstraintIT {
                                 "SELECT count(*) FROM project_invitations WHERE project_id = ? AND status = 'PENDING'",
                                 Integer.class,
                                 projectId))
-                .isEqualTo(2);
+                .isEqualTo(1);
+    }
+
+    @Test
+    void enforcesSinglePendingTransferProjectScopeAndTwoAdministratorRecovery() {
+        UUID ownerUserId = insertUser();
+        UUID targetUserId = insertUser();
+        UUID projectId = insertProject(ownerUserId);
+        UUID ownerMemberId = insertMember(projectId, ownerUserId, "OWNER", "ACTIVE");
+        UUID targetMemberId = insertMember(projectId, targetUserId, "RESEARCHER", "ACTIVE");
+        OffsetDateTime now = OffsetDateTime.now();
+
+        jdbcTemplate.update(
+                "INSERT INTO project_ownership_transfers (id, project_id, current_owner_member_id, target_member_id, status, created_at) VALUES (?, ?, ?, ?, 'PENDING_ACCEPTANCE', ?)",
+                UUID.randomUUID(),
+                projectId,
+                ownerMemberId,
+                targetMemberId,
+                now);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "INSERT INTO project_ownership_transfers (id, project_id, current_owner_member_id, target_member_id, status, created_at) VALUES (?, ?, ?, ?, 'PENDING_ACCEPTANCE', ?)",
+                                        UUID.randomUUID(),
+                                        projectId,
+                                        ownerMemberId,
+                                        targetMemberId,
+                                        now))
+                .isInstanceOf(DataAccessException.class);
+
+        UUID otherProjectId = insertProject(ownerUserId);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "INSERT INTO project_ownership_transfers (id, project_id, current_owner_member_id, target_member_id, status, created_at) VALUES (?, ?, ?, ?, 'ACCEPTED', ?, ?)",
+                                        UUID.randomUUID(),
+                                        otherProjectId,
+                                        ownerMemberId,
+                                        targetMemberId,
+                                        now,
+                                        now))
+                .isInstanceOf(DataAccessException.class);
+
+        UUID approvingAdminId = insertUser();
+        UUID recoveryCaseId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO ownership_recovery_cases (id, project_id, unavailable_owner_member_id, requested_by_member_id, evidence_reference, status, approved_by_admin_user_id, created_at, expires_at, approved_at) VALUES (?, ?, ?, ?, 'ticket/123', 'APPROVED', ?, ?, ?, ?)",
+                recoveryCaseId,
+                projectId,
+                ownerMemberId,
+                targetMemberId,
+                approvingAdminId,
+                now,
+                now.plusDays(7),
+                now);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "UPDATE ownership_recovery_cases SET status = 'APPLIED', applied_by_admin_user_id = ?, applied_at = ? WHERE id = ?",
+                                        approvingAdminId,
+                                        now,
+                                        recoveryCaseId))
+                .isInstanceOf(DataAccessException.class);
     }
 
     @Test
@@ -218,15 +281,17 @@ class PostgreSqlConstraintIT {
         return id;
     }
 
-    private void insertMember(UUID projectId, UUID userId, String role, String status) {
+    private UUID insertMember(UUID projectId, UUID userId, String role, String status) {
+        UUID memberId = UUID.randomUUID();
         jdbcTemplate.update(
                 "INSERT INTO project_members (id, project_id, user_id, role, status, joined_at) VALUES (?, ?, ?, ?, ?, ?)",
-                UUID.randomUUID(),
+                memberId,
                 projectId,
                 userId,
                 role,
                 status,
                 OffsetDateTime.now());
+        return memberId;
     }
 
     private void insertInvitation(UUID projectId, UUID invitee, String status) {

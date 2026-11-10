@@ -94,4 +94,10 @@ public class MemberController {
         service.remove(userId, projectId, memberId);
         return ApiResponse.of(200, "Project member removed", null);
     }
+
+    @DeleteMapping("/members/me")
+    public ApiResponse<Void> leave(@CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        service.leave(userId, projectId);
+        return ApiResponse.of(200, "Project membership left", null);
+    }
 }

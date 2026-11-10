@@ -4,6 +4,7 @@ import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
+import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.*;
 import com.scigraphrag.core.modules.project.enums.*;
 import com.scigraphrag.core.modules.project.repository.*;
@@ -34,6 +35,7 @@ public class ProjectServiceImpl implements ProjectService {
     private final ProjectPermissionService permissions;
     private final AuditService audit;
     private final Clock clock;
+    private final IdentityDirectoryService identities;
 
     @Override
     @Transactional(readOnly = true)
@@ -90,6 +92,12 @@ public class ProjectServiceImpl implements ProjectService {
     @Override
     @Transactional
     public ProjectView createProject(UUID userId, String idempotencyKey, ProjectDraft draft) {
+        if (!identities.isActive(userId)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    ErrorCode.PERMISSION_DENIED,
+                    "An active account is required");
+        }
         UUID projectId = deterministicId("project", userId, idempotencyKey);
         Optional<ProjectEntity> existing = projects.findById(projectId);
         if (existing.isPresent()) {
@@ -120,7 +128,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Override
     @Transactional(readOnly = true)
     public ProjectView getProject(UUID userId, UUID projectId) {
-        return view(requireProject(projectId), requireMember(projectId, userId));
+        ProjectMemberEntity member = requireMember(projectId, userId);
+        return view(requireProject(projectId), member);
     }
 
     @Override
@@ -161,13 +170,128 @@ public class ProjectServiceImpl implements ProjectService {
 
     @Override
     @Transactional
-    public void archiveProject(UUID userId, UUID projectId) {
+    public ProjectView archiveProject(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
                 requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
-        ProjectEntity project = requireEditableProject(projectId);
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        if (project.getStatus() != ProjectStatus.ACTIVE) {
+            throw invalidLifecycle("Only an active Project can be archived");
+        }
         project.archive(clock.instant());
         audit.record(
                 userId, member.getId(), projectId, "PROJECT_ARCHIVED", "PROJECT", projectId, null);
+        return view(project, member);
+    }
+
+    @Override
+    @Transactional
+    public ProjectView activateProject(UUID userId, UUID projectId) {
+        ProjectMemberEntity member =
+                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        if (project.getStatus() != ProjectStatus.DRAFT) {
+            throw invalidLifecycle("Only a draft Project can be activated");
+        }
+        if (project.getResearchDomainId() == null) {
+            throw invalidLifecycle("Project activation requires a research domain");
+        }
+        requireActiveDomain(project.getResearchDomainId());
+        project.activate(clock.instant());
+        audit.record(
+                userId, member.getId(), projectId, "PROJECT_ACTIVATED", "PROJECT", projectId, null);
+        return view(project, member);
+    }
+
+    @Override
+    @Transactional
+    public ProjectView unarchiveProject(UUID userId, UUID projectId) {
+        ProjectMemberEntity member =
+                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        if (project.getStatus() != ProjectStatus.ARCHIVED) {
+            throw invalidLifecycle("Only an archived Project can be unarchived");
+        }
+        project.unarchive(clock.instant());
+        audit.record(
+                userId,
+                member.getId(),
+                projectId,
+                "PROJECT_UNARCHIVED",
+                "PROJECT",
+                projectId,
+                null);
+        return view(project, member);
+    }
+
+    @Override
+    @Transactional
+    public void moveToRecycleBin(UUID userId, UUID projectId) {
+        ProjectMemberEntity member =
+                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        try {
+            project.moveToRecycleBin(clock.instant());
+        } catch (IllegalStateException exception) {
+            throw invalidLifecycle(exception.getMessage());
+        }
+        audit.record(
+                userId,
+                member.getId(),
+                projectId,
+                "PROJECT_MOVED_TO_RECYCLE_BIN",
+                "PROJECT",
+                projectId,
+                null);
+    }
+
+    @Override
+    @Transactional
+    public ProjectView restoreProject(UUID userId, UUID projectId) {
+        ProjectMemberEntity member =
+                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        Instant now = clock.instant();
+        if (project.getStatus() != ProjectStatus.RECYCLE_BIN) {
+            throw invalidLifecycle("Only a recycled Project can be restored");
+        }
+        if (project.getPurgeAfter() == null || !now.isBefore(project.getPurgeAfter())) {
+            throw invalidLifecycle("Project restore window has expired");
+        }
+        if (project.getPreDeleteStatus() == ProjectStatus.ACTIVE) {
+            if (project.getResearchDomainId() == null) {
+                throw invalidLifecycle("Active Project restore requires a research domain");
+            }
+            requireActiveDomain(project.getResearchDomainId());
+        }
+        try {
+            project.restore(now);
+        } catch (IllegalStateException exception) {
+            throw invalidLifecycle(exception.getMessage());
+        }
+        audit.record(
+                userId, member.getId(), projectId, "PROJECT_RESTORED", "PROJECT", projectId, null);
+        return view(project, member);
+    }
+
+    @Override
+    @Transactional
+    public void permanentlyDeleteProject(UUID userId, UUID projectId) {
+        ProjectMemberEntity member =
+                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        try {
+            project.markPurged(clock.instant());
+        } catch (IllegalStateException exception) {
+            throw invalidLifecycle(exception.getMessage());
+        }
+        audit.record(
+                userId,
+                member.getId(),
+                projectId,
+                "PROJECT_PERMANENT_DELETE_ACCEPTED",
+                "PROJECT",
+                projectId,
+                null);
     }
 
     private ProjectView view(ProjectEntity project, ProjectMemberEntity member) {
@@ -186,6 +310,8 @@ public class ProjectServiceImpl implements ProjectService {
                         permissions.resolve(member.getId(), member.getRole()),
                         member.getJoinedAt(),
                         member.getRemovedAt()),
+                project.getDeletedAt(),
+                project.getPurgeAfter(),
                 project.getCreatedAt(),
                 project.getUpdatedAt());
     }
@@ -253,6 +379,11 @@ public class ProjectServiceImpl implements ProjectService {
         return projects.findById(projectId).orElseThrow(() -> notFound("Project was not found"));
     }
 
+    private ProjectEntity requireProjectForUpdate(UUID projectId) {
+        return projects.findForUpdate(projectId)
+                .orElseThrow(() -> notFound("Project was not found"));
+    }
+
     private ProjectEntity requireEditableProject(UUID projectId) {
         ProjectEntity project = requireProject(projectId);
         if (project.getStatus() != ProjectStatus.DRAFT
@@ -307,5 +438,9 @@ public class ProjectServiceImpl implements ProjectService {
 
     private ApiException conflict(ErrorCode code, String message) {
         return new ApiException(HttpStatus.CONFLICT, code, message);
+    }
+
+    private ApiException invalidLifecycle(String message) {
+        return conflict(ErrorCode.INVALID_STATE_TRANSITION, message);
     }
 }

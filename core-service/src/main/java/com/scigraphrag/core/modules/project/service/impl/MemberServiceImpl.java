@@ -114,6 +114,7 @@ public class MemberServiceImpl implements MemberService {
     public void remove(UUID actorUserId, UUID projectId, UUID memberId) {
         ProjectMemberEntity owner = requireOwner(actorUserId, projectId, true);
         ProjectMemberEntity target = requireMutableMember(projectId, memberId);
+        permissions.clearOverrides(target.getId());
         target.remove(clock.instant());
         audit.record(
                 actorUserId,
@@ -125,18 +126,38 @@ public class MemberServiceImpl implements MemberService {
                 null);
     }
 
+    @Override
+    @Transactional
+    public void leave(UUID actorUserId, UUID projectId) {
+        requireMembershipProjectForUpdate(projectId, true);
+        if (!identities.isActive(actorUserId)) {
+            throw forbidden("Active account is required");
+        }
+        ProjectMemberEntity member =
+                members.findActiveByProjectIdAndUserIdForUpdate(projectId, actorUserId)
+                        .orElseThrow(() -> forbidden("Active Project membership is required"));
+        if (member.getRole() == ProjectRole.OWNER) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    ErrorCode.OWNER_TRANSFER_REQUIRED,
+                    "Project Owner must transfer ownership before leaving");
+        }
+        permissions.clearOverrides(member.getId());
+        member.leave(clock.instant());
+        audit.record(
+                actorUserId,
+                member.getId(),
+                projectId,
+                "PROJECT_MEMBER_LEFT",
+                "PROJECT_MEMBER",
+                member.getId(),
+                null);
+    }
+
     private ProjectMemberEntity requireOwner(
             UUID actorUserId, UUID projectId, boolean allowArchived) {
-        if (projects.findById(projectId)
-                .filter(
-                        project ->
-                                project.getStatus() == ProjectStatus.DRAFT
-                                        || project.getStatus() == ProjectStatus.ACTIVE
-                                        || (allowArchived
-                                                && project.getStatus() == ProjectStatus.ARCHIVED))
-                .isEmpty()) {
-            throw notFound("Project in a valid membership-management state was not found");
-        }
+        requireMembershipProjectForUpdate(projectId, allowArchived);
+        if (!identities.isActive(actorUserId)) throw forbidden("Active account is required");
         ProjectMemberEntity member = requireActiveMembership(actorUserId, projectId);
         if (member.getRole() != ProjectRole.OWNER
                 || !permissions.allows(member.getId(), member.getRole(), "MEMBER_MANAGE")) {
@@ -147,6 +168,13 @@ public class MemberServiceImpl implements MemberService {
 
     private ProjectMemberEntity requirePermission(
             UUID actorUserId, UUID projectId, String permissionCode) {
+        if (!identities.isActive(actorUserId)) throw forbidden("Active account is required");
+        if (projects.findById(projectId)
+                .filter(project -> project.getStatus() != ProjectStatus.RECYCLE_BIN)
+                .filter(project -> project.getStatus() != ProjectStatus.PURGED)
+                .isEmpty()) {
+            throw notFound("Project was not found");
+        }
         ProjectMemberEntity member = requireActiveMembership(actorUserId, projectId);
         if (!permissions.allows(member.getId(), member.getRole(), permissionCode)) {
             throw forbidden("Required Project permission is missing");
@@ -171,6 +199,19 @@ public class MemberServiceImpl implements MemberService {
             throw invalidState("Only an active Project member can be changed");
         }
         return target;
+    }
+
+    private void requireMembershipProjectForUpdate(UUID projectId, boolean allowArchived) {
+        if (projects.findForUpdate(projectId)
+                .filter(
+                        project ->
+                                project.getStatus() == ProjectStatus.DRAFT
+                                        || project.getStatus() == ProjectStatus.ACTIVE
+                                        || (allowArchived
+                                                && project.getStatus() == ProjectStatus.ARCHIVED))
+                .isEmpty()) {
+            throw membershipLocked("Project does not allow this membership operation");
+        }
     }
 
     private void requireInvitableRole(ProjectRole role) {
@@ -206,5 +247,9 @@ public class MemberServiceImpl implements MemberService {
 
     private ApiException invalidState(String message) {
         return new ApiException(HttpStatus.CONFLICT, ErrorCode.INVALID_STATE_TRANSITION, message);
+    }
+
+    private ApiException membershipLocked(String message) {
+        return new ApiException(HttpStatus.CONFLICT, ErrorCode.PROJECT_MEMBERSHIP_LOCKED, message);
     }
 }

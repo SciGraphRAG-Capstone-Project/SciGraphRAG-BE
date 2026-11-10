@@ -25,6 +25,14 @@ class LocalOpenApiConfigurationTest {
                                                     .get(LocalOpenApiConfiguration.BEARER_AUTH)
                                                     .getScheme())
                                     .isEqualTo("bearer");
+                            assertThat(openApi.getSecurity())
+                                    .singleElement()
+                                    .satisfies(
+                                            requirement ->
+                                                    assertThat(requirement)
+                                                            .containsKey(
+                                                                    LocalOpenApiConfiguration
+                                                                            .BEARER_AUTH));
                         });
     }
 

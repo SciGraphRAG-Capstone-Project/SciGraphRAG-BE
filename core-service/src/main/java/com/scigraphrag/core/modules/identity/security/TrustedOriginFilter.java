@@ -16,7 +16,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @RequiredArgsConstructor
 public final class TrustedOriginFilter extends OncePerRequestFilter {
     private static final Set<String> PROTECTED_PATHS =
-            Set.of("/api/v1/auth/token/refresh", "/api/v1/auth/logout");
+            Set.of("/api/v1/auth/token/refresh", "/api/v1/auth/logout", "/api/v1/auth/logout-all");
 
     private final TrustedOriginValidator origins;
     private final SecurityErrorWriter errors;

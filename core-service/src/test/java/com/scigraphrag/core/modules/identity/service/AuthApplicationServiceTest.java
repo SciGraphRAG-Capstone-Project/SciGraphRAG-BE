@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.identity.entity.AuthIdentityEntity;
 import com.scigraphrag.core.modules.identity.entity.UserEntity;
 import com.scigraphrag.core.modules.identity.enums.AuthProvider;
@@ -67,7 +68,8 @@ class AuthApplicationServiceTest {
                         accessTokens,
                         googleIdentityVerifier,
                         authPolicy(),
-                        Clock.fixed(now, ZoneOffset.UTC));
+                        Clock.fixed(now, ZoneOffset.UTC),
+                        mock(AuditService.class));
         userEntity =
                 UserEntity.create(
                         UUID.randomUUID(),
@@ -122,8 +124,14 @@ class AuthApplicationServiceTest {
                 .thenReturn(new RefreshSessionService.Rotation(user.id(), refresh));
         when(users.findById(user.id())).thenReturn(Optional.of(userEntity));
         service.refresh("raw", "client");
+        when(refreshSessions.logout(eq("raw"), any())).thenReturn(user.id());
         service.logout("raw");
         verify(refreshSessions).logout(eq("raw"), any());
+
+        when(users.findById(user.id())).thenReturn(Optional.of(userEntity));
+        service.logoutAll(user.id(), "raw");
+        verify(refreshSessions).revokeAllOwnedBy(eq(user.id()), eq("raw"), any());
+        assertThat(userEntity.getTokenVersion()).isEqualTo(1);
 
         UserEntity locked =
                 UserEntity.create(

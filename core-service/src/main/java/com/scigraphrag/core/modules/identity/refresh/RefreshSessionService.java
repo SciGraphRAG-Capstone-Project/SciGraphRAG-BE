@@ -80,11 +80,25 @@ public class RefreshSessionService {
     }
 
     @Transactional
-    public void logout(String rawToken, Instant now) {
+    public UUID logout(String rawToken, Instant now) {
         AuthSessionEntity current =
                 sessions.findByDigestForUpdate(digest(rawToken))
                         .orElseThrow(InvalidRefreshTokenException::new);
         sessions.revokeFamily(current.getFamilyId(), now);
+        return current.getUser().getId();
+    }
+
+    @Transactional
+    public void revokeAllOwnedBy(UUID userId, String rawToken, Instant now) {
+        AuthSessionEntity current =
+                sessions.findByDigestForUpdate(digest(rawToken))
+                        .orElseThrow(InvalidRefreshTokenException::new);
+        if (!current.getUser().getId().equals(userId)
+                || current.getRevokedAt() != null
+                || !current.getExpiresAt().isAfter(now)) {
+            throw new InvalidRefreshTokenException();
+        }
+        sessions.revokeUser(userId, now);
     }
 
     @Transactional

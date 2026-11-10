@@ -120,7 +120,10 @@ class AuthControllerTest {
         assertThat(controller.refresh("opaque", request).getHeaders().getFirst("Cache-Control"))
                 .isEqualTo("no-store");
         assertThat(controller.logout("opaque", request).getStatusCode().value()).isEqualTo(200);
+        assertThat(controller.logoutAll(user.id(), "opaque").getStatusCode().value())
+                .isEqualTo(200);
         verify(service).logout("opaque");
+        verify(service).logoutAll(user.id(), "opaque");
         verify(service).google("id-token");
     }
 }
