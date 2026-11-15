@@ -91,6 +91,15 @@ public class UserEntity {
         incrementTokenVersion(now);
     }
 
+    public void restore(Instant now) {
+        if (softDeletedAt == null) {
+            throw new IllegalStateException("Account is not soft-deleted");
+        }
+        softDeletedAt = null;
+        status = UserStatus.SUSPENDED;
+        incrementTokenVersion(now);
+    }
+
     public void revokeAllSessions(Instant now) {
         incrementTokenVersion(now);
     }

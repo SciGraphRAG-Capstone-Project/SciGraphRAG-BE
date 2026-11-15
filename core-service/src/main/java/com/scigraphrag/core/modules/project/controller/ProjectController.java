@@ -11,6 +11,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +29,7 @@ public class ProjectController {
     @GetMapping("/api/v1/research-domains")
     public ApiResponse<List<ResearchDomainResponse>> listDomains(
             @RequestParam(required = false) UUID parentId,
-            @RequestParam(required = false) String query) {
+            @RequestParam(required = false) @Size(min = 2, max = 100) String query) {
         return ApiResponse.of(
                 200,
                 "Research domains retrieved",

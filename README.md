@@ -25,4 +25,4 @@ After Core starts on its default local address, interactive documentation is ava
 
 Use the Swagger UI `Authorize` action for an access JWT. Login/refresh cookies remain `HttpOnly` browser cookies and are not copied into the OpenAPI payload. Runtime documentation is local-only and disabled by default and in production. `Harness/docs/06-api-contract.yaml` remains the authoritative API contract; generated documentation is only a development view.
 
-`CORE_LOCAL_API_ORIGIN` must exactly match the origin hosting local Swagger UI (default `http://127.0.0.1:8080`) so its browser can call refresh/logout without weakening the configured frontend origin. Change it together with the local Core address or port.
+`CORE_LOCAL_API_ORIGIN` must exactly match the origin hosting local Swagger UI (default `http://localhost:8080`) so its browser can call refresh/logout without weakening the configured frontend origin. Change it together with the local Core address or port.

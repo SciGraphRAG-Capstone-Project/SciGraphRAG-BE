@@ -38,4 +38,51 @@ public class ResearchDomainEntity {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Version
+    @Column(name = "lock_version", nullable = false)
+    private long lockVersion;
+
+    public static ResearchDomainEntity create(
+            UUID id,
+            UUID parentId,
+            String code,
+            String name,
+            String description,
+            DomainStatus status,
+            int displayOrder,
+            Instant now) {
+        ResearchDomainEntity value = new ResearchDomainEntity();
+        value.id = id;
+        value.parentId = parentId;
+        value.code = code;
+        value.name = name;
+        value.description = description;
+        value.status = status;
+        value.displayOrder = displayOrder;
+        value.createdAt = now;
+        value.updatedAt = now;
+        value.lockVersion = 0;
+        return value;
+    }
+
+    public void update(
+            UUID nextParentId,
+            String nextCode,
+            String nextName,
+            String nextDescription,
+            int nextDisplayOrder,
+            Instant now) {
+        parentId = nextParentId;
+        code = nextCode;
+        name = nextName;
+        description = nextDescription;
+        displayOrder = nextDisplayOrder;
+        updatedAt = now;
+    }
+
+    public void changeStatus(DomainStatus nextStatus, Instant now) {
+        status = nextStatus;
+        updatedAt = now;
+    }
 }

@@ -19,7 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class PostgreSqlUpgradeMigrationIT {
 
     private static final String LEGACY_VERSION = "202610220115";
-    private static final String LATEST_VERSION = "202611091900";
+    private static final String LATEST_VERSION = "202611102000";
     private static final String SCHEMA = "core_upgrade";
 
     @Container
@@ -84,6 +84,10 @@ class PostgreSqlUpgradeMigrationIT {
         assertThat(columnExists("projects", "active_topic_profile_id")).isFalse();
         assertThat(tableExists("project_ownership_transfers")).isTrue();
         assertThat(tableExists("ownership_recovery_cases")).isTrue();
+        assertThat(tableExists("domain_entity_types")).isTrue();
+        assertThat(tableExists("domain_relation_types")).isTrue();
+        assertThat(tableExists("domain_ontology_releases")).isTrue();
+        assertThat(tableExists("admin_idempotency_records")).isTrue();
         assertThat(
                         jdbcTemplate.queryForList(
                                 "SELECT status FROM project_invitations ORDER BY status",
