@@ -8,4 +8,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ResearchDomainJpaRepository extends JpaRepository<ResearchDomainEntity, UUID> {
     List<ResearchDomainEntity> findAllByStatusOrderByDisplayOrderAscNameAsc(DomainStatus status);
+
+    boolean existsByCode(String code);
+
+    boolean existsByCodeAndIdNot(String code, UUID id);
+
+    boolean existsByParentIdAndStatus(UUID parentId, DomainStatus status);
 }

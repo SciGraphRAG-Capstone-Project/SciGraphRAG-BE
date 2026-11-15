@@ -80,6 +80,18 @@ class OpenApiIT {
                         "/api/v1/projects/{projectId}/members",
                         "/api/v1/projects/{projectId}/members/me",
                         "/api/v1/projects/{projectId}/permissions",
+                        "/api/v1/admin/users",
+                        "/api/v1/admin/users/{userId}/status",
+                        "/api/v1/admin/users/{userId}/restore",
+                        "/api/v1/admin/audit-events",
+                        "/api/v1/admin/research-domains",
+                        "/api/v1/admin/research-domains/{domainId}",
+                        "/api/v1/admin/research-domains/{domainId}/status",
+                        "/api/v1/admin/research-domains/{domainId}/ontology",
+                        "/api/v1/admin/research-domains/{domainId}/ontology/releases",
+                        "/api/v1/admin/research-domains/{domainId}/ontology/{releaseVersion}",
+                        "/api/v1/admin/research-domains/{domainId}/ontology/{releaseVersion}/publish",
+                        "/api/v1/admin/research-domains/{domainId}/ontology/{releaseVersion}/status",
                         "/api/v1/projects/{projectId}/ownership-transfers",
                         "/api/v1/ownership-transfers/{transferId}/accept");
         assertThat(swaggerUi.statusCode()).isEqualTo(200);

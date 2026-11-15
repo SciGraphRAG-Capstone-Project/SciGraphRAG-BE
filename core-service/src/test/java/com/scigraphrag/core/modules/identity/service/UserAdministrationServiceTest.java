@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.scigraphrag.core.common.api.ErrorCode;
@@ -23,7 +24,12 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mockito;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 class UserAdministrationServiceTest {
     private final Instant now = Instant.parse("2026-11-08T00:00:00Z");
@@ -97,6 +103,88 @@ class UserAdministrationServiceTest {
                         "USER",
                         targetId,
                         "Account soft-deleted");
+    }
+
+    @Test
+    void restoresSoftDeletedAccountAsSuspendedAndAudits() {
+        service.softDelete(actorId, targetId);
+
+        AuthApplicationService.AuthenticatedUser restored = service.restore(actorId, targetId);
+
+        assertThat(restored.status()).isEqualTo("SUSPENDED");
+        assertThat(target.getSoftDeletedAt()).isNull();
+        assertThat(target.getTokenVersion()).isEqualTo(2);
+        verify(audit)
+                .record(
+                        actorId,
+                        null,
+                        null,
+                        "USER_RESTORED",
+                        "USER",
+                        targetId,
+                        "Account restored as suspended");
+    }
+
+    @Test
+    void listsActiveNonDeletedAccountsWithBoundedDeterministicPagination() {
+        PageRequest expectedPage =
+                PageRequest.of(1, 20, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
+        when(users.findAllBySoftDeletedAtIsNullAndStatus(UserStatus.ACTIVE, expectedPage))
+                .thenReturn(new PageImpl<>(java.util.List.of(target), expectedPage, 21));
+
+        UserAdministrationService.UserPage result =
+                service.listUsers(actorId, 1, 20, UserStatus.ACTIVE);
+
+        assertThat(result.items()).singleElement().extracting("id").isEqualTo(targetId);
+        assertThat(result.page().page()).isEqualTo(1);
+        assertThat(result.page().size()).isEqualTo(20);
+        assertThat(result.page().totalElements()).isEqualTo(21);
+        assertThat(result.page().totalPages()).isEqualTo(2);
+        assertThat(result.page().first()).isFalse();
+        assertThat(result.page().last()).isTrue();
+        verify(authorization).requireAdministrator(actorId);
+    }
+
+    @Test
+    void listsAllNonDeletedAccountStatusesWhenFilterIsAbsent() {
+        PageRequest expectedPage =
+                PageRequest.of(0, 20, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
+        when(users.findAllBySoftDeletedAtIsNull(expectedPage))
+                .thenReturn(new PageImpl<>(java.util.List.of(target), expectedPage, 1));
+
+        UserAdministrationService.UserPage result = service.listUsers(actorId, 0, 20, null);
+
+        assertThat(result.items()).singleElement().extracting("status").isEqualTo("ACTIVE");
+        verify(users).findAllBySoftDeletedAtIsNull(expectedPage);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"-1,20", "0,0", "0,101"})
+    void rejectsUnboundedOrInvalidPagination(int page, int size) {
+        assertThatThrownBy(() -> service.listUsers(actorId, page, size, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+
+        verifyNoInteractions(users);
+    }
+
+    @Test
+    void deniesListingBeforeRepositoryAccessWhenSystemAdministratorCheckFails() {
+        Mockito.doThrow(
+                        new ApiException(
+                                org.springframework.http.HttpStatus.FORBIDDEN,
+                                ErrorCode.ADMIN_REQUIRED,
+                                "Active Administrator role is required"))
+                .when(authorization)
+                .requireAdministrator(actorId);
+
+        assertThatThrownBy(() -> service.listUsers(actorId, 0, 20, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.ADMIN_REQUIRED);
+
+        verifyNoInteractions(users);
     }
 
     @Test

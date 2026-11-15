@@ -29,13 +29,25 @@ core:
       email: ${CORE_ADMIN_SEED_EMAIL:}
       password: ${CORE_ADMIN_SEED_PASSWORD:}
       display-name: ${CORE_ADMIN_SEED_DISPLAY_NAME:}
+  workflow:
+    seed:
+      enabled: ${CORE_WORKFLOW_SEED_ENABLED:false}
+      owner-email: ${CORE_OWNER_SEED_EMAIL:}
+      owner-password: ${CORE_OWNER_SEED_PASSWORD:}
+      owner-display-name: ${CORE_OWNER_SEED_DISPLAY_NAME:Project Owner}
+      researcher-email: ${CORE_RESEARCHER_SEED_EMAIL:}
+      researcher-password: ${CORE_RESEARCHER_SEED_PASSWORD:}
+      researcher-display-name: ${CORE_RESEARCHER_SEED_DISPLAY_NAME:Project Researcher}
+      curator-email: ${CORE_CURATOR_SEED_EMAIL:}
+      curator-password: ${CORE_CURATOR_SEED_PASSWORD:}
+      curator-display-name: ${CORE_CURATOR_SEED_DISPLAY_NAME:Project Curator}
   project:
     invitation:
       token-pepper: ${CORE_PROJECT_INVITATION_TOKEN_PEPPER:local-only-invitation-token-pepper}
   openapi:
-    origin: ${CORE_LOCAL_API_ORIGIN:http://127.0.0.1:8080}
+    origin: ${CORE_LOCAL_API_ORIGIN:http://localhost:8080}
   security:
-    jwt-issuer: ${CORE_SECURITY_JWT_ISSUER:http://127.0.0.1:8080}
+    jwt-issuer: ${CORE_SECURITY_JWT_ISSUER:http://localhost:8080}
     jwt-audience: ${CORE_SECURITY_JWT_AUDIENCE:scigraphrag-local}
     jwt-public-key: local-ephemeral-key
     jwt-private-key: local-ephemeral-key

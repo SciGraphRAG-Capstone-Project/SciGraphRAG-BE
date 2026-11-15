@@ -12,8 +12,12 @@ import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
 import com.scigraphrag.core.modules.identity.service.UserAdministrationService;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,11 +25,43 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class UserAdministrationServiceImpl implements UserAdministrationService {
+    private static final int MAX_PAGE_SIZE = 100;
+
     private final UserJpaRepository users;
     private final SystemAuthorizationService authorization;
     private final RefreshSessionService refreshSessions;
     private final AuditService audit;
     private final Clock clock;
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserPage listUsers(UUID actorUserId, int page, int size, UserStatus status) {
+        authorization.requireAdministrator(actorUserId);
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Page must be non-negative and size must be between 1 and 100");
+        }
+        PageRequest pageable =
+                PageRequest.of(
+                        page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.asc("id")));
+        Page<UserEntity> result =
+                status == null
+                        ? users.findAllBySoftDeletedAtIsNull(pageable)
+                        : users.findAllBySoftDeletedAtIsNullAndStatus(status, pageable);
+        List<AuthApplicationService.AuthenticatedUser> items =
+                result.getContent().stream().map(UserAdministrationServiceImpl::toUser).toList();
+        return new UserPage(
+                items,
+                new PageView(
+                        result.getNumber(),
+                        result.getSize(),
+                        result.getTotalElements(),
+                        result.getTotalPages(),
+                        result.isFirst(),
+                        result.isLast()));
+    }
 
     @Override
     @Transactional
@@ -63,6 +99,25 @@ public class UserAdministrationServiceImpl implements UserAdministrationService 
                 "USER",
                 targetUserId,
                 "Account soft-deleted");
+    }
+
+    @Override
+    @Transactional
+    public AuthApplicationService.AuthenticatedUser restore(UUID actorUserId, UUID targetUserId) {
+        authorization.requireAdministrator(actorUserId);
+        UserEntity target = findTarget(targetUserId);
+        if (target.getSoftDeletedAt() == null) throw invalidTransition();
+        Instant now = clock.instant();
+        target.restore(now);
+        audit.record(
+                actorUserId,
+                null,
+                null,
+                "USER_RESTORED",
+                "USER",
+                targetUserId,
+                "Account restored as suspended");
+        return toUser(target);
     }
 
     private UserEntity findTarget(UUID targetUserId) {

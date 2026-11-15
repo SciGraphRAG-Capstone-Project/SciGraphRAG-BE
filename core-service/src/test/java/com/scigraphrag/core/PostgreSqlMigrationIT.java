@@ -100,8 +100,12 @@ class PostgreSqlMigrationIT {
         assertThat(currentCoreTables)
                 .containsExactlyInAnyOrder(
                         "audit_events",
+                        "admin_idempotency_records",
                         "auth_identities",
                         "auth_sessions",
+                        "domain_entity_types",
+                        "domain_relation_types",
+                        "domain_ontology_releases",
                         "email_verification_otps",
                         "inbox_events",
                         "outbox_events",
@@ -118,7 +122,7 @@ class PostgreSqlMigrationIT {
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611091900");
+        assertThat(flywayRow.get("version")).isEqualTo("202611102000");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 

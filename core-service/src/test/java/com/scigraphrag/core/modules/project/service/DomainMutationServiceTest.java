@@ -1,0 +1,278 @@
+package com.scigraphrag.core.modules.project.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+import com.scigraphrag.core.modules.admin.repository.AdminIdempotencyRecordJpaRepository;
+import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.service.SystemAuthorizationService;
+import com.scigraphrag.core.modules.project.entity.DomainEntityTypeEntity;
+import com.scigraphrag.core.modules.project.entity.DomainOntologyReleaseEntity;
+import com.scigraphrag.core.modules.project.enums.DomainStatus;
+import com.scigraphrag.core.modules.project.enums.OntologyReleaseStatus;
+import com.scigraphrag.core.modules.project.repository.DomainEntityTypeJpaRepository;
+import com.scigraphrag.core.modules.project.repository.DomainOntologyReleaseJpaRepository;
+import com.scigraphrag.core.modules.project.repository.DomainRelationTypeJpaRepository;
+import com.scigraphrag.core.modules.project.repository.ResearchDomainJpaRepository;
+import com.scigraphrag.core.modules.project.service.impl.DomainAdministrationServiceImpl;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class DomainMutationServiceTest {
+    private final UUID actor = UUID.randomUUID();
+    private final UUID domainId = UUID.randomUUID();
+    private final SystemAuthorizationService authorization = mock(SystemAuthorizationService.class);
+    private final ResearchDomainJpaRepository domains = mock(ResearchDomainJpaRepository.class);
+    private final DomainEntityTypeJpaRepository entityTypes =
+            mock(DomainEntityTypeJpaRepository.class);
+    private final DomainRelationTypeJpaRepository relationTypes =
+            mock(DomainRelationTypeJpaRepository.class);
+    private final DomainOntologyReleaseJpaRepository releases =
+            mock(DomainOntologyReleaseJpaRepository.class);
+    private final AuditService audit = mock(AuditService.class);
+    private final AdminIdempotencyRecordJpaRepository idempotency =
+            mock(AdminIdempotencyRecordJpaRepository.class);
+    private final DomainAdministrationServiceImpl service =
+            new DomainAdministrationServiceImpl(
+                    authorization,
+                    domains,
+                    entityTypes,
+                    relationTypes,
+                    releases,
+                    audit,
+                    Clock.fixed(Instant.parse("2026-11-10T00:00:00Z"), ZoneOffset.UTC),
+                    idempotency);
+
+    @Test
+    void createsDomainAndReplaysSameIdempotencyKey() {
+        when(domains.existsByCode("biology")).thenReturn(false);
+        when(domains.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(idempotency.findByActorUserIdAndOperationAndIdempotencyKey(
+                        actor, "DOMAIN_CREATE", "domain-key"))
+                .thenReturn(Optional.empty());
+
+        var draft =
+                new DomainAdministrationService.DomainDraft(
+                        null, " biology ", "Biology", "desc", DomainStatus.ACTIVE, 2);
+        var created = service.createDomain(actor, draft, "domain-key");
+
+        assertThat(created.code()).isEqualTo("biology");
+        verify(idempotency).save(any());
+        verify(audit)
+                .record(actor, null, null, "DOMAIN_CREATED", "RESEARCH_DOMAIN", created.id(), null);
+    }
+
+    @Test
+    void publishesDraftAndRejectsMutationAfterPublishing() {
+        when(domains.existsById(domainId)).thenReturn(true);
+        DomainOntologyReleaseEntity release =
+                DomainOntologyReleaseEntity.draft(
+                        domainId, "v1", Instant.parse("2026-11-10T00:00:00Z"));
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v1"))
+                .thenReturn(Optional.of(release));
+        when(entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
+                .thenReturn(List.of(mock(DomainEntityTypeEntity.class)));
+        when(relationTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
+                .thenReturn(List.of());
+
+        service.publishRelease(actor, domainId, "v1");
+
+        assertThat(release.getStatus()).isEqualTo(OntologyReleaseStatus.PUBLISHED);
+        verify(audit)
+                .record(
+                        actor,
+                        null,
+                        null,
+                        "ONTOLOGY_RELEASE_PUBLISHED",
+                        "ONTOLOGY_RELEASE",
+                        release.getId(),
+                        null);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () ->
+                                service.updateDraftRelease(
+                                        actor,
+                                        domainId,
+                                        "v1",
+                                        new DomainAdministrationService.OntologyDraft(
+                                                "v1", List.of(), List.of())))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+
+    @Test
+    void enforcesDomainLifecycleAndActiveChildGuard() {
+        var domain =
+                com.scigraphrag.core.modules.project.entity.ResearchDomainEntity.create(
+                        domainId,
+                        null,
+                        "biology",
+                        "Biology",
+                        null,
+                        DomainStatus.DRAFT,
+                        0,
+                        Instant.parse("2026-11-10T00:00:00Z"));
+        when(domains.findById(domainId)).thenReturn(Optional.of(domain));
+        when(domains.existsByParentIdAndStatus(domainId, DomainStatus.ACTIVE)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.changeDomainStatus(actor, domainId, DomainStatus.INACTIVE))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+        service.changeDomainStatus(actor, domainId, DomainStatus.ACTIVE);
+        assertThat(domain.getStatus()).isEqualTo(DomainStatus.ACTIVE);
+        assertThat(service.changeDomainStatus(actor, domainId, DomainStatus.ACTIVE).status())
+                .isEqualTo(DomainStatus.ACTIVE);
+        assertThatThrownBy(() -> service.changeDomainStatus(actor, domainId, DomainStatus.INACTIVE))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+
+    @Test
+    void rejectsConflictingIdempotencyKeyAndEmptyRelease() {
+        when(domains.existsByCode("biology")).thenReturn(false);
+        when(idempotency.findByActorUserIdAndOperationAndIdempotencyKey(
+                        actor, "DOMAIN_CREATE", "domain-key"))
+                .thenReturn(
+                        Optional.of(
+                                com.scigraphrag.core.modules.admin.entity
+                                        .AdminIdempotencyRecordEntity.create(
+                                        actor,
+                                        "DOMAIN_CREATE",
+                                        "domain-key",
+                                        "different",
+                                        domainId,
+                                        Instant.parse("2026-11-10T00:00:00Z"))));
+        assertThatThrownBy(
+                        () ->
+                                service.createDomain(
+                                        actor,
+                                        new DomainAdministrationService.DomainDraft(
+                                                null,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0),
+                                        "domain-key"))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+
+        var release =
+                DomainOntologyReleaseEntity.draft(
+                        domainId, "v2", Instant.parse("2026-11-10T00:00:00Z"));
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v2"))
+                .thenReturn(Optional.of(release));
+        when(domains.findById(domainId))
+                .thenReturn(
+                        Optional.of(
+                                com.scigraphrag.core.modules.project.entity.ResearchDomainEntity
+                                        .create(
+                                                domainId,
+                                                null,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0,
+                                                Instant.parse("2026-11-10T00:00:00Z"))));
+        assertThatThrownBy(
+                        () ->
+                                service.createRelease(
+                                        actor,
+                                        domainId,
+                                        new DomainAdministrationService.OntologyDraft(
+                                                "v2", List.of(), List.of()),
+                                        "release-key"))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+
+    @Test
+    void rejectsEmptyPublishAndAllowsDraftDeletion() {
+        when(domains.findById(domainId))
+                .thenReturn(
+                        Optional.of(
+                                com.scigraphrag.core.modules.project.entity.ResearchDomainEntity
+                                        .create(
+                                                domainId,
+                                                null,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0,
+                                                Instant.parse("2026-11-10T00:00:00Z"))));
+        var release =
+                DomainOntologyReleaseEntity.draft(
+                        domainId, "v3", Instant.parse("2026-11-10T00:00:00Z"));
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v3"))
+                .thenReturn(Optional.of(release));
+        when(entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v3"))
+                .thenReturn(List.of());
+        when(relationTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v3"))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.publishRelease(actor, domainId, "v3"))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+        service.deleteDraftRelease(actor, domainId, "v3");
+        verify(releases).delete(release);
+    }
+
+    @Test
+    void rejectsMissingDomainAndMissingParent() {
+        when(domains.findById(domainId)).thenReturn(Optional.empty());
+        assertThatThrownBy(
+                        () ->
+                                service.updateDomain(
+                                        actor,
+                                        domainId,
+                                        new DomainAdministrationService.DomainDraft(
+                                                null,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0)))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+
+        UUID parentId = UUID.randomUUID();
+        when(domains.existsByCode("biology")).thenReturn(false);
+        when(domains.existsById(parentId)).thenReturn(false);
+        assertThatThrownBy(
+                        () ->
+                                service.createDomain(
+                                        actor,
+                                        new DomainAdministrationService.DomainDraft(
+                                                parentId,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0),
+                                        null))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+
+    @Test
+    void rejectsOntologyForUnknownDomain() {
+        when(domains.existsById(domainId)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.getOntology(actor, domainId, null))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+
+    @Test
+    void rejectsRequestedOntologyReleaseWithoutTypes() {
+        when(domains.existsById(domainId)).thenReturn(true);
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v9"))
+                .thenReturn(Optional.empty());
+        when(entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v9"))
+                .thenReturn(List.of());
+        when(relationTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v9"))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.getOntology(actor, domainId, " v9 "))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+}
