@@ -1,5 +1,6 @@
 package com.scigraphrag.core.config.security;
 
+import static org.hamcrest.Matchers.containsStringIgnoringCase;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -117,6 +118,26 @@ class SecurityFilterChainTest {
                                 .header("Origin", "https://evil.example")
                                 .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void permitsIdempotencyKeyOnApprovedCredentialedCorsPreflight() throws Exception {
+        mvc.perform(
+                        options("/api/v1/auth/register")
+                                .header("Origin", "https://app.example.test")
+                                .header("Access-Control-Request-Method", "POST")
+                                .header(
+                                        "Access-Control-Request-Headers",
+                                        "authorization,content-type,idempotency-key,x-correlation-id"))
+                .andExpect(status().isOk())
+                .andExpect(
+                        header().string("Access-Control-Allow-Origin", "https://app.example.test"))
+                .andExpect(header().string("Access-Control-Allow-Credentials", "true"))
+                .andExpect(
+                        header().string(
+                                        "Access-Control-Allow-Headers",
+                                        containsStringIgnoringCase("idempotency-key")));
         verifyNoInteractions(service);
     }
 
