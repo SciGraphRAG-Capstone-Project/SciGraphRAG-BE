@@ -42,7 +42,7 @@ class OpenApiIT {
         registry.add("core.email.username", () -> "");
         registry.add("core.email.password", () -> "");
         registry.add("core.email.from", () -> "no-reply@example.test");
-        registry.add("core.openapi.origin", () -> "http://127.0.0.1:8080");
+        registry.add("core.openapi.origin", () -> "http://localhost:8080");
         registry.add("core.security.refresh-token-pepper", () -> "openapi-test-refresh-pepper");
         registry.add("core.security.otp-pepper", () -> "openapi-test-otp-pepper");
         registry.add(

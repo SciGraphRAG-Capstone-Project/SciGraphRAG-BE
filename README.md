@@ -19,9 +19,9 @@ Run `com.scigraphrag.core.CoreApplication` from IntelliJ with JDK 21, the `local
 
 After Core starts on its default local address, interactive documentation is available at:
 
-- Swagger UI: `http://127.0.0.1:8080/swagger-ui.html`
-- Generated OpenAPI JSON: `http://127.0.0.1:8080/v3/api-docs`
-- Generated OpenAPI YAML: `http://127.0.0.1:8080/v3/api-docs.yaml`
+- Swagger UI: `http://localhost:8080/swagger-ui.html`
+- Generated OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+- Generated OpenAPI YAML: `http://localhost:8080/v3/api-docs.yaml`
 
 Use the Swagger UI `Authorize` action for an access JWT. Login/refresh cookies remain `HttpOnly` browser cookies and are not copied into the OpenAPI payload. Runtime documentation is local-only and disabled by default and in production. `Harness/docs/06-api-contract.yaml` remains the authoritative API contract; generated documentation is only a development view.
 
