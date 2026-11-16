@@ -18,7 +18,8 @@ public final class AuthCorsConfiguration implements WebMvcConfigurer {
         registry.addMapping("/api/v1/**")
                 .allowedOrigins(securityProperties.webOrigin())
                 .allowedMethods("GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("Authorization", "Content-Type", "X-Correlation-Id")
+                .allowedHeaders(
+                        "Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-Id")
                 .allowCredentials(true)
                 .maxAge(policyProperties.corsMaxAgeSeconds());
     }
