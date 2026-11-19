@@ -1,5 +1,11 @@
 # SciGraphRAG Backend
 
+## Service onboarding
+
+- AI API/Worker setup, quality gates, runtime commands, and Windows troubleshooting:
+  [`ai-service/README.md`](ai-service/README.md)
+- Core local dependencies and runtime setup: continue with the sections below.
+
 The local dependency stack for Core contains PostgreSQL, RabbitMQ, and LocalStack S3. It does not start a Core runtime or any AI runtime.
 
 1. Copy `.env.example` to `.env` and replace every `CHANGE_ME` value.

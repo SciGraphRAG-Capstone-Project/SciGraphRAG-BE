@@ -1,4 +1,5 @@
 import pytest
+import uvicorn
 
 from scigraphrag.bootstrap import api_main
 
@@ -12,7 +13,7 @@ def test_api_console_entrypoint_runs_uvicorn_with_private_app(
     def capture_run(app: str, *, host: str, port: int) -> None:
         invocation.update(app=app, host=host, port=port)
 
-    monkeypatch.setattr(api_main.uvicorn, "run", capture_run)
+    monkeypatch.setattr(uvicorn, "run", capture_run)
 
     api_main.main()
 

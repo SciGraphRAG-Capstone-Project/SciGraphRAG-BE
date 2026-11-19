@@ -18,22 +18,42 @@
 
 # Python
 **/.venv/
+**/.python/
 **/__pycache__/
 **/dist/
+**/build/
+**/*.egg-info/
+**/.eggs/
+**/pip-wheel-metadata/
 *.py[cod]
+*.whl
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.uv-cache/
+.ipynb_checkpoints/
+**/pytest-cache-files-*/
+
+# Developer tools downloaded on a local machine
+**/.tools/
+**/.tool-cache/
+**/uv.exe
+**/uvx.exe
+**/uvw.exe
 
 # Test and analysis output
 coverage/
 htmlcov/
 *.coverage
+.coverage.*
+coverage.xml
+coverage.json
 *.exec
 *.sarif
 
 # Local runtime data
 .local-data/
+manual-test-data/
 data/
 *.log
 hs_err_pid*
