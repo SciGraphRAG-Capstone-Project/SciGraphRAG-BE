@@ -46,6 +46,27 @@ services:
       retries: 12
       start_period: 20s
 
+  neo4j:
+    image: neo4j:5.26.33-community
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: ${NEO4J_USERNAME:?Set NEO4J_USERNAME in .env}/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - neo4j-data:/data
+    networks:
+      - backend
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget -q --spider http://localhost:7474 || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
   localstack:
     <<: *localstack-image
     build:
@@ -89,17 +110,21 @@ services:
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-test}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-test}
       S3_CORE_BUCKET: ${S3_CORE_BUCKET:?Set S3_CORE_BUCKET in .env}
+      S3_AI_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
         awslocal --endpoint-url=http://localstack:4566 s3api head-bucket --bucket "$${S3_CORE_BUCKET}" >/dev/null 2>&1 ||
           awslocal --endpoint-url=http://localstack:4566 s3api create-bucket --bucket "$${S3_CORE_BUCKET}" >/dev/null
+        awslocal --endpoint-url=http://localstack:4566 s3api head-bucket --bucket "$${S3_AI_BUCKET}" >/dev/null 2>&1 ||
+          awslocal --endpoint-url=http://localstack:4566 s3api create-bucket --bucket "$${S3_AI_BUCKET}" >/dev/null
     networks:
       - backend
 
 volumes:
   postgres-data:
   rabbitmq-data:
+  neo4j-data:
   localstack-data:
 
 networks:

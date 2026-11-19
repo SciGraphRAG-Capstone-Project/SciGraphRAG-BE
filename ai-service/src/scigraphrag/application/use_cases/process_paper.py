@@ -1,0 +1,68 @@
+"""Parse and chunk one immutable paper source, then persist immutable artifacts."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scigraphrag.application.dto.processing_message import ProcessingCommand, ProcessingOutcome
+from scigraphrag.application.ports.outbound.artifact_store import ArtifactStore
+from scigraphrag.application.ports.outbound.document_parser import DocumentParser
+from scigraphrag.pipeline.chunking.artifact import ChunkingConfig, build_chunk_artifact
+from scigraphrag.pipeline.source.artifact import ParseLimits, ParseLineage, PdfParseRequest
+
+
+class ProcessPaper:
+    def __init__(self, parser: DocumentParser, artifacts: ArtifactStore) -> None:
+        self._parser = parser
+        self._artifacts = artifacts
+
+    def execute(self, command: ProcessingCommand) -> ProcessingOutcome:
+        data = command.data
+        with TemporaryDirectory(prefix="scigraphrag-") as directory:
+            source_path = Path(directory) / "source.pdf"
+            self._artifacts.download_verified(data.sourceObject, source_path)
+            parsed = self._parser.parse(
+                PdfParseRequest(
+                    source_path=source_path,
+                    lineage=ParseLineage(
+                        project_id=data.projectId,
+                        paper_id=data.paperId,
+                        source_id=data.sourceId,
+                        processing_run_id=data.processingRunId,
+                        job_id=data.jobId,
+                        configuration_id=data.configurationId,
+                        correlation_id=command.correlationId,
+                    ),
+                    limits=ParseLimits(
+                        max_file_size_bytes=data.parseLimits.maxFileSizeBytes,
+                        max_pages=data.parseLimits.maxPages,
+                        timeout_seconds=data.parseLimits.timeoutSeconds,
+                    ),
+                )
+            )
+            chunked = build_chunk_artifact(
+                parsed,
+                configuration=ChunkingConfig(
+                    configuration_id=data.configurationId,
+                    max_characters=data.chunking.maxCharacters,
+                ),
+                source_language=data.chunking.sourceLanguage,
+            )
+        prefix = (
+            f"projects/{data.projectId}/papers/{data.paperId}/processing/{data.processingRunId}"
+        )
+        parse_ref = self._artifacts.put_json(f"{prefix}/parse-artifact.json", parsed.to_json())
+        chunk_ref = self._artifacts.put_json(f"{prefix}/chunk-artifact.json", chunked.to_json())
+        return ProcessingOutcome(
+            projectId=data.projectId,
+            jobId=data.jobId,
+            paperId=data.paperId,
+            sourceId=data.sourceId,
+            processingRunId=data.processingRunId,
+            parseArtifact=parse_ref,
+            chunkArtifact=chunk_ref,
+            sourceSha256=parsed.source_sha256,
+            parseArtifactSha256=parsed.artifact_sha256,
+            chunkArtifactSha256=chunked.artifact_sha256,
+            conversionStatus=parsed.conversion_status,
+            issueCodes=parsed.issues,
+        )

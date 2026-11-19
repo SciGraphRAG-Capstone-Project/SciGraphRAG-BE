@@ -83,14 +83,32 @@ uv run python -m uvicorn scigraphrag.bootstrap.api_main:app --host 127.0.0.1 --p
 The API deliberately exposes no route or OpenAPI document until an owning Internal REST task adds
 the authoritative contract.
 
-Run the Worker bootstrap smoke check:
+Run the durable Worker after copying the repository `.env.example` values into your local
+environment and starting RabbitMQ, Neo4j, and LocalStack:
 
 ```powershell
-uv run python -c "from scigraphrag.bootstrap.worker_main import main; main()"
+uv run scigraphrag-ai-worker
 ```
 
-The Worker exits successfully after bootstrap until AI-201 adds the RabbitMQ run loop. It never
-opens an HTTP listener.
+The Worker validates all required `AI_*` settings at startup, declares the process/retry/DLQ/event
+topology, and then runs until interrupted. It never opens an HTTP listener. Commands are accepted
+only as versioned neutral JSON; PDFs cross the broker only as S3 object references with SHA-256,
+content type, and size.
+
+AI-201 uses retry delays of 10 seconds, 60 seconds, and 5 minutes before the domain DLQ. It writes
+Inbox, TaskExecution, and result Outbox state to Neo4j before acknowledging a command. Result
+events are published with broker confirmation from the durable Outbox.
+
+To run the disposable-infrastructure acceptance tests, start the dependency stack and set
+`AI201_INTEGRATION=1`, then run:
+
+```powershell
+uv run python -m pytest tests/integration/test_ai201_infrastructure.py -vv
+```
+
+LocalStack `2026.08.3` requires a valid `LOCALSTACK_AUTH_TOKEN` supplied only through the local
+environment. Never commit this token. A missing token must remain a visible integration-test
+failure; do not replace the required S3-compatible test with an in-memory mock.
 
 ## Container build and smoke checks
 
@@ -117,11 +135,12 @@ owning Internal REST task adds the private contract. Stop the container with `Ct
 Override the command to smoke-check the Worker bootstrap:
 
 ```powershell
-docker run --rm scigraphrag-ai-service:test scigraphrag-ai-worker
+docker run --rm --env-file ..\.env scigraphrag-ai-service:test scigraphrag-ai-worker
 ```
 
-The Worker container must exit with code `0`. The same image serves both process roles; deployment
-configuration selects the command, and only the API service publishes port 8000.
+The Worker container remains running while its dependencies are available. The same image serves
+both process roles; deployment configuration selects the command, and only the API service
+publishes port 8000.
 
 ## AI-101 Docling integration checks
 
