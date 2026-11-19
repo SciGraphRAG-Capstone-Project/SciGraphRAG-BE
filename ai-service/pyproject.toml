@@ -5,11 +5,15 @@ description = "Private AI API and durable worker for SciGraphRAG"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "aio-pika>=9.5,<10",
+    "boto3>=1.40,<2",
+    "botocore>=1.44,<2",
     "docling[vlm]==2.148.0",
     "docling-core[chunking]==2.106.0",
     "docling-ibm-models==4.0.4",
     "docling-parse==7.24.2",
     "fastapi>=0.115,<1",
+    "neo4j>=5.28,<7",
     "pydantic>=2.10,<3",
     "qwen-vl-utils==0.0.14",
     "transformers==5.22.2",

@@ -16,6 +16,7 @@ def test_worker_console_entrypoint_initializes_bootstrap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     initialized = False
+    ran = False
 
     def capture_bootstrap() -> worker_main.WorkerBootstrap:
         nonlocal initialized
@@ -24,6 +25,18 @@ def test_worker_console_entrypoint_initializes_bootstrap(
 
     monkeypatch.setattr(worker_main, "create_worker_bootstrap", capture_bootstrap)
 
+    async def capture_run(_settings: object) -> None:
+        nonlocal ran
+        ran = True
+
+    monkeypatch.setattr(worker_main, "run_worker", capture_run)
+    monkeypatch.setenv("AI_RABBITMQ_URL", "amqp://guest:guest@localhost/")
+    monkeypatch.setenv("AI_NEO4J_URI", "neo4j://localhost:7687")
+    monkeypatch.setenv("AI_NEO4J_USERNAME", "neo4j")
+    monkeypatch.setenv("AI_NEO4J_PASSWORD", "test-password")
+    monkeypatch.setenv("AI_S3_BUCKET", "test-bucket")
+
     worker_main.main()
 
     assert initialized
+    assert ran

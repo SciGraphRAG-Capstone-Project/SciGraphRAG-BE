@@ -1,11 +1,11 @@
-"""Durable AI Worker process bootstrap.
+"""Durable AI Worker process entrypoint."""
 
-RabbitMQ consumption belongs to AI-201. This module provides a distinct,
-importable process boundary without inventing broker behavior in AI-001.
-"""
-
+import asyncio
 from dataclasses import dataclass
 from typing import Literal
+
+from scigraphrag.bootstrap.worker_config import WorkerSettings
+from scigraphrag.infrastructure.rabbitmq.runtime import run_worker
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,12 +22,9 @@ def create_worker_bootstrap() -> WorkerBootstrap:
 
 
 def main() -> None:
-    """Initialize the worker process boundary.
-
-    The RabbitMQ run loop is intentionally deferred to AI-201. Returning here
-    makes the AI-001 console entrypoint safe for package and image smoke checks.
-    """
+    """Validate configuration and run the non-HTTP worker until shutdown."""
     create_worker_bootstrap()
+    asyncio.run(run_worker(WorkerSettings.from_environment()))
 
 
 if __name__ == "__main__":
