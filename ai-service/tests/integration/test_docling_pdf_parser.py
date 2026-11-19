@@ -9,6 +9,7 @@ from tests.fixtures.synthetic_pdf import (
 )
 
 from scigraphrag.infrastructure.paper_sources.docling_parser import DoclingPdfParser
+from scigraphrag.pipeline.chunking.artifact import ChunkingConfig, build_chunk_artifact
 from scigraphrag.pipeline.source.artifact import (
     ParseLimits,
     ParseLineage,
@@ -36,6 +37,25 @@ def test_parses_synthetic_scientific_pdf_with_canonical_integrity(tmp_path: Path
     )
     for element in artifact.elements:
         assert artifact.reference_text[element.start_offset : element.end_offset] == element.text
+
+    chunk_artifact = build_chunk_artifact(
+        artifact,
+        configuration=ChunkingConfig(
+            configuration_id="structure-aware-v1-test",
+            max_characters=500,
+        ),
+        source_language="en",
+    )
+    assert chunk_artifact.parse_artifact_sha256 == artifact.artifact_sha256
+    assert all(
+        artifact.reference_text[chunk.start_offset : chunk.end_offset] == chunk.text
+        for chunk in chunk_artifact.chunks
+    )
+    assert any(
+        component.kind == "table"
+        for chunk in chunk_artifact.chunks
+        for component in chunk.component_refs
+    )
 
 
 @pytest.mark.integration
