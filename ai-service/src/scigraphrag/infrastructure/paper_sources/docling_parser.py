@@ -15,6 +15,7 @@ from docling_core.types.doc.items.text import TextItem
 
 from scigraphrag.pipeline.source.artifact import (
     CanonicalParseArtifact,
+    ParseLimits,
     ParserManifest,
     PdfParseError,
     PdfParseRequest,
@@ -61,7 +62,7 @@ class DoclingPdfParser:
 
         document = result.document
         raw_elements: list[RawParsedElement] = []
-        for item, _level in document.iterate_items():
+        for item, _level in document.iterate_items(traverse_pictures=True):
             if isinstance(item, TableItem):
                 text = item.export_to_markdown(doc=document)
             elif isinstance(item, TextItem):
@@ -83,7 +84,7 @@ class DoclingPdfParser:
             source_sha256=file_sha256(source_path),
             docling_document=ensure_json_object(document.export_to_dict()),
             raw_elements=raw_elements,
-            parser_manifest=self.parser_manifest(options),
+            parser_manifest=self.parser_manifest(options, request.limits),
             conversion_status=result.status.value,
             issues=issues,
         )
@@ -107,10 +108,13 @@ class DoclingPdfParser:
         return options
 
     @staticmethod
-    def parser_manifest(options: PdfPipelineOptions) -> ParserManifest:
+    def parser_manifest(options: PdfPipelineOptions, limits: ParseLimits) -> ParserManifest:
         table_options = options.table_structure_options
         if not isinstance(table_options, TableStructureOptions):
             raise PdfParseError("Docling table structure profile must use TableFormer")
+        generate_table_images = options.__dict__.get("generate_table_images")
+        if not isinstance(generate_table_images, bool):
+            raise PdfParseError("Docling table image generation profile must be boolean")
         return build_parser_manifest(
             parser="docling-standard-pdf",
             packages={package: version(package) for package in _PACKAGE_NAMES},
@@ -124,6 +128,10 @@ class DoclingPdfParser:
                 "enableRemoteServices": options.enable_remote_services,
                 "generatePageImages": options.generate_page_images,
                 "generatePictureImages": options.generate_picture_images,
+                "generateTableImages": generate_table_images,
+                "documentTimeout": options.document_timeout,
+                "maxFileSizeBytes": limits.max_file_size_bytes,
+                "maxPages": limits.max_pages,
                 "tableMode": table_options.mode.value,
             },
         )

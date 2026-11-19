@@ -49,6 +49,29 @@ def write_image_only_pdf(path: Path) -> Path:
     return path
 
 
+def write_formula_pdf(path: Path) -> Path:
+    content = (
+        "BT /F1 12 Tf 72 730 Td "
+        "(The closed-form solution is given by the following equation.) Tj ET\n"
+        "BT /F1 20 Tf 155 610 Td (x = y +) Tj ET\n"
+        "BT /F1 18 Tf 315 636 Td (a + b) Tj ET\n"
+        "1.2 w 300 626 m 395 626 l S\n"
+        "BT /F1 18 Tf 340 594 Td (c) Tj ET\n"
+        "BT /F1 14 Tf 475 612 Td (\\(1\\)) Tj ET\n"
+        "BT /F1 12 Tf 72 520 Td (where a, b, and c are scalar coefficients.) Tj ET\n"
+    ).encode("ascii")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>",
+        _stream(content),
+    ]
+    path.write_bytes(_pdf(objects))
+    return path
+
+
 def _stream(content: bytes) -> bytes:
     return f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream"
 

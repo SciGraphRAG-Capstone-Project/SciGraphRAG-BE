@@ -2,7 +2,11 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from tests.fixtures.synthetic_pdf import write_image_only_pdf, write_scientific_pdf
+from tests.fixtures.synthetic_pdf import (
+    write_formula_pdf,
+    write_image_only_pdf,
+    write_scientific_pdf,
+)
 
 from scigraphrag.infrastructure.paper_sources.docling_parser import DoclingPdfParser
 from scigraphrag.pipeline.source.artifact import (
@@ -41,6 +45,24 @@ def test_rejects_image_only_pdf_without_ocr_fallback(tmp_path: Path) -> None:
 
     with pytest.raises(ScannedOnlyPdfError, match="OCR-disabled"):
         DoclingPdfParser().parse(_request(source))
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_enriches_displayed_formula_with_canonical_latex(tmp_path: Path) -> None:
+    source = write_formula_pdf(tmp_path / "formula.pdf")
+
+    artifact = DoclingPdfParser().parse(_request(source))
+
+    formulas = [element for element in artifact.elements if element.label == "formula"]
+    assert len(formulas) == 1
+    assert formulas[0].text == r"x = y + \frac { a + b } { c }"
+    assert formulas[0].page_numbers == (1,)
+    assert formulas[0].source_ref.startswith("#/texts/")
+    assert (
+        artifact.reference_text[formulas[0].start_offset : formulas[0].end_offset]
+        == formulas[0].text
+    )
 
 
 def _request(source: Path) -> PdfParseRequest:
