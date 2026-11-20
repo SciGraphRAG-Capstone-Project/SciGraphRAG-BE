@@ -1,0 +1,14 @@
+{
+  "normalization": [
+    {"input": "  ＡＢＣ  Café\nStudy  ", "expected": "abc café study"},
+    {"input": "Straße\tPROTEIN", "expected": "strasse protein"}
+  ],
+  "resolutionFormula": {
+    "features": {"name": 0.8, "type": 0.6, "relation": 0.7, "neighbor": 0.5},
+    "expected": 0.72
+  },
+  "judgeFormula": {
+    "scores": {"grammar": 0.8, "attribution": 0.6, "evidence": 0.9, "context": 0.7},
+    "expected": 0.76
+  }
+}
