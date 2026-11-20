@@ -87,7 +87,9 @@ class GlobalExceptionHandlerTest {
                                 .content("{not-json}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errorCode").value("MALFORMED_REQUEST"))
-                .andExpect(jsonPath("$.message").value("Request body is malformed"));
+                .andExpect(
+                        jsonPath("$.message")
+                                .value("Request body is malformed or contains invalid JSON"));
     }
 
     @Test
@@ -95,7 +97,7 @@ class GlobalExceptionHandlerTest {
         mockMvc.perform(get("/test/login"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.errorCode").value("INVALID_CREDENTIALS"))
-                .andExpect(jsonPath("$.message").value("Username or password is incorrect"));
+                .andExpect(jsonPath("$.message").value("Email or password is incorrect"));
     }
 
     @RestController

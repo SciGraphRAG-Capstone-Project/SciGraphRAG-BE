@@ -121,11 +121,154 @@ services:
     networks:
       - backend
 
+  jwt-key-init:
+    image: alpine:3.22.1
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        apk add --no-cache openssl >/dev/null
+        if [ ! -s /run/jwt/private_key.pem ] || [ ! -s /run/jwt/public_key.pem ]; then
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /run/jwt/private_key.pem
+          openssl pkey -in /run/jwt/private_key.pem -pubout -out /run/jwt/public_key.pem
+          chmod 0444 /run/jwt/public_key.pem
+          chmod 0444 /run/jwt/private_key.pem
+        fi
+    volumes:
+      - jwt-key-data:/run/jwt
+
+  core-service:
+    build:
+      context: ./core-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8080
+      CORE_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      CORE_DB_USERNAME: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      CORE_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CORE_SECURITY_REFRESH_TOKEN_PEPPER: ${CORE_SECURITY_REFRESH_TOKEN_PEPPER:?Set CORE_SECURITY_REFRESH_TOKEN_PEPPER in .env}
+      CORE_SECURITY_OTP_PEPPER: ${CORE_SECURITY_OTP_PEPPER:?Set CORE_SECURITY_OTP_PEPPER in .env}
+      CORE_GOOGLE_CLIENT_ID: ${CORE_GOOGLE_CLIENT_ID:?Set CORE_GOOGLE_CLIENT_ID in .env}
+      CORE_EMAIL_HOST: ${CORE_EMAIL_HOST:?Set CORE_EMAIL_HOST in .env}
+      CORE_EMAIL_PORT: ${CORE_EMAIL_PORT:-587}
+      CORE_EMAIL_USERNAME: ${CORE_EMAIL_USERNAME:?Set CORE_EMAIL_USERNAME in .env}
+      CORE_EMAIL_PASSWORD: ${CORE_EMAIL_PASSWORD:?Set CORE_EMAIL_PASSWORD in .env}
+      CORE_EMAIL_FROM: ${CORE_EMAIL_FROM:?Set CORE_EMAIL_FROM in .env}
+      CORE_LOCAL_API_ORIGINS: http://localhost:${GATEWAY_PORT:-8080},http://localhost:${CORE_PORT:-8081}
+      CORE_WEB_ORIGIN: ${CORE_WEB_ORIGIN:-http://localhost:5173}
+      CORE_AUTH_REFRESH_COOKIE_SECURE: "false"
+      CORE_SECURITY_JWT_ISSUER: http://localhost:${GATEWAY_PORT:-8080}
+      CORE_SECURITY_JWT_AUDIENCE: scigraphrag-local
+      CORE_SECURITY_LOCAL_KEY_DIRECTORY: /run/jwt
+    ports:
+      - "127.0.0.1:${CORE_PORT:-8081}:8080"
+    volumes:
+      - jwt-key-data:/run/jwt:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+      jwt-key-init:
+        condition: service_completed_successfully
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  ai-api:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["scigraphrag-ai-api"]
+    environment:
+      AI_API_LOCAL_DOCS_ENABLED: "true"
+      AI_API_HOST: 0.0.0.0
+      AI_API_PORT: 8000
+    ports:
+      - "127.0.0.1:${AI_API_PORT:-8082}:8000"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  ai-worker:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["scigraphrag-ai-worker"]
+    environment:
+      AI_RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}:${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}@rabbitmq:5672/
+      AI_NEO4J_URI: bolt://neo4j:7687
+      AI_NEO4J_USERNAME: ${NEO4J_USERNAME:?Set NEO4J_USERNAME in .env}
+      AI_NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+      AI_NEO4J_DATABASE: neo4j
+      AI_S3_ENDPOINT_URL: http://localstack:4566
+      AI_S3_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+    networks:
+      - backend
+
+  gateway:
+    build:
+      context: ./gateway-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SERVER_ADDRESS: 0.0.0.0
+      CORE_SERVICE_URL: http://core-service:8080
+      GATEWAY_JWT_PUBLIC_KEY_FILE: file:/run/jwt/public_key.pem
+      GATEWAY_JWT_ISSUER: http://localhost:${GATEWAY_PORT:-8080}
+      GATEWAY_JWT_AUDIENCE: scigraphrag-local
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - jwt-key-data:/run/jwt:ro
+    depends_on:
+      core-service:
+        condition: service_healthy
+      jwt-key-init:
+        condition: service_completed_successfully
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
 volumes:
   postgres-data:
   rabbitmq-data:
   neo4j-data:
   localstack-data:
+  jwt-key-data:
 
 networks:
   backend:

@@ -1,0 +1,13 @@
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+spring:
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: ${GATEWAY_JWT_PUBLIC_KEY_FILE:file:${user.home}/.scigraphrag/local-jwt/public_key.pem}
+server:
+  address: 127.0.0.1

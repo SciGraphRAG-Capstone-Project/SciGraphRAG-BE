@@ -45,8 +45,9 @@ core:
     invitation:
       token-pepper: ${CORE_PROJECT_INVITATION_TOKEN_PEPPER:local-only-invitation-token-pepper}
   openapi:
-    origin: ${CORE_LOCAL_API_ORIGIN:http://localhost:8080}
+    origins: ${CORE_LOCAL_API_ORIGINS:http://localhost:8080,http://localhost:8081}
   security:
+    local-key-directory: ${CORE_SECURITY_LOCAL_KEY_DIRECTORY:${user.home}/.scigraphrag/local-jwt}
     jwt-issuer: ${CORE_SECURITY_JWT_ISSUER:http://localhost:8080}
     jwt-audience: ${CORE_SECURITY_JWT_AUDIENCE:scigraphrag-local}
     jwt-public-key: local-ephemeral-key
@@ -68,6 +69,7 @@ core:
 
 server:
   address: 127.0.0.1
+  port: 8081
 
 springdoc:
   api-docs:
