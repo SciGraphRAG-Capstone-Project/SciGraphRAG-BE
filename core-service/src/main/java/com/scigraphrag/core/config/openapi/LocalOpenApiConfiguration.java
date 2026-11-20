@@ -40,7 +40,8 @@ public class LocalOpenApiConfiguration {
 
     @Bean
     LocalDocumentationOrigin localDocumentationOrigin(
-            @Value("${core.openapi.origin}") String origin) {
-        return new LocalDocumentationOrigin(origin);
+            @Value("${core.openapi.origins:${core.openapi.origin:http://localhost:8080}}")
+                    String origins) {
+        return new LocalDocumentationOrigin(origins);
     }
 }

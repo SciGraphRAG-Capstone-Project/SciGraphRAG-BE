@@ -1,12 +1,36 @@
 package com.scigraphrag.core.config.openapi;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.swagger.v3.oas.models.OpenAPI;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class LocalOpenApiConfigurationTest {
+
+    @Test
+    void documentationOriginsAcceptOnlyExactHttpOrigins() {
+        assertThat(
+                        new LocalDocumentationOrigin(
+                                        "http://localhost:8080, https://localhost:8081")
+                                .values())
+                .containsExactly("http://localhost:8080", "https://localhost:8081");
+
+        assertThatThrownBy(() -> new LocalDocumentationOrigin(List.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (String invalid :
+                List.of(
+                        "ftp://localhost:8080",
+                        "http://user@localhost:8080",
+                        "http://localhost:8080/",
+                        "http://localhost:8080?x=1",
+                        "http://localhost:8080#fragment")) {
+            assertThatThrownBy(() -> new LocalDocumentationOrigin(List.of(invalid)))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 
     @Test
     void exposesBearerDocumentationOnlyWhenLocalDocsAreEnabled() {

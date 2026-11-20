@@ -18,10 +18,9 @@ public final class TrustedOriginValidator {
                 origin != null && !origin.isBlank() ? origin : originFromReferer(referer);
         return candidate != null
                 && (properties.webOrigin().equals(candidate)
-                        || localDocumentationOrigin
-                                .map(LocalDocumentationOrigin::value)
-                                .filter(candidate::equals)
-                                .isPresent());
+                        || localDocumentationOrigin.map(LocalDocumentationOrigin::values).stream()
+                                .flatMap(java.util.Collection::stream)
+                                .anyMatch(candidate::equals));
     }
 
     private static String originFromReferer(String referer) {

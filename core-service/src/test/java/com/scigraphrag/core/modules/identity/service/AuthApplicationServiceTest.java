@@ -220,7 +220,8 @@ class AuthApplicationServiceTest {
         when(users.findById(user.id())).thenReturn(Optional.of(locked));
         assertThatThrownBy(() -> service.refresh("raw", "client"))
                 .hasMessage("Invalid credentials");
-        assertThatThrownBy(() -> service.logout(null)).hasMessage("Invalid credentials");
+        assertThatThrownBy(() -> service.logout(null))
+                .hasMessage("Refresh token is required to log out");
     }
 
     @Test
@@ -249,7 +250,7 @@ class AuthApplicationServiceTest {
                 .isEqualTo("a***@example.com");
         when(otp.verify(any(), any(), any())).thenReturn(false);
         assertThatThrownBy(() -> service.confirm("a@example.com", "000000"))
-                .hasMessage("Invalid credentials");
+                .hasMessage("Verification code is invalid or expired");
     }
 
     @Test
@@ -269,8 +270,9 @@ class AuthApplicationServiceTest {
         when(refreshSessions.rotate(any(), any(), any()))
                 .thenThrow(new RefreshSessionService.InvalidRefreshTokenException());
         assertThatThrownBy(() -> service.refresh("bad", "client"))
-                .hasMessage("Invalid credentials");
-        assertThatThrownBy(() -> service.logout("  ")).hasMessage("Invalid credentials");
+                .hasMessage("Refresh token is invalid, expired, or revoked. Sign in again");
+        assertThatThrownBy(() -> service.logout("  "))
+                .hasMessage("Refresh token is required to log out");
         assertThatThrownBy(() -> service.login("invalid", "password", "fp"))
                 .hasMessage("Invalid credentials");
     }

@@ -25,9 +25,12 @@ class TrustedOriginValidatorTest {
         TrustedOriginValidator localValidator =
                 new TrustedOriginValidator(
                         security("http://localhost:5173"),
-                        Optional.of(new LocalDocumentationOrigin("http://localhost:8080")));
+                        Optional.of(
+                                new LocalDocumentationOrigin(
+                                        "http://localhost:8080,http://localhost:8081")));
 
         assertThat(localValidator.isTrusted("http://localhost:8080", null)).isTrue();
+        assertThat(localValidator.isTrusted("http://localhost:8081", null)).isTrue();
         assertThat(localValidator.isTrusted("http://127.0.0.1:8081", null)).isFalse();
     }
 }
