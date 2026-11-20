@@ -22,6 +22,12 @@ public interface AuthApplicationService {
 
     void logoutAll(UUID userId, String rawToken);
 
+    void requestPasswordReset(String email);
+
+    void confirmPasswordReset(String email, String code, String newPassword);
+
+    void changePassword(UUID userId, String currentPassword, String newPassword);
+
     record AuthenticatedUser(
             UUID id,
             String email,

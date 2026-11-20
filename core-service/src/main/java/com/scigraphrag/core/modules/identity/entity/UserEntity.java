@@ -74,6 +74,11 @@ public class UserEntity {
         this.updatedAt = now;
     }
 
+    public void updateDisplayName(String nextDisplayName, Instant now) {
+        this.displayName = nextDisplayName;
+        this.updatedAt = now;
+    }
+
     public void changeStatus(UserStatus nextStatus, Instant now) {
         if (nextStatus == UserStatus.PENDING_VERIFICATION) {
             throw new IllegalArgumentException(

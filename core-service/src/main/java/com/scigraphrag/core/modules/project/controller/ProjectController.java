@@ -7,6 +7,7 @@ import com.scigraphrag.core.modules.project.dto.response.*;
 import com.scigraphrag.core.modules.project.enums.ProjectStatus;
 import com.scigraphrag.core.modules.project.mapper.ProjectMapper;
 import com.scigraphrag.core.modules.project.service.ProjectService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -38,7 +39,7 @@ public class ProjectController {
 
     @GetMapping("/api/v1/projects")
     public ApiResponse<ProjectPageResponse> listProjects(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) ProjectStatus status) {
@@ -50,7 +51,7 @@ public class ProjectController {
 
     @PostMapping("/api/v1/projects")
     public ResponseEntity<ApiResponse<ProjectResponse>> createProject(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9._:-]{8,128}$") String idempotencyKey,
             @Valid @RequestBody CreateProjectRequest request) {
         ProjectResponse response =
@@ -61,14 +62,14 @@ public class ProjectController {
 
     @GetMapping("/api/v1/projects/{projectId}")
     public ApiResponse<ProjectResponse> getProject(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         return ApiResponse.of(
                 200, "Project retrieved", mapper.toResponse(service.getProject(userId, projectId)));
     }
 
     @PatchMapping("/api/v1/projects/{projectId}")
     public ApiResponse<ProjectResponse> updateProject(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @PathVariable UUID projectId,
             @Valid @RequestBody UpdateProjectRequest request) {
         return ApiResponse.of(
@@ -86,7 +87,7 @@ public class ProjectController {
 
     @PostMapping("/api/v1/projects/{projectId}/archive")
     public ApiResponse<ProjectResponse> archiveProject(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         return ApiResponse.of(
                 200,
                 "Project archived",
@@ -95,7 +96,7 @@ public class ProjectController {
 
     @PostMapping("/api/v1/projects/{projectId}/activate")
     public ApiResponse<ProjectResponse> activateProject(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         return ApiResponse.of(
                 200,
                 "Project activated",
@@ -104,7 +105,7 @@ public class ProjectController {
 
     @PostMapping("/api/v1/projects/{projectId}/unarchive")
     public ApiResponse<ProjectResponse> unarchiveProject(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         return ApiResponse.of(
                 200,
                 "Project unarchived",
@@ -113,14 +114,14 @@ public class ProjectController {
 
     @DeleteMapping("/api/v1/projects/{projectId}")
     public ApiResponse<Void> moveToRecycleBin(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         service.moveToRecycleBin(userId, projectId);
         return ApiResponse.of(200, "Project moved to Recycle Bin", null);
     }
 
     @PostMapping("/api/v1/projects/{projectId}/restore")
     public ApiResponse<ProjectResponse> restoreProject(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         return ApiResponse.of(
                 200,
                 "Project restored",
@@ -129,7 +130,7 @@ public class ProjectController {
 
     @DeleteMapping("/api/v1/projects/{projectId}/permanent-delete")
     public ResponseEntity<Void> permanentlyDeleteProject(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         service.permanentlyDeleteProject(userId, projectId);
         return ResponseEntity.noContent().build();
     }

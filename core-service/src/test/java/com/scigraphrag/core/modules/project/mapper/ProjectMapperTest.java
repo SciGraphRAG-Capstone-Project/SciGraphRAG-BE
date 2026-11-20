@@ -69,10 +69,19 @@ class ProjectMapperTest {
         UUID domainId = UUID.randomUUID();
         ProjectService.ResearchDomainView domain =
                 new ProjectService.ResearchDomainView(
-                        domainId, null, "MED", "Medicine", null, DomainStatus.ACTIVE, 0, List.of());
+                        domainId,
+                        null,
+                        "MED",
+                        "Medicine",
+                        null,
+                        DomainStatus.ACTIVE,
+                        3,
+                        0,
+                        List.of());
         assertThat(mapper.toDomainResponses(List.of(domain)))
                 .extracting(value -> value.code())
                 .containsExactly("MED");
+        assertThat(mapper.toResponse(domain).displayOrder()).isEqualTo(3);
 
         assertThat(mapper.toDraft((CreateProjectRequest) null)).isNull();
         assertThat(mapper.toResponse((ProjectService.ResearchDomainView) null)).isNull();

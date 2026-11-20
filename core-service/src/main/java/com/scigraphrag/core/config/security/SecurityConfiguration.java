@@ -69,6 +69,8 @@ public class SecurityConfiguration {
                                                 "/api/v1/auth/email-verifications/confirm",
                                                 "/api/v1/auth/email-verifications/resend",
                                                 "/api/v1/auth/login",
+                                                "/api/v1/auth/password-reset/request",
+                                                "/api/v1/auth/password-reset/confirm",
                                                 "/api/v1/auth/google",
                                                 "/api/v1/auth/token/refresh",
                                                 "/api/v1/auth/logout")

@@ -3,7 +3,9 @@ package com.scigraphrag.core.modules.project.repository;
 import com.scigraphrag.core.modules.project.entity.ProjectEntity;
 import com.scigraphrag.core.modules.project.enums.ProjectStatus;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
@@ -24,4 +26,9 @@ public interface ProjectJpaRepository extends JpaRepository<ProjectEntity, UUID>
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select project from ProjectEntity project where project.id = :id")
     Optional<ProjectEntity> findForUpdate(@Param("id") UUID id);
+
+    @Query(
+            "select project.id from ProjectEntity project where project.status = :status and project.purgeAfter <= :now order by project.purgeAfter, project.id")
+    List<UUID> findExpiredRecycleBinIds(
+            @Param("status") ProjectStatus status, @Param("now") Instant now, Pageable pageable);
 }

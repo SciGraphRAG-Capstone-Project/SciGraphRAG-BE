@@ -8,6 +8,7 @@ import com.scigraphrag.core.modules.identity.dto.response.UserResponse;
 import com.scigraphrag.core.modules.identity.enums.UserStatus;
 import com.scigraphrag.core.modules.identity.mapper.AuthMapper;
 import com.scigraphrag.core.modules.identity.service.UserAdministrationService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -35,7 +36,7 @@ public class AdminUserController {
 
     @GetMapping
     public ApiResponse<UserPageResponse> listUsers(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) UserStatus status) {
@@ -47,7 +48,7 @@ public class AdminUserController {
 
     @PatchMapping("/{userId}/status")
     public ResponseEntity<ApiResponse<UserResponse>> updateStatus(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID userId,
             @Valid @RequestBody UpdateUserStatusRequest request) {
         UserResponse user =
@@ -57,16 +58,27 @@ public class AdminUserController {
         return ResponseEntity.ok(ApiResponse.of(200, "Account status updated", user));
     }
 
+    @GetMapping("/deleted")
+    public ApiResponse<UserPageResponse> listDeletedUsers(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+        return ApiResponse.of(
+                200,
+                "Deleted users retrieved",
+                mapper.toUserPageResponse(service.listDeletedUsers(actorUserId, page, size)));
+    }
+
     @DeleteMapping("/{userId}")
     public ResponseEntity<Void> softDelete(
-            @CurrentUserId UUID actorUserId, @PathVariable UUID userId) {
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId, @PathVariable UUID userId) {
         service.softDelete(actorUserId, userId);
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{userId}/restore")
     public ResponseEntity<ApiResponse<UserResponse>> restore(
-            @CurrentUserId UUID actorUserId, @PathVariable UUID userId) {
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId, @PathVariable UUID userId) {
         return ResponseEntity.ok(
                 ApiResponse.of(
                         200,

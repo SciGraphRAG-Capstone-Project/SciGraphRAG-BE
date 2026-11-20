@@ -23,6 +23,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 @RequiredArgsConstructor
@@ -30,8 +31,10 @@ public class GlobalExceptionHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final String GENERIC_VALIDATION_MESSAGE = "Request validation failed";
-    private static final String GENERIC_MALFORMED_MESSAGE = "Request body is malformed";
-    private static final String GENERIC_INTERNAL_MESSAGE = "An unexpected error occurred";
+    private static final String GENERIC_MALFORMED_MESSAGE =
+            "Request body is malformed or contains invalid JSON";
+    private static final String GENERIC_INTERNAL_MESSAGE =
+            "The server could not complete the request. Contact support with the correlationId";
 
     private final Clock clock;
 
@@ -51,8 +54,10 @@ public class GlobalExceptionHandler {
             RuntimeException exception, HttpServletRequest request) {
         String message =
                 exception instanceof CredentialAuthenticationException
-                        ? "Username or password is incorrect"
-                        : "Invalid credentials";
+                        ? "Email or password is incorrect"
+                        : exception instanceof GoogleIdentityVerifier.InvalidGoogleIdentityException
+                                ? "Google sign-in token is invalid or expired"
+                                : "Refresh token is invalid, expired, or revoked. Sign in again";
         return response(
                 HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS, message, request, null);
     }
@@ -79,6 +84,17 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 ErrorCode.MALFORMED_REQUEST,
                 GENERIC_MALFORMED_MESSAGE,
+                request,
+                null);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    ResponseEntity<ErrorResponse> handleMissingResource(
+            NoResourceFoundException exception, HttpServletRequest request) {
+        return response(
+                HttpStatus.NOT_FOUND,
+                ErrorCode.RESOURCE_NOT_FOUND,
+                "No API endpoint or resource exists at the requested path",
                 request,
                 null);
     }

@@ -42,4 +42,11 @@ public class AuthIdentityEntity {
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    public void changePasswordHash(String newHash) {
+        if (provider != AuthProvider.LOCAL || newHash == null || newHash.isBlank()) {
+            throw new IllegalStateException("Only a local identity can change its password");
+        }
+        this.passwordHash = newHash;
+    }
 }

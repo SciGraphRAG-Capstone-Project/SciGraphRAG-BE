@@ -4,6 +4,7 @@ import com.scigraphrag.core.common.api.ApiResponse;
 import com.scigraphrag.core.common.web.CurrentUserId;
 import com.scigraphrag.core.modules.audit.dto.response.AuditEventPageResponse;
 import com.scigraphrag.core.modules.audit.service.AdminAuditService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.util.UUID;
@@ -23,7 +24,7 @@ public class AdminAuditController {
 
     @GetMapping
     public ApiResponse<AuditEventPageResponse> list(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
             @RequestParam(required = false) String action,

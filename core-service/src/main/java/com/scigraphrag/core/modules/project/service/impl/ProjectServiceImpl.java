@@ -343,6 +343,7 @@ public class ProjectServiceImpl implements ProjectService {
                 domain.getName(),
                 domain.getDescription(),
                 domain.getStatus(),
+                domain.getDisplayOrder(),
                 level,
                 children);
     }

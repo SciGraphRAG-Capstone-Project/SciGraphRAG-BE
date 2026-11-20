@@ -11,6 +11,7 @@ import com.scigraphrag.core.modules.project.dto.response.DomainOntologyResponse;
 import com.scigraphrag.core.modules.project.dto.response.ResearchDomainResponse;
 import com.scigraphrag.core.modules.project.mapper.ProjectMapper;
 import com.scigraphrag.core.modules.project.service.DomainAdministrationService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.UUID;
@@ -28,7 +29,8 @@ public class AdminDomainController {
     private final ProjectMapper mapper;
 
     @GetMapping
-    public ApiResponse<List<ResearchDomainResponse>> listDomains(@CurrentUserId UUID actorUserId) {
+    public ApiResponse<List<ResearchDomainResponse>> listDomains(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId) {
         return ApiResponse.of(
                 200,
                 "Research domains retrieved",
@@ -36,21 +38,25 @@ public class AdminDomainController {
     }
 
     @PostMapping
-    public ApiResponse<ResearchDomainResponse> createDomain(
-            @CurrentUserId UUID actorUserId,
+    public ResponseEntity<ApiResponse<ResearchDomainResponse>> createDomain(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @jakarta.validation.Valid @RequestBody CreateResearchDomainRequest request) {
-        return ApiResponse.of(
-                201,
-                "Research domain created",
-                mapper.toResponse(
-                        service.createDomain(
-                                actorUserId, mapper.toDomainDraft(request), idempotencyKey)));
+        return ResponseEntity.status(201)
+                .body(
+                        ApiResponse.of(
+                                201,
+                                "Research domain created",
+                                mapper.toResponse(
+                                        service.createDomain(
+                                                actorUserId,
+                                                mapper.toDomainDraft(request),
+                                                idempotencyKey))));
     }
 
     @PatchMapping("/{domainId}")
     public ApiResponse<ResearchDomainResponse> updateDomain(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @jakarta.validation.Valid @RequestBody UpdateResearchDomainRequest request) {
         return ApiResponse.of(
@@ -63,7 +69,7 @@ public class AdminDomainController {
 
     @PatchMapping("/{domainId}/status")
     public ApiResponse<ResearchDomainResponse> changeDomainStatus(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @jakarta.validation.Valid @RequestBody UpdateDomainStatusRequest request) {
         return ApiResponse.of(
@@ -75,7 +81,7 @@ public class AdminDomainController {
 
     @GetMapping("/{domainId}/ontology")
     public ApiResponse<DomainOntologyResponse> getOntology(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @RequestParam(required = false) @Size(min = 1, max = 100) String releaseVersion) {
         return ApiResponse.of(
@@ -85,25 +91,39 @@ public class AdminDomainController {
     }
 
     @PostMapping("/{domainId}/ontology/releases")
-    public ApiResponse<DomainOntologyResponse> createRelease(
-            @CurrentUserId UUID actorUserId,
+    public ResponseEntity<ApiResponse<DomainOntologyResponse>> createRelease(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @jakarta.validation.Valid @RequestBody CreateOntologyReleaseRequest request) {
+        return ResponseEntity.status(201)
+                .body(
+                        ApiResponse.of(
+                                201,
+                                "Ontology draft created",
+                                mapper.toResponse(
+                                        service.createRelease(
+                                                actorUserId,
+                                                domainId,
+                                                mapper.toOntologyDraft(request),
+                                                idempotencyKey))));
+    }
+
+    @GetMapping("/{domainId}/ontology/releases")
+    public ApiResponse<List<DomainOntologyResponse>> listReleases(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
+            @PathVariable UUID domainId) {
         return ApiResponse.of(
-                201,
-                "Ontology draft created",
-                mapper.toResponse(
-                        service.createRelease(
-                                actorUserId,
-                                domainId,
-                                mapper.toOntologyDraft(request),
-                                idempotencyKey)));
+                200,
+                "Ontology releases retrieved",
+                service.listReleases(actorUserId, domainId).stream()
+                        .map(mapper::toResponse)
+                        .toList());
     }
 
     @PutMapping("/{domainId}/ontology/{releaseVersion}")
     public ApiResponse<DomainOntologyResponse> updateDraftRelease(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @PathVariable String releaseVersion,
             @jakarta.validation.Valid @RequestBody CreateOntologyReleaseRequest request) {
@@ -120,7 +140,7 @@ public class AdminDomainController {
 
     @PostMapping("/{domainId}/ontology/{releaseVersion}/publish")
     public ApiResponse<DomainOntologyResponse> publishRelease(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @PathVariable String releaseVersion) {
         return ApiResponse.of(
@@ -131,7 +151,7 @@ public class AdminDomainController {
 
     @PatchMapping("/{domainId}/ontology/{releaseVersion}/status")
     public ApiResponse<DomainOntologyResponse> changeReleaseStatus(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @PathVariable String releaseVersion,
             @jakarta.validation.Valid @RequestBody UpdateOntologyStatusRequest request) {
@@ -145,7 +165,7 @@ public class AdminDomainController {
 
     @DeleteMapping("/{domainId}/ontology/{releaseVersion}")
     public ResponseEntity<Void> deleteDraftRelease(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID domainId,
             @PathVariable String releaseVersion) {
         service.deleteDraftRelease(actorUserId, domainId, releaseVersion);

@@ -16,6 +16,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -25,6 +26,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 class GlobalExceptionHandlerTest {
 
@@ -52,6 +54,14 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.path").value("/test/missing"))
                 .andExpect(jsonPath("$.stackTrace").doesNotExist())
                 .andExpect(header().exists(CorrelationIdFilter.CORRELATION_ID_HEADER));
+    }
+
+    @Test
+    void mapsStaticFallbackToControlledNotFound() throws Exception {
+        mockMvc.perform(get("/test/static-fallback"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.errorCode").value("RESOURCE_NOT_FOUND"))
+                .andExpect(jsonPath("$.path").value("/test/static-fallback"));
     }
 
     @Test
@@ -91,6 +101,12 @@ class GlobalExceptionHandlerTest {
     @RestController
     @RequestMapping("/test")
     static class FailingController {
+
+        @GetMapping("/static-fallback")
+        void staticFallback() throws NoResourceFoundException {
+            throw new NoResourceFoundException(
+                    HttpMethod.GET, "/test/static-fallback", "No static resource");
+        }
 
         @GetMapping("/missing")
         void missing() {

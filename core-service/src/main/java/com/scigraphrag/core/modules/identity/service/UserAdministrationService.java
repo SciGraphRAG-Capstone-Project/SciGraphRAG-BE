@@ -7,6 +7,8 @@ import java.util.UUID;
 public interface UserAdministrationService {
     UserPage listUsers(UUID actorUserId, int page, int size, UserStatus status);
 
+    UserPage listDeletedUsers(UUID actorUserId, int page, int size);
+
     AuthApplicationService.AuthenticatedUser updateStatus(
             UUID actorUserId, UUID targetUserId, UserStatus status, String reason);
 

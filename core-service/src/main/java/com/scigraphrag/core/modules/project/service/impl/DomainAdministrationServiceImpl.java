@@ -2,16 +2,16 @@ package com.scigraphrag.core.modules.project.service.impl;
 
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
-import com.scigraphrag.core.modules.admin.entity.AdminIdempotencyRecordEntity;
-import com.scigraphrag.core.modules.admin.repository.AdminIdempotencyRecordJpaRepository;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.authorization.service.SystemAuthorizationService;
+import com.scigraphrag.core.modules.project.entity.AdminIdempotencyRecordEntity;
 import com.scigraphrag.core.modules.project.entity.DomainEntityTypeEntity;
 import com.scigraphrag.core.modules.project.entity.DomainOntologyReleaseEntity;
 import com.scigraphrag.core.modules.project.entity.DomainRelationTypeEntity;
 import com.scigraphrag.core.modules.project.entity.ResearchDomainEntity;
 import com.scigraphrag.core.modules.project.enums.DomainStatus;
 import com.scigraphrag.core.modules.project.enums.OntologyReleaseStatus;
+import com.scigraphrag.core.modules.project.repository.AdminIdempotencyRecordJpaRepository;
 import com.scigraphrag.core.modules.project.repository.DomainEntityTypeJpaRepository;
 import com.scigraphrag.core.modules.project.repository.DomainOntologyReleaseJpaRepository;
 import com.scigraphrag.core.modules.project.repository.DomainRelationTypeJpaRepository;
@@ -93,19 +93,22 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
                 requestedReleaseVersion == null || requestedReleaseVersion.isBlank()
                         ? latestRelease(domainId)
                         : requestedReleaseVersion.trim();
-        OntologyReleaseStatus releaseStatus =
+        Optional<DomainOntologyReleaseEntity> storedRelease =
                 releases == null
-                        ? OntologyReleaseStatus.PUBLISHED
-                        : releases.findByResearchDomainIdAndReleaseVersion(domainId, releaseVersion)
-                                .map(DomainOntologyReleaseEntity::getStatus)
-                                .orElse(OntologyReleaseStatus.PUBLISHED);
+                        ? Optional.empty()
+                        : releases.findByResearchDomainIdAndReleaseVersion(
+                                domainId, releaseVersion);
+        OntologyReleaseStatus releaseStatus =
+                storedRelease
+                        .map(DomainOntologyReleaseEntity::getStatus)
+                        .orElse(OntologyReleaseStatus.PUBLISHED);
         List<DomainEntityTypeEntity> entities =
                 entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(
                         domainId, releaseVersion);
         List<DomainRelationTypeEntity> relations =
                 relationTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(
                         domainId, releaseVersion);
-        if (entities.isEmpty() && relations.isEmpty()) {
+        if (storedRelease.isEmpty() && entities.isEmpty() && relations.isEmpty()) {
             throw notFound("Ontology release was not found");
         }
         return new DomainOntologyView(
@@ -114,6 +117,18 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
                 releaseStatus,
                 entities.stream().map(this::view).toList(),
                 relations.stream().map(this::view).toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<DomainOntologyView> listReleases(UUID actorUserId, UUID domainId) {
+        authorization.requireAdministrator(actorUserId);
+        findDomain(domainId);
+        return releases
+                .findAllByResearchDomainIdOrderByCreatedAtDescReleaseVersionDesc(domainId)
+                .stream()
+                .map(release -> getOntology(actorUserId, domainId, release.getReleaseVersion()))
+                .toList();
     }
 
     @Override
@@ -202,6 +217,7 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
         authorization.requireAdministrator(actorUserId);
         findDomain(domainId);
         String version = normalize(draft.releaseVersion());
+        validateReleaseVersion(version);
         String requestHash = requestHash(domainId + ":" + draft);
         AdminIdempotencyRecordEntity replay =
                 findReplay(actorUserId, "ONTOLOGY_RELEASE_CREATE", idempotencyKey, requestHash);
@@ -368,6 +384,18 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
                 .orElseThrow(() -> notFound("Ontology release was not found"));
     }
 
+    private void validateReleaseVersion(String version) {
+        if (version == null
+                || !version.matches("[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}")
+                || version.equals(".")
+                || version.equals("..")) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Release version is not a valid path segment");
+        }
+    }
+
     private ResearchDomainEntity findDomain(UUID domainId) {
         return domains.findById(domainId)
                 .orElseThrow(() -> notFound("Research domain was not found"));
@@ -386,6 +414,7 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
                 domain.getName(),
                 domain.getDescription(),
                 domain.getStatus(),
+                domain.getDisplayOrder(),
                 0,
                 List.of());
     }
@@ -508,6 +537,7 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
                 domain.getName(),
                 domain.getDescription(),
                 domain.getStatus(),
+                domain.getDisplayOrder(),
                 level,
                 children);
     }

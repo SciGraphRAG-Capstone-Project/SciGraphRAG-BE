@@ -10,6 +10,8 @@ public interface DomainAdministrationService {
 
     DomainOntologyView getOntology(UUID actorUserId, UUID domainId, String releaseVersion);
 
+    List<DomainOntologyView> listReleases(UUID actorUserId, UUID domainId);
+
     ProjectService.ResearchDomainView createDomain(
             UUID actorUserId, DomainDraft draft, String idempotencyKey);
 

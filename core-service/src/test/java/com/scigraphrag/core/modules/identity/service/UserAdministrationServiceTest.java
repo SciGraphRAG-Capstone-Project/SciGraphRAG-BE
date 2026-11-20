@@ -106,6 +106,21 @@ class UserAdministrationServiceTest {
     }
 
     @Test
+    void listsOnlySoftDeletedAccountsForAdmin() {
+        target.softDelete(now);
+        when(users.findAllBySoftDeletedAtIsNotNull(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new PageImpl<>(java.util.List.of(target), PageRequest.of(0, 20), 1));
+
+        var result = service.listDeletedUsers(actorId, 0, 20);
+
+        assertThat(result.items())
+                .extracting(AuthApplicationService.AuthenticatedUser::id)
+                .containsExactly(targetId);
+        assertThat(result.page().totalElements()).isEqualTo(1);
+        verify(authorization).requireAdministrator(actorId);
+    }
+
+    @Test
     void restoresSoftDeletedAccountAsSuspendedAndAudits() {
         service.softDelete(actorId, targetId);
 
@@ -162,6 +177,11 @@ class UserAdministrationServiceTest {
     @CsvSource({"-1,20", "0,0", "0,101"})
     void rejectsUnboundedOrInvalidPagination(int page, int size) {
         assertThatThrownBy(() -> service.listUsers(actorId, page, size, null))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+
+        assertThatThrownBy(() -> service.listDeletedUsers(actorId, page, size))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);

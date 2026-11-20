@@ -36,7 +36,7 @@ public final class PasswordCredentialService {
     }
 
     private static void requirePassword(CharSequence rawPassword) {
-        if (rawPassword == null || rawPassword.length() < 12) {
+        if (rawPassword == null || rawPassword.length() < 8) {
             throw new IllegalArgumentException("Password does not meet minimum policy");
         }
     }

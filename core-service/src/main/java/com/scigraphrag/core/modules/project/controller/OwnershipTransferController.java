@@ -6,6 +6,7 @@ import com.scigraphrag.core.modules.project.dto.request.CreateOwnershipTransferR
 import com.scigraphrag.core.modules.project.dto.response.OwnershipTransferResponse;
 import com.scigraphrag.core.modules.project.mapper.ProjectMapper;
 import com.scigraphrag.core.modules.project.service.OwnershipTransferService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +21,7 @@ public class OwnershipTransferController {
 
     @PostMapping("/api/v1/projects/{projectId}/ownership-transfers")
     public ResponseEntity<ApiResponse<OwnershipTransferResponse>> create(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @PathVariable UUID projectId,
             @Valid @RequestBody CreateOwnershipTransferRequest request) {
         OwnershipTransferResponse response =
@@ -31,7 +32,7 @@ public class OwnershipTransferController {
 
     @PostMapping("/api/v1/ownership-transfers/{transferId}/accept")
     public ApiResponse<OwnershipTransferResponse> accept(
-            @CurrentUserId UUID userId, @PathVariable UUID transferId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID transferId) {
         return ApiResponse.of(
                 200,
                 "Ownership transfer accepted",

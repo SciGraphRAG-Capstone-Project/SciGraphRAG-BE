@@ -6,6 +6,7 @@ import com.scigraphrag.core.modules.project.dto.request.CreateInvitationRequest;
 import com.scigraphrag.core.modules.project.dto.response.*;
 import com.scigraphrag.core.modules.project.mapper.ProjectMapper;
 import com.scigraphrag.core.modules.project.service.InvitationService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -26,7 +27,7 @@ public class InvitationController {
 
     @GetMapping("/api/v1/projects/{projectId}/invitations")
     public ApiResponse<InvitationPageResponse> list(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID projectId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
@@ -38,7 +39,7 @@ public class InvitationController {
 
     @PostMapping("/api/v1/projects/{projectId}/invitations")
     public ResponseEntity<ApiResponse<ProjectInvitationResponse>> create(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID projectId,
             @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9._:-]{8,128}$") String idempotencyKey,
             @Valid @RequestBody CreateInvitationRequest request) {
@@ -56,7 +57,7 @@ public class InvitationController {
 
     @DeleteMapping("/api/v1/projects/{projectId}/invitations/{invitationId}")
     public ApiResponse<ProjectInvitationResponse> revoke(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID projectId,
             @PathVariable UUID invitationId) {
         return ApiResponse.of(
@@ -67,7 +68,7 @@ public class InvitationController {
 
     @PostMapping("/api/v1/project-invitations/{invitationToken}/accept")
     public ApiResponse<ProjectMembershipResponse> accept(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable @Size(min = 32, max = 512) String invitationToken) {
         return ApiResponse.of(
                 200,
@@ -77,7 +78,7 @@ public class InvitationController {
 
     @PostMapping("/api/v1/project-invitations/{invitationToken}/decline")
     public ApiResponse<Void> decline(
-            @CurrentUserId UUID actorUserId,
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable @Size(min = 32, max = 512) String invitationToken) {
         service.decline(actorUserId, invitationToken);
         return ApiResponse.of(200, "Project invitation declined", null);

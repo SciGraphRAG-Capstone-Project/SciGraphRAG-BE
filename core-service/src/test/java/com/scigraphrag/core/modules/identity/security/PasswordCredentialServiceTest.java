@@ -24,8 +24,9 @@ class PasswordCredentialServiceTest {
 
     @Test
     void rejectsShortPasswordBeforeHashing() {
-        assertThatThrownBy(() -> service.encode("too-short"))
+        assertThatThrownBy(() -> service.encode("short7!"))
                 .isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.encode("eight888")).startsWith("$argon2");
     }
 
     @Test
