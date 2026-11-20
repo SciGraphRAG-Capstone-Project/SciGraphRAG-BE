@@ -45,6 +45,7 @@ public interface ProjectService {
             String name,
             String description,
             DomainStatus status,
+            int displayOrder,
             int level,
             List<ResearchDomainView> children) {}
 

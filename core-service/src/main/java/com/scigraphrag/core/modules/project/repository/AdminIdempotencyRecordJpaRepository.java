@@ -1,6 +1,6 @@
-package com.scigraphrag.core.modules.admin.repository;
+package com.scigraphrag.core.modules.project.repository;
 
-import com.scigraphrag.core.modules.admin.entity.AdminIdempotencyRecordEntity;
+import com.scigraphrag.core.modules.project.entity.AdminIdempotencyRecordEntity;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;

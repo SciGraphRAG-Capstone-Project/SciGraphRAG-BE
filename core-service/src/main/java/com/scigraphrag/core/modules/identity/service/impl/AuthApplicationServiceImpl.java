@@ -79,7 +79,12 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
     @Transactional
     public AuthenticatedUser confirm(String email, String code) {
         String normalized = normalize(email);
-        if (!otp.verify(normalized, OtpPurpose.REGISTRATION, code)) throw authFailure();
+        if (!otp.verify(normalized, OtpPurpose.REGISTRATION, code)) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Verification code is invalid or expired");
+        }
         UserEntity user =
                 users.findByNormalizedEmail(normalized)
                         .orElseThrow(AuthApplicationServiceImpl::authFailure);
@@ -165,21 +170,42 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
             audit.record(user.id(), null, null, "AUTH_SESSION_ROTATED", "USER", user.id(), null);
             return session;
         } catch (RefreshSessionService.InvalidRefreshTokenException exception) {
-            throw authFailure();
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Refresh token is invalid, expired, or revoked. Sign in again");
         }
     }
 
     @Override
     public void logout(String rawToken) {
-        if (rawToken == null || rawToken.isBlank()) throw authFailure();
-        UUID userId = refreshSessions.logout(rawToken, clock.instant());
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Refresh token is required to log out");
+        }
+        UUID userId;
+        try {
+            userId = refreshSessions.logout(rawToken, clock.instant());
+        } catch (RefreshSessionService.InvalidRefreshTokenException exception) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Refresh token is invalid, expired, or already revoked");
+        }
         audit.record(userId, null, null, "AUTH_SESSION_LOGGED_OUT", "USER", userId, null);
     }
 
     @Override
     @Transactional
     public void logoutAll(UUID userId, String rawToken) {
-        if (rawToken == null || rawToken.isBlank()) throw authFailure();
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Refresh token is required to log out all sessions");
+        }
         Instant now = clock.instant();
         UserEntity user =
                 users.findById(userId)
@@ -188,10 +214,86 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
         try {
             refreshSessions.revokeAllOwnedBy(userId, rawToken, now);
         } catch (RefreshSessionService.InvalidRefreshTokenException exception) {
-            throw authFailure();
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Refresh token is invalid or does not belong to this account");
         }
         user.revokeAllSessions(now);
         audit.record(userId, null, null, "AUTH_ALL_SESSIONS_REVOKED", "USER", userId, null);
+    }
+
+    @Override
+    @Transactional
+    public void requestPasswordReset(String email) {
+        String normalized = normalize(email);
+        users.findByNormalizedEmail(normalized)
+                .filter(this::isActiveAccount)
+                .filter(
+                        user ->
+                                localIdentity(normalized)
+                                        .filter(
+                                                identity ->
+                                                        identity.getUser()
+                                                                .getId()
+                                                                .equals(user.getId()))
+                                        .isPresent())
+                .ifPresent(user -> otp.resend(normalized, OtpPurpose.PASSWORD_RESET, delivery));
+    }
+
+    @Override
+    @Transactional(noRollbackFor = ApiException.class)
+    public void confirmPasswordReset(String email, String code, String newPassword) {
+        String normalized = normalize(email);
+        if (!otp.verify(normalized, OtpPurpose.PASSWORD_RESET, code)) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Password reset code is invalid or expired");
+        }
+        UserEntity user =
+                users.findByNormalizedEmail(normalized)
+                        .filter(this::isActiveAccount)
+                        .orElseThrow(AuthApplicationServiceImpl::authFailure);
+        AuthIdentityEntity identity =
+                localIdentity(normalized)
+                        .filter(value -> value.getUser().getId().equals(user.getId()))
+                        .orElseThrow(AuthApplicationServiceImpl::authFailure);
+        identity.changePasswordHash(passwords.encode(newPassword));
+        revokePasswordSessions(user);
+        audit.record(user.getId(), null, null, "AUTH_PASSWORD_RESET", "USER", user.getId(), null);
+    }
+
+    @Override
+    @Transactional
+    public void changePassword(UUID userId, String currentPassword, String newPassword) {
+        UserEntity user =
+                users.findById(userId)
+                        .filter(this::isActiveAccount)
+                        .orElseThrow(AuthApplicationServiceImpl::authFailure);
+        AuthIdentityEntity identity =
+                localIdentity(user.getNormalizedEmail())
+                        .filter(value -> value.getUser().getId().equals(userId))
+                        .orElseThrow(AuthApplicationServiceImpl::authFailure);
+        if (!passwords.matches(currentPassword, identity.getPasswordHash())) {
+            throw new ApiException(
+                    HttpStatus.UNAUTHORIZED,
+                    ErrorCode.INVALID_CREDENTIALS,
+                    "Current password is incorrect");
+        }
+        identity.changePasswordHash(passwords.encode(newPassword));
+        revokePasswordSessions(user);
+        audit.record(userId, null, null, "AUTH_PASSWORD_CHANGED", "USER", userId, null);
+    }
+
+    private Optional<AuthIdentityEntity> localIdentity(String email) {
+        return identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, email);
+    }
+
+    private void revokePasswordSessions(UserEntity user) {
+        Instant now = clock.instant();
+        refreshSessions.revokeUser(user.getId(), now);
+        user.revokeAllSessions(now);
     }
 
     private Optional<LocalCredentialAuthenticator.CredentialRecord<AuthenticatedUser>>
@@ -263,6 +365,7 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
                 switch (challenge.purpose()) {
                     case REGISTRATION -> "REGISTER";
                     case LOGIN, EMAIL_CHANGE -> "VERIFY_EMAIL";
+                    case PASSWORD_RESET -> "PASSWORD_RESET";
                 };
         return new OtpChallenge(
                 challenge.id(),

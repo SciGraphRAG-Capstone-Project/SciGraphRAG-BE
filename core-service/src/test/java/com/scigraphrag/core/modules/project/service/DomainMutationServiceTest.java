@@ -5,13 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-import com.scigraphrag.core.modules.admin.repository.AdminIdempotencyRecordJpaRepository;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.authorization.service.SystemAuthorizationService;
 import com.scigraphrag.core.modules.project.entity.DomainEntityTypeEntity;
 import com.scigraphrag.core.modules.project.entity.DomainOntologyReleaseEntity;
 import com.scigraphrag.core.modules.project.enums.DomainStatus;
 import com.scigraphrag.core.modules.project.enums.OntologyReleaseStatus;
+import com.scigraphrag.core.modules.project.repository.AdminIdempotencyRecordJpaRepository;
 import com.scigraphrag.core.modules.project.repository.DomainEntityTypeJpaRepository;
 import com.scigraphrag.core.modules.project.repository.DomainOntologyReleaseJpaRepository;
 import com.scigraphrag.core.modules.project.repository.DomainRelationTypeJpaRepository;
@@ -67,6 +67,78 @@ class DomainMutationServiceTest {
         verify(idempotency).save(any());
         verify(audit)
                 .record(actor, null, null, "DOMAIN_CREATED", "RESEARCH_DOMAIN", created.id(), null);
+    }
+
+    @Test
+    void readsEmptyOntologyDraftWhenReleaseExists() {
+        when(domains.existsById(domainId)).thenReturn(true);
+        var release = DomainOntologyReleaseEntity.draft(domainId, "v1", Instant.now());
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v1"))
+                .thenReturn(Optional.of(release));
+
+        var view = service.getOntology(actor, domainId, "v1");
+
+        assertThat(view.releaseStatus()).isEqualTo(OntologyReleaseStatus.DRAFT);
+        assertThat(view.entityTypes()).isEmpty();
+        assertThat(view.relationTypes()).isEmpty();
+    }
+
+    @Test
+    void listsReleasesNewestFirstAndRejectsMissingDomain() {
+        var newest = DomainOntologyReleaseEntity.draft(domainId, "v2", Instant.now());
+        var older =
+                DomainOntologyReleaseEntity.draft(domainId, "v1", Instant.now().minusSeconds(60));
+        when(domains.findById(domainId))
+                .thenReturn(
+                        Optional.of(
+                                com.scigraphrag.core.modules.project.entity.ResearchDomainEntity
+                                        .create(
+                                                domainId,
+                                                null,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0,
+                                                Instant.now())));
+        when(domains.existsById(domainId)).thenReturn(true);
+        when(releases.findAllByResearchDomainIdOrderByCreatedAtDescReleaseVersionDesc(domainId))
+                .thenReturn(List.of(newest, older));
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v2"))
+                .thenReturn(Optional.of(newest));
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v1"))
+                .thenReturn(Optional.of(older));
+
+        assertThat(service.listReleases(actor, domainId))
+                .extracting(DomainAdministrationService.DomainOntologyView::releaseVersion)
+                .containsExactly("v2", "v1");
+        verify(authorization, atLeastOnce()).requireAdministrator(actor);
+    }
+
+    @Test
+    void rejectsReleaseVersionThatCannotBeUsedAsPathSegment() {
+        when(domains.findById(domainId))
+                .thenReturn(
+                        Optional.of(
+                                com.scigraphrag.core.modules.project.entity.ResearchDomainEntity
+                                        .create(
+                                                domainId,
+                                                null,
+                                                "biology",
+                                                "Biology",
+                                                null,
+                                                DomainStatus.ACTIVE,
+                                                0,
+                                                Instant.now())));
+        assertThatThrownBy(
+                        () ->
+                                service.createRelease(
+                                        actor,
+                                        domainId,
+                                        new DomainAdministrationService.OntologyDraft(
+                                                "v1/unsafe", List.of(), List.of()),
+                                        "key-12345"))
+                .hasMessageContaining("path segment");
     }
 
     @Test
@@ -137,7 +209,7 @@ class DomainMutationServiceTest {
                         actor, "DOMAIN_CREATE", "domain-key"))
                 .thenReturn(
                         Optional.of(
-                                com.scigraphrag.core.modules.admin.entity
+                                com.scigraphrag.core.modules.project.entity
                                         .AdminIdempotencyRecordEntity.create(
                                         actor,
                                         "DOMAIN_CREATE",

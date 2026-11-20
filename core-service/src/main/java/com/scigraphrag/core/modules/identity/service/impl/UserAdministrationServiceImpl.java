@@ -64,6 +64,33 @@ public class UserAdministrationServiceImpl implements UserAdministrationService 
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public UserPage listDeletedUsers(UUID actorUserId, int page, int size) {
+        authorization.requireAdministrator(actorUserId);
+        if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Page must be non-negative and size must be between 1 and 100");
+        }
+        PageRequest pageable =
+                PageRequest.of(
+                        page,
+                        size,
+                        Sort.by(Sort.Order.desc("softDeletedAt"), Sort.Order.asc("id")));
+        Page<UserEntity> result = users.findAllBySoftDeletedAtIsNotNull(pageable);
+        return new UserPage(
+                result.getContent().stream().map(UserAdministrationServiceImpl::toUser).toList(),
+                new PageView(
+                        result.getNumber(),
+                        result.getSize(),
+                        result.getTotalElements(),
+                        result.getTotalPages(),
+                        result.isFirst(),
+                        result.isLast()));
+    }
+
+    @Override
     @Transactional
     public AuthApplicationService.AuthenticatedUser updateStatus(
             UUID actorUserId, UUID targetUserId, UserStatus status, String reason) {

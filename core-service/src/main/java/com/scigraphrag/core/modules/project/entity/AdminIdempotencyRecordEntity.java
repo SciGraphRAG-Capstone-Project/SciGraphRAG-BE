@@ -1,4 +1,4 @@
-package com.scigraphrag.core.modules.admin.entity;
+package com.scigraphrag.core.modules.project.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

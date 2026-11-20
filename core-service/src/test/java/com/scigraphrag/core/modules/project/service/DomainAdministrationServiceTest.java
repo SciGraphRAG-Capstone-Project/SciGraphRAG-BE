@@ -6,7 +6,6 @@ import static org.mockito.Mockito.*;
 
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
-import com.scigraphrag.core.modules.admin.repository.AdminIdempotencyRecordJpaRepository;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.authorization.service.SystemAuthorizationService;
 import com.scigraphrag.core.modules.project.entity.DomainEntityTypeEntity;
@@ -14,6 +13,7 @@ import com.scigraphrag.core.modules.project.entity.DomainRelationTypeEntity;
 import com.scigraphrag.core.modules.project.entity.ResearchDomainEntity;
 import com.scigraphrag.core.modules.project.enums.DomainStatus;
 import com.scigraphrag.core.modules.project.repository.*;
+import com.scigraphrag.core.modules.project.repository.AdminIdempotencyRecordJpaRepository;
 import com.scigraphrag.core.modules.project.service.impl.DomainAdministrationServiceImpl;
 import java.time.Clock;
 import java.time.Instant;

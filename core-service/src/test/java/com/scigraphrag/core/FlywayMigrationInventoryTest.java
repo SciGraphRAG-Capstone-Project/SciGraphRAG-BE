@@ -14,7 +14,7 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithAdminCatalogMutations() throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithPasswordResetPurpose() throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -26,7 +26,7 @@ class FlywayMigrationInventoryTest {
                         "V202610201200__add_auth_rotation_lineage.sql",
                         "V202610201300__protect_immutable_decision_fields.sql",
                         "V202610220115__add_payment_plan_reference.sql")
-                .endsWith("V202611102000__add_admin_catalog_mutations.sql");
+                .endsWith("V202611191200__allow_password_reset_otp.sql");
     }
 
     @Test

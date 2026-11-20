@@ -14,4 +14,6 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, UUID> {
     Page<UserEntity> findAllBySoftDeletedAtIsNull(Pageable pageable);
 
     Page<UserEntity> findAllBySoftDeletedAtIsNullAndStatus(UserStatus status, Pageable pageable);
+
+    Page<UserEntity> findAllBySoftDeletedAtIsNotNull(Pageable pageable);
 }

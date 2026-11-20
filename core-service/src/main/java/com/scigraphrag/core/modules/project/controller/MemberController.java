@@ -11,6 +11,7 @@ import com.scigraphrag.core.modules.project.dto.response.ProjectMembershipRespon
 import com.scigraphrag.core.modules.project.enums.ProjectRole;
 import com.scigraphrag.core.modules.project.mapper.ProjectMapper;
 import com.scigraphrag.core.modules.project.service.MemberService;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -30,7 +31,7 @@ public class MemberController {
 
     @GetMapping("/members")
     public ApiResponse<MemberPageResponse> list(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @PathVariable UUID projectId,
             @RequestParam(defaultValue = "0") @Min(0) int page,
             @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
@@ -42,7 +43,7 @@ public class MemberController {
 
     @GetMapping("/permissions")
     public ApiResponse<List<PermissionDefinitionResponse>> permissionCatalog(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         return ApiResponse.of(
                 200,
                 "Project permission catalog retrieved",
@@ -51,7 +52,7 @@ public class MemberController {
 
     @PatchMapping("/members/{memberId}")
     public ApiResponse<ProjectMembershipResponse> changeRole(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @PathVariable UUID projectId,
             @PathVariable UUID memberId,
             @Valid @RequestBody UpdateMemberRoleRequest request) {
@@ -68,7 +69,7 @@ public class MemberController {
 
     @PutMapping("/members/{memberId}/permission-overrides")
     public ApiResponse<ProjectMembershipResponse> replaceOverrides(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @PathVariable UUID projectId,
             @PathVariable UUID memberId,
             @Valid @RequestBody ReplacePermissionOverridesRequest request) {
@@ -90,13 +91,16 @@ public class MemberController {
 
     @DeleteMapping("/members/{memberId}")
     public ApiResponse<Void> remove(
-            @CurrentUserId UUID userId, @PathVariable UUID projectId, @PathVariable UUID memberId) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID memberId) {
         service.remove(userId, projectId, memberId);
         return ApiResponse.of(200, "Project member removed", null);
     }
 
     @DeleteMapping("/members/me")
-    public ApiResponse<Void> leave(@CurrentUserId UUID userId, @PathVariable UUID projectId) {
+    public ApiResponse<Void> leave(
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
         service.leave(userId, projectId);
         return ApiResponse.of(200, "Project membership left", null);
     }

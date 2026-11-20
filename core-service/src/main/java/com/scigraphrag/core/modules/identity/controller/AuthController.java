@@ -5,6 +5,8 @@ import com.scigraphrag.core.common.web.CurrentUserId;
 import com.scigraphrag.core.modules.identity.dto.request.ConfirmOtpRequest;
 import com.scigraphrag.core.modules.identity.dto.request.GoogleLoginRequest;
 import com.scigraphrag.core.modules.identity.dto.request.LoginRequest;
+import com.scigraphrag.core.modules.identity.dto.request.PasswordChangeRequest;
+import com.scigraphrag.core.modules.identity.dto.request.PasswordResetConfirmRequest;
 import com.scigraphrag.core.modules.identity.dto.request.RegisterRequest;
 import com.scigraphrag.core.modules.identity.dto.request.ResendOtpRequest;
 import com.scigraphrag.core.modules.identity.dto.response.OtpChallengeResponse;
@@ -15,6 +17,7 @@ import com.scigraphrag.core.modules.identity.service.AuthApplicationService;
 import com.scigraphrag.core.modules.identity.service.AuthApplicationService.OtpChallenge;
 import com.scigraphrag.core.modules.identity.service.GoogleIdentityLinkingService;
 import com.scigraphrag.core.modules.identity.web.AuthCookieFactory;
+import io.swagger.v3.oas.annotations.Parameter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -76,6 +79,36 @@ public class AuthController {
         return withCookie(session);
     }
 
+    @PostMapping("/password-reset/request")
+    public ResponseEntity<ApiResponse<Void>> requestPasswordReset(
+            @Valid @RequestBody ResendOtpRequest request) {
+        service.requestPasswordReset(request.email());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(ApiResponse.of(200, "Password reset request accepted", null));
+    }
+
+    @PostMapping("/password-reset/confirm")
+    public ResponseEntity<ApiResponse<Void>> confirmPasswordReset(
+            @Valid @RequestBody PasswordResetConfirmRequest request) {
+        service.confirmPasswordReset(request.email(), request.otp(), request.newPassword());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, cookies.clear().toString())
+                .body(ApiResponse.of(200, "Password reset", null));
+    }
+
+    @PostMapping("/password/change")
+    public ResponseEntity<ApiResponse<Void>> changePassword(
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
+            @Valid @RequestBody PasswordChangeRequest request) {
+        service.changePassword(userId, request.currentPassword(), request.newPassword());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.SET_COOKIE, cookies.clear().toString())
+                .body(ApiResponse.of(200, "Password changed", null));
+    }
+
     @PostMapping("/google")
     public ResponseEntity<ApiResponse<TokenResponse>> google(
             @Valid @RequestBody GoogleLoginRequest request) {
@@ -84,7 +117,8 @@ public class AuthController {
 
     @PostMapping("/google/link")
     public ResponseEntity<ApiResponse<UserResponse>> linkGoogle(
-            @CurrentUserId UUID userId, @Valid @RequestBody GoogleLoginRequest request) {
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
+            @Valid @RequestBody GoogleLoginRequest request) {
         UserResponse user = mapper.toUserResponse(googleLinking.link(userId, request.idToken()));
         return ResponseEntity.ok(ApiResponse.of(200, "Google identity linked", user));
     }
@@ -109,7 +143,7 @@ public class AuthController {
 
     @PostMapping("/logout-all")
     public ResponseEntity<ApiResponse<Void>> logoutAll(
-            @CurrentUserId UUID userId,
+            @Parameter(hidden = true) @CurrentUserId UUID userId,
             @CookieValue(name = "${core.auth.refresh-cookie-name}", required = false)
                     String token) {
         service.logoutAll(userId, token);

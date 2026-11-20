@@ -38,6 +38,7 @@ class AuthApplicationServiceTest {
     private LocalCredentialAuthenticator authenticator;
     private OtpChallengeService otp;
     private RefreshSessionService refreshSessions;
+    private PasswordCredentialService passwords;
     private GoogleIdentityVerifier googleIdentityVerifier;
     private AuthApplicationService service;
     private UserEntity userEntity;
@@ -49,7 +50,7 @@ class AuthApplicationServiceTest {
     void setUp() {
         users = mock(UserJpaRepository.class);
         identities = mock(AuthIdentityJpaRepository.class);
-        PasswordCredentialService passwords = mock(PasswordCredentialService.class);
+        passwords = mock(PasswordCredentialService.class);
         authenticator = mock(LocalCredentialAuthenticator.class);
         otp = mock(OtpChallengeService.class);
         OtpDeliveryPort delivery = mock(OtpDeliveryPort.class);
@@ -96,6 +97,81 @@ class AuthApplicationServiceTest {
                 .thenReturn(
                         new AccessTokenIssuer.IssuedAccessToken(
                                 "access", now.plusSeconds(600), 600));
+    }
+
+    @Test
+    void passwordResetRequestDoesNotRevealUnknownAccounts() {
+        service.requestPasswordReset("unknown@example.com");
+        verifyNoInteractions(otp);
+
+        when(users.findByNormalizedEmail("a@example.com")).thenReturn(Optional.of(userEntity));
+        when(identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, "a@example.com"))
+                .thenReturn(Optional.of(localIdentity()));
+        service.requestPasswordReset("A@example.com");
+        verify(otp).resend(eq("a@example.com"), eq(OtpPurpose.PASSWORD_RESET), any());
+    }
+
+    @Test
+    void passwordResetDoesNotIssueCodeForInactiveOrNonLocalAccount() {
+        when(users.findByNormalizedEmail("a@example.com")).thenReturn(Optional.of(userEntity));
+        service.requestPasswordReset("a@example.com");
+        verifyNoInteractions(otp);
+        userEntity.changeStatus(UserStatus.SUSPENDED, now);
+        service.requestPasswordReset("a@example.com");
+        verifyNoInteractions(otp);
+    }
+
+    @Test
+    void passwordResetConsumesOtpAndRevokesEverySession() {
+        when(otp.verify("a@example.com", OtpPurpose.PASSWORD_RESET, "123456")).thenReturn(true);
+        when(users.findByNormalizedEmail("a@example.com")).thenReturn(Optional.of(userEntity));
+        AuthIdentityEntity identity = localIdentity();
+        when(identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, "a@example.com"))
+                .thenReturn(Optional.of(identity));
+
+        service.confirmPasswordReset("a@example.com", "123456", "new-password");
+        assertThat(identity.getPasswordHash()).isEqualTo("hash");
+        assertThat(userEntity.getTokenVersion()).isEqualTo(1);
+        verify(refreshSessions).revokeUser(userEntity.getId(), now);
+    }
+
+    @Test
+    void invalidResetOtpAndWrongCurrentPasswordDoNotRevokeSessions() {
+        assertThatThrownBy(
+                        () ->
+                                service.confirmPasswordReset(
+                                        "a@example.com", "000000", "new-password"))
+                .isInstanceOf(RuntimeException.class);
+        when(users.findById(userEntity.getId())).thenReturn(Optional.of(userEntity));
+        when(identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, "a@example.com"))
+                .thenReturn(Optional.of(localIdentity()));
+        assertThatThrownBy(
+                        () -> service.changePassword(userEntity.getId(), "wrong", "new-password"))
+                .isInstanceOf(RuntimeException.class);
+        verify(refreshSessions, never()).revokeUser(any(), any());
+    }
+
+    @Test
+    void changePasswordRequiresCurrentPasswordAndRevokesSessions() {
+        when(users.findById(userEntity.getId())).thenReturn(Optional.of(userEntity));
+        AuthIdentityEntity identity = localIdentity();
+        when(identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, "a@example.com"))
+                .thenReturn(Optional.of(identity));
+        when(passwords.matches("old-password", "old-hash")).thenReturn(true);
+        service.changePassword(userEntity.getId(), "old-password", "new-password");
+        assertThat(identity.getPasswordHash()).isEqualTo("hash");
+        assertThat(userEntity.getTokenVersion()).isEqualTo(1);
+        verify(refreshSessions).revokeUser(userEntity.getId(), now);
+    }
+
+    private AuthIdentityEntity localIdentity() {
+        return new AuthIdentityEntity(
+                UUID.randomUUID(),
+                userEntity,
+                AuthProvider.LOCAL,
+                "a@example.com",
+                "old-hash",
+                now);
     }
 
     @Test

@@ -24,9 +24,14 @@ public final class SmtpOtpDeliveryAdapter implements OtpDeliveryPort {
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(emailProperties.from());
         message.setTo(normalizedEmail);
-        message.setSubject("SciGraphRAG email verification");
+        message.setSubject(
+                purpose == OtpPurpose.PASSWORD_RESET
+                        ? "SciGraphRAG password reset"
+                        : "SciGraphRAG email verification");
         message.setText(
-                "Your SciGraphRAG verification code is "
+                (purpose == OtpPurpose.PASSWORD_RESET
+                                ? "Your SciGraphRAG password reset code is "
+                                : "Your SciGraphRAG verification code is ")
                         + oneTimeCode
                         + ". It expires in "
                         + policyProperties.otpLifetime().toMinutes()

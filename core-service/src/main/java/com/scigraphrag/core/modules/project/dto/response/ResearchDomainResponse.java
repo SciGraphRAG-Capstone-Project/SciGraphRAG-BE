@@ -13,5 +13,6 @@ public record ResearchDomainResponse(
         String name,
         String description,
         DomainStatus status,
+        int displayOrder,
         int level,
         List<ResearchDomainResponse> children) {}
