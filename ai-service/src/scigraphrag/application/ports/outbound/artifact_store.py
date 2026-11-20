@@ -1,4 +1,3 @@
-
 """Object-storage port for immutable processing inputs and artifacts."""
 
 from pathlib import Path
