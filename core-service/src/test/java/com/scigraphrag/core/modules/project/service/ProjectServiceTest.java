@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.ProjectEntity;
@@ -147,7 +148,10 @@ class ProjectServiceTest {
         when(projects.findById(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_METADATA_EDIT"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_METADATA_EDIT))
                 .thenReturn(true);
 
         ProjectService.ProjectView result =
@@ -164,7 +168,10 @@ class ProjectServiceTest {
         when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE))
                 .thenReturn(true);
 
         service.archiveProject(userId, projectId);
@@ -180,7 +187,10 @@ class ProjectServiceTest {
         when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE))
                 .thenReturn(true);
 
         assertThatThrownBy(() -> service.archiveProject(userId, projectId))
@@ -229,7 +239,10 @@ class ProjectServiceTest {
         when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE))
                 .thenReturn(true);
 
         assertThatThrownBy(() -> service.restoreProject(userId, projectId))
@@ -255,7 +268,10 @@ class ProjectServiceTest {
         ProjectMemberEntity owner = owner(projectId);
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE))
                 .thenReturn(true);
 
         ProjectEntity restored = ProjectEntity.create(projectId, "Alpha", null, userId, now);
@@ -282,7 +298,10 @@ class ProjectServiceTest {
         when(projects.findForUpdate(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_LIFECYCLE_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE))
                 .thenReturn(true);
 
         assertThat(service.unarchiveProject(userId, projectId).status())
@@ -346,7 +365,10 @@ class ProjectServiceTest {
         when(projects.findById(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_METADATA_EDIT"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_METADATA_EDIT))
                 .thenReturn(true);
 
         assertThatThrownBy(
@@ -363,7 +385,10 @@ class ProjectServiceTest {
         when(projects.findById(projectId)).thenReturn(Optional.of(project));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_METADATA_EDIT"))
+        when(permissions.allows(
+                        owner.getId(),
+                        ProjectRole.OWNER,
+                        ProjectPermissionCode.PROJECT_METADATA_EDIT))
                 .thenReturn(true);
 
         assertThatThrownBy(

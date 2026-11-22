@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.project.service.impl;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.ProjectMemberEntity;
@@ -37,7 +38,8 @@ public class OwnershipTransferServiceImpl implements OwnershipTransferService {
         requireActiveAccount(actorUserId);
         ProjectMemberEntity owner = requireActiveMember(projectId, actorUserId);
         if (owner.getRole() != ProjectRole.OWNER
-                || !permissions.allows(owner.getId(), owner.getRole(), "OWNERSHIP_TRANSFER")) {
+                || !permissions.allows(
+                        owner.getId(), owner.getRole(), ProjectPermissionCode.OWNERSHIP_TRANSFER)) {
             throw forbidden("Project Owner permission is required");
         }
         ProjectMemberEntity target =

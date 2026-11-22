@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.authorization.entity.*;
 import com.scigraphrag.core.modules.authorization.enums.PermissionEffect;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.repository.*;
 import com.scigraphrag.core.modules.authorization.service.impl.ProjectPermissionServiceImpl;
 import com.scigraphrag.core.modules.project.enums.ProjectRole;
@@ -95,13 +96,22 @@ class ProjectPermissionServiceTest {
                 new ProjectPermissionServiceImpl(permissions, defaults, overrides);
         PermissionEntity permission = mock(PermissionEntity.class);
         when(permission.getId()).thenReturn(UUID.randomUUID());
-        when(permission.getCode()).thenReturn("PROJECT_EDIT");
+        when(permission.getCode()).thenReturn("PROJECT_METADATA_EDIT");
         when(permissions.findAllByActiveTrueOrderByCodeAsc()).thenReturn(List.of(permission));
 
         assertThat(service.resolve(UUID.randomUUID(), ProjectRole.OWNER))
-                .containsExactly("PROJECT_EDIT");
-        assertThat(service.allows(UUID.randomUUID(), ProjectRole.OWNER, "PROJECT_EDIT")).isTrue();
-        assertThat(service.allows(UUID.randomUUID(), ProjectRole.OWNER, "UNKNOWN_PERMISSION"))
+                .containsExactly("PROJECT_METADATA_EDIT");
+        assertThat(
+                        service.allows(
+                                UUID.randomUUID(),
+                                ProjectRole.OWNER,
+                                ProjectPermissionCode.PROJECT_METADATA_EDIT))
+                .isTrue();
+        assertThat(
+                        service.allows(
+                                UUID.randomUUID(),
+                                ProjectRole.OWNER,
+                                ProjectPermissionCode.PROJECT_VIEW))
                 .isFalse();
     }
 
@@ -118,7 +128,7 @@ class ProjectPermissionServiceTest {
         UUID allowedId = UUID.randomUUID();
         UUID deniedId = UUID.randomUUID();
         PermissionEntity allowed = permission(allowedId, "PROJECT_VIEW");
-        PermissionEntity denied = permission(deniedId, "PROJECT_EDIT");
+        PermissionEntity denied = permission(deniedId, "PROJECT_METADATA_EDIT");
         ProjectRolePermissionEntity defaultAllow = mock(ProjectRolePermissionEntity.class);
         when(defaultAllow.getPermissionId()).thenReturn(allowedId);
         when(defaultAllow.getEffect()).thenReturn(PermissionEffect.ALLOW);
@@ -136,7 +146,12 @@ class ProjectPermissionServiceTest {
 
         assertThat(service.resolve(memberId, ProjectRole.RESEARCHER))
                 .containsExactly("PROJECT_VIEW");
-        assertThat(service.allows(memberId, ProjectRole.RESEARCHER, "PROJECT_EDIT")).isFalse();
+        assertThat(
+                        service.allows(
+                                memberId,
+                                ProjectRole.RESEARCHER,
+                                ProjectPermissionCode.PROJECT_METADATA_EDIT))
+                .isFalse();
     }
 
     @Test

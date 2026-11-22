@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.config.project.ProjectInvitationProperties;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.enums.UserStatus;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
@@ -63,7 +64,8 @@ class InvitationServiceTest {
                         Clock.fixed(now, ZoneOffset.UTC));
         when(members.findByProjectIdAndUserIdAndStatus(projectId, ownerUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "MEMBER_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(), ProjectRole.OWNER, ProjectPermissionCode.MEMBER_MANAGE))
                 .thenReturn(true);
         when(projects.findForUpdate(projectId))
                 .thenReturn(

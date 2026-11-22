@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.*;
@@ -65,7 +66,8 @@ class OwnershipTransferServiceTest {
                 .thenReturn(Optional.of(target));
         when(members.findByIdAndProjectIdForUpdate(owner.getId(), projectId))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "OWNERSHIP_TRANSFER"))
+        when(permissions.allows(
+                        owner.getId(), ProjectRole.OWNER, ProjectPermissionCode.OWNERSHIP_TRANSFER))
                 .thenReturn(true);
         when(transfers.save(any())).thenAnswer(call -> call.getArgument(0));
     }
@@ -150,7 +152,8 @@ class OwnershipTransferServiceTest {
                 .hasMessageContaining("Owner permission");
 
         owner.changeRole(ProjectRole.OWNER);
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "OWNERSHIP_TRANSFER"))
+        when(permissions.allows(
+                        owner.getId(), ProjectRole.OWNER, ProjectPermissionCode.OWNERSHIP_TRANSFER))
                 .thenReturn(false);
         assertThatThrownBy(() -> service.create(ownerUserId, projectId, target.getId()))
                 .isInstanceOf(ApiException.class)

@@ -7,4 +7,6 @@ public interface PaperStoragePort {
     void write(String objectKey, InputStream content, long sizeBytes, String contentType);
 
     InputStream read(String objectKey);
+
+    void delete(String objectKey);
 }

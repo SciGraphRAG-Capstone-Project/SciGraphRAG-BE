@@ -14,7 +14,7 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 public class GatewayCorsConfiguration {
     @Bean
     CorsWebFilter gatewayCorsWebFilter(
-            @Value("${gateway.security.allowed-origins:http://localhost:5173}") String configuredOrigins) {
+            @Value("${gateway.security.allowed-origins}") String configuredOrigins) {
         List<String> origins = Arrays.stream(configuredOrigins.split(","))
                 .map(String::trim)
                 .peek(GatewayCorsConfiguration::requireExactOrigin)

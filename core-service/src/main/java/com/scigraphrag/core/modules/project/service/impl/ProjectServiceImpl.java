@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.project.service.impl;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.*;
@@ -134,6 +135,23 @@ public class ProjectServiceImpl implements ProjectService {
 
     @Override
     @Transactional
+    public UUID requirePaperIngestAccessForUpdate(UUID userId, UUID projectId) {
+        if (!identities.isActive(userId)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN, ErrorCode.PERMISSION_DENIED, "Active account required");
+        }
+        ProjectEntity project = requireProjectForUpdate(projectId);
+        if (project.getStatus() != ProjectStatus.ACTIVE) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    ErrorCode.INVALID_STATE_TRANSITION,
+                    "Project must be ACTIVE");
+        }
+        return requirePermission(projectId, userId, ProjectPermissionCode.PAPER_INGEST).getId();
+    }
+
+    @Override
+    @Transactional
     public ProjectView updateProject(
             UUID userId,
             UUID projectId,
@@ -147,7 +165,8 @@ public class ProjectServiceImpl implements ProjectService {
                     ErrorCode.VALIDATION_ERROR,
                     "At least one field is required");
         }
-        ProjectMemberEntity member = requirePermission(projectId, userId, "PROJECT_METADATA_EDIT");
+        ProjectMemberEntity member =
+                requirePermission(projectId, userId, ProjectPermissionCode.PROJECT_METADATA_EDIT);
         ProjectEntity project = requireEditableProject(projectId);
         if (updateDomain) {
             if (project.getStatus() != ProjectStatus.DRAFT) {
@@ -172,7 +191,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public ProjectView archiveProject(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
-                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+                requirePermission(
+                        projectId, userId, ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE);
         ProjectEntity project = requireProjectForUpdate(projectId);
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw invalidLifecycle("Only an active Project can be archived");
@@ -187,7 +207,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public ProjectView activateProject(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
-                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+                requirePermission(
+                        projectId, userId, ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE);
         ProjectEntity project = requireProjectForUpdate(projectId);
         if (project.getStatus() != ProjectStatus.DRAFT) {
             throw invalidLifecycle("Only a draft Project can be activated");
@@ -206,7 +227,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public ProjectView unarchiveProject(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
-                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+                requirePermission(
+                        projectId, userId, ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE);
         ProjectEntity project = requireProjectForUpdate(projectId);
         if (project.getStatus() != ProjectStatus.ARCHIVED) {
             throw invalidLifecycle("Only an archived Project can be unarchived");
@@ -227,7 +249,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public void moveToRecycleBin(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
-                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+                requirePermission(
+                        projectId, userId, ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE);
         ProjectEntity project = requireProjectForUpdate(projectId);
         try {
             project.moveToRecycleBin(clock.instant());
@@ -248,7 +271,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public ProjectView restoreProject(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
-                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+                requirePermission(
+                        projectId, userId, ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE);
         ProjectEntity project = requireProjectForUpdate(projectId);
         Instant now = clock.instant();
         if (project.getStatus() != ProjectStatus.RECYCLE_BIN) {
@@ -277,7 +301,8 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional
     public void permanentlyDeleteProject(UUID userId, UUID projectId) {
         ProjectMemberEntity member =
-                requirePermission(projectId, userId, "PROJECT_LIFECYCLE_MANAGE");
+                requirePermission(
+                        projectId, userId, ProjectPermissionCode.PROJECT_LIFECYCLE_MANAGE);
         ProjectEntity project = requireProjectForUpdate(projectId);
         try {
             project.markPurged(clock.instant());
@@ -365,7 +390,8 @@ public class ProjectServiceImpl implements ProjectService {
                                         "Active Project membership is required"));
     }
 
-    private ProjectMemberEntity requirePermission(UUID projectId, UUID userId, String code) {
+    private ProjectMemberEntity requirePermission(
+            UUID projectId, UUID userId, ProjectPermissionCode code) {
         ProjectMemberEntity member = requireMember(projectId, userId);
         if (!permissions.allows(member.getId(), member.getRole(), code)) {
             throw new ApiException(

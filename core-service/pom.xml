@@ -35,6 +35,8 @@
     <jackson2.version>2.21.7</jackson2.version>
     <tomcat.version>11.0.25</tomcat.version>
     <wiremock.version>3.13.2</wiremock.version>
+    <aws-sdk.version>2.59.2</aws-sdk.version>
+    <pdfbox.version>3.0.8</pdfbox.version>
   </properties>
 
   <dependencyManagement>
@@ -53,6 +55,16 @@
   </dependencyManagement>
 
   <dependencies>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+      <version>${aws-sdk.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.pdfbox</groupId>
+      <artifactId>pdfbox</artifactId>
+      <version>${pdfbox.version}</version>
+    </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>

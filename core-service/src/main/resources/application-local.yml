@@ -23,6 +23,11 @@ spring:
       mail.smtp.writetimeout: 5000
 
 core:
+  paper:
+    storage:
+      region: ${AWS_REGION:us-east-1}
+      endpoint: ${CORE_S3_ENDPOINT_URL:http://localhost:4566}
+      bucket: ${S3_CORE_BUCKET:scigraphrag-core-local}
   admin:
     seed:
       enabled: ${CORE_ADMIN_SEED_ENABLED:false}

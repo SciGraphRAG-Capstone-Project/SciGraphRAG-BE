@@ -14,6 +14,8 @@ public interface ProjectService {
 
     ProjectView getProject(UUID userId, UUID projectId);
 
+    UUID requirePaperIngestAccessForUpdate(UUID userId, UUID projectId);
+
     ProjectView updateProject(
             UUID userId,
             UUID projectId,

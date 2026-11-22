@@ -243,6 +243,56 @@ class PostgreSqlConstraintIT {
                 .isInstanceOf(DataAccessException.class);
     }
 
+    @Test
+    void paperIdentityAndIngestionRunEnforceProjectScope() {
+        UUID userId = insertUser();
+        UUID projectId = insertProject(userId);
+        UUID memberId = insertMember(projectId, userId, "OWNER", "ACTIVE");
+        UUID otherUserId = insertUser();
+        UUID otherProjectId = insertProject(otherUserId);
+        UUID otherMemberId = insertMember(otherProjectId, otherUserId, "OWNER", "ACTIVE");
+        String hash = "a".repeat(64);
+
+        assertThatThrownBy(() -> insertPaper(projectId, " ", hash, "10.1000/example"))
+                .isInstanceOf(DataAccessException.class);
+        insertPaper(projectId, "Canonical title", hash, "10.1000/example");
+        assertThatThrownBy(
+                        () ->
+                                insertPaper(
+                                        projectId,
+                                        "Another title",
+                                        "b".repeat(64),
+                                        "10.1000/example"))
+                .isInstanceOf(DataAccessException.class);
+        assertThatThrownBy(
+                        () ->
+                                jdbcTemplate.update(
+                                        "INSERT INTO paper_ingestion_runs (id, project_id, requested_by_member_id, method, source_reference, idempotency_key, request_hash, status, created_at, updated_at) VALUES (?, ?, ?, 'UPLOAD_PDF', 'upload', ?, ?, 'STAGED', now(), now())",
+                                        UUID.randomUUID(),
+                                        projectId,
+                                        otherMemberId,
+                                        UUID.randomUUID().toString(),
+                                        "a".repeat(64)))
+                .isInstanceOf(DataAccessException.class);
+        jdbcTemplate.update(
+                "INSERT INTO paper_ingestion_runs (id, project_id, requested_by_member_id, method, source_reference, idempotency_key, request_hash, status, created_at, updated_at) VALUES (?, ?, ?, 'UPLOAD_PDF', 'upload', ?, ?, 'STAGED', now(), now())",
+                UUID.randomUUID(),
+                projectId,
+                memberId,
+                UUID.randomUUID().toString(),
+                "a".repeat(64));
+    }
+
+    private void insertPaper(UUID projectId, String title, String hash, String doi) {
+        jdbcTemplate.update(
+                "INSERT INTO papers (id, project_id, canonical_title, content_sha256, normalized_doi, created_at) VALUES (?, ?, ?, ?, ?, now())",
+                UUID.randomUUID(),
+                projectId,
+                title,
+                hash,
+                doi);
+    }
+
     private UUID insertUser() {
         UUID id = UUID.randomUUID();
         OffsetDateTime now = OffsetDateTime.now();

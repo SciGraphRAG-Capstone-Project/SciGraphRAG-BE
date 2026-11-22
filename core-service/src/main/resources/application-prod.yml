@@ -28,6 +28,10 @@ springdoc:
     enabled: false
 
 core:
+  paper:
+    storage:
+      region: ${AWS_REGION}
+      bucket: ${S3_CORE_BUCKET}
   project:
     invitation:
       token-pepper: ${CORE_PROJECT_INVITATION_TOKEN_PEPPER}

@@ -2,6 +2,7 @@ package com.scigraphrag.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -74,7 +75,7 @@ class PostgreSqlMigrationIT {
                               'corpus_snapshots', 'credit_ledger', 'credit_wallets',
                               'curation_actions', 'entitlement_features', 'graph_builds',
                               'graph_exports', 'paper_inclusion_decisions',
-                              'paper_processing_versions', 'paper_validation_runs', 'papers',
+                              'paper_processing_versions', 'paper_validation_runs',
                               'payment_transactions', 'plan_features', 'plans',
                               'project_topic_profiles', 'review_tasks', 'subscriptions',
                               'usage_events', 'webhook_events'
@@ -109,11 +110,15 @@ class PostgreSqlMigrationIT {
                         "email_verification_otps",
                         "inbox_events",
                         "outbox_events",
+                        "paper_ingestion_runs",
+                        "paper_sources",
+                        "papers",
                         "ownership_recovery_cases",
                         "permissions",
                         "project_invitations",
                         "project_member_permission_overrides",
                         "project_members",
+                        "project_papers",
                         "project_ownership_transfers",
                         "project_role_permissions",
                         "projects",
@@ -122,7 +127,7 @@ class PostgreSqlMigrationIT {
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611191200");
+        assertThat(flywayRow.get("version")).isEqualTo("202611211200");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 
@@ -170,6 +175,12 @@ class PostgreSqlMigrationIT {
                                 Map.entry("GRAPH_CURATE", customizablePolicy),
                                 Map.entry("FINDING_VIEW", customizablePolicy),
                                 Map.entry("FINDING_MANAGE", customizablePolicy)));
+
+        assertThat(catalog.keySet())
+                .containsExactlyInAnyOrder(
+                        java.util.Arrays.stream(ProjectPermissionCode.values())
+                                .map(ProjectPermissionCode::code)
+                                .toArray(String[]::new));
 
         Map<String, Set<String>> allowedByRole = new HashMap<>();
         jdbcTemplate.query(

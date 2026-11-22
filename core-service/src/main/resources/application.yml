@@ -1,6 +1,10 @@
 spring:
   application:
     name: scigraphrag-core-service
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 51MB
   jpa:
     hibernate:
       ddl-auto: validate
@@ -34,6 +38,14 @@ springdoc:
     enabled: false
 
 core:
+  paper:
+    semantic-scholar:
+      base-url: ${CORE_PAPER_SEMANTIC_SCHOLAR_BASE_URL:https://api.semanticscholar.org}
+      api-key: ${CORE_PAPER_SEMANTIC_SCHOLAR_API_KEY:}
+    arxiv:
+      base-url: ${CORE_PAPER_ARXIV_BASE_URL:https://arxiv.org}
+    storage:
+      endpoint: ${CORE_S3_ENDPOINT_URL:}
   project:
     invitation:
       lifetime: ${CORE_PROJECT_INVITATION_LIFETIME:7d}

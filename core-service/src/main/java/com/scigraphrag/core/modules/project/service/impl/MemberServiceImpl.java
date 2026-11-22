@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.project.service.impl;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
 import com.scigraphrag.core.modules.project.entity.ProjectMemberEntity;
@@ -40,7 +41,7 @@ public class MemberServiceImpl implements MemberService {
     @Override
     @Transactional(readOnly = true)
     public MemberPage list(UUID actorUserId, UUID projectId, int page, int size) {
-        requirePermission(actorUserId, projectId, "PROJECT_VIEW");
+        requirePermission(actorUserId, projectId, ProjectPermissionCode.PROJECT_VIEW);
         Page<ProjectMemberEntity> result =
                 members.findAllByProjectId(
                         projectId,
@@ -63,7 +64,7 @@ public class MemberServiceImpl implements MemberService {
     @Transactional(readOnly = true)
     public List<ProjectPermissionService.PermissionDefinitionView> permissionCatalog(
             UUID actorUserId, UUID projectId) {
-        requirePermission(actorUserId, projectId, "PROJECT_VIEW");
+        requirePermission(actorUserId, projectId, ProjectPermissionCode.PROJECT_VIEW);
         return permissions.catalog();
     }
 
@@ -160,14 +161,15 @@ public class MemberServiceImpl implements MemberService {
         if (!identities.isActive(actorUserId)) throw forbidden("Active account is required");
         ProjectMemberEntity member = requireActiveMembership(actorUserId, projectId);
         if (member.getRole() != ProjectRole.OWNER
-                || !permissions.allows(member.getId(), member.getRole(), "MEMBER_MANAGE")) {
+                || !permissions.allows(
+                        member.getId(), member.getRole(), ProjectPermissionCode.MEMBER_MANAGE)) {
             throw forbidden("Project Owner permission is required");
         }
         return member;
     }
 
     private ProjectMemberEntity requirePermission(
-            UUID actorUserId, UUID projectId, String permissionCode) {
+            UUID actorUserId, UUID projectId, ProjectPermissionCode permissionCode) {
         if (!identities.isActive(actorUserId)) throw forbidden("Active account is required");
         if (projects.findById(projectId)
                 .filter(project -> project.getStatus() != ProjectStatus.RECYCLE_BIN)
