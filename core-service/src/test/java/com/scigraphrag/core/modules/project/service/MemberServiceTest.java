@@ -8,6 +8,7 @@ import static org.mockito.Mockito.*;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.authorization.enums.PermissionEffect;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.enums.UserStatus;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
@@ -67,7 +68,8 @@ class MemberServiceTest {
         when(identities.isActive(memberUserId)).thenReturn(true);
         when(members.findByProjectIdAndUserIdAndStatus(projectId, ownerUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(owner));
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "MEMBER_MANAGE"))
+        when(permissions.allows(
+                        owner.getId(), ProjectRole.OWNER, ProjectPermissionCode.MEMBER_MANAGE))
                 .thenReturn(true);
         when(members.findByIdAndProjectIdForUpdate(member.getId(), projectId))
                 .thenReturn(Optional.of(member));
@@ -172,7 +174,9 @@ class MemberServiceTest {
 
     @Test
     void listsHistoricalMembersWithIdentityAndEffectivePermission() {
-        when(permissions.allows(owner.getId(), ProjectRole.OWNER, "PROJECT_VIEW")).thenReturn(true);
+        when(permissions.allows(
+                        owner.getId(), ProjectRole.OWNER, ProjectPermissionCode.PROJECT_VIEW))
+                .thenReturn(true);
         when(members.findAllByProjectId(eq(projectId), any()))
                 .thenReturn(new PageImpl<>(List.of(owner, member)));
 
@@ -188,7 +192,8 @@ class MemberServiceTest {
         when(members.findByProjectIdAndUserIdAndStatus(
                         projectId, memberUserId, MemberStatus.ACTIVE))
                 .thenReturn(Optional.of(member));
-        when(permissions.allows(member.getId(), ProjectRole.RESEARCHER, "PROJECT_VIEW"))
+        when(permissions.allows(
+                        member.getId(), ProjectRole.RESEARCHER, ProjectPermissionCode.PROJECT_VIEW))
                 .thenReturn(false);
 
         assertThatThrownBy(() -> service.permissionCatalog(memberUserId, projectId))

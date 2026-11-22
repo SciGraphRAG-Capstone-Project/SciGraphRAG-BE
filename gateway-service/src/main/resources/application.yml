@@ -14,6 +14,8 @@ spring:
               uri: ${CORE_SERVICE_URL:http://localhost:8081}
               predicates:
                 - Path=/api/v1/**
+              filters:
+                - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin, RETAIN_UNIQUE
             - id: core-openapi
               uri: ${CORE_SERVICE_URL:http://localhost:8081}
               predicates:

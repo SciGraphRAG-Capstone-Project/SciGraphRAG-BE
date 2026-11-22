@@ -9,6 +9,10 @@ spring:
     locations: classpath:db/migration
 
 core:
+  paper:
+    storage:
+      region: us-east-1
+      bucket: paper-test
   project:
     invitation:
       token-pepper: test-only-invitation-token-pepper

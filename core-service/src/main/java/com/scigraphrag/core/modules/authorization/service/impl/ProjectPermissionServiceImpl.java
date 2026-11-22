@@ -5,6 +5,7 @@ import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.authorization.entity.PermissionEntity;
 import com.scigraphrag.core.modules.authorization.entity.ProjectMemberPermissionOverrideEntity;
 import com.scigraphrag.core.modules.authorization.enums.PermissionEffect;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.repository.*;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.project.enums.ProjectRole;
@@ -50,8 +51,8 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
     }
 
     @Override
-    public boolean allows(UUID memberId, ProjectRole role, String permissionCode) {
-        return resolve(memberId, role).contains(permissionCode);
+    public boolean allows(UUID memberId, ProjectRole role, ProjectPermissionCode permissionCode) {
+        return resolve(memberId, role).contains(permissionCode.code());
     }
 
     @Override

@@ -8,6 +8,7 @@ import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.config.project.ProjectInvitationProperties;
 import com.scigraphrag.core.modules.audit.service.AuditService;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.authorization.service.ProjectPermissionService;
 import com.scigraphrag.core.modules.identity.enums.UserStatus;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
@@ -302,7 +303,8 @@ public class InvitationServiceImpl implements InvitationService {
                                 projectId, actorUserId, MemberStatus.ACTIVE)
                         .orElseThrow(() -> forbidden("Active Project membership is required"));
         if (member.getRole() != ProjectRole.OWNER
-                || !permissions.allows(member.getId(), member.getRole(), "MEMBER_MANAGE")) {
+                || !permissions.allows(
+                        member.getId(), member.getRole(), ProjectPermissionCode.MEMBER_MANAGE)) {
             throw forbidden("Project Owner permission is required");
         }
         return member;

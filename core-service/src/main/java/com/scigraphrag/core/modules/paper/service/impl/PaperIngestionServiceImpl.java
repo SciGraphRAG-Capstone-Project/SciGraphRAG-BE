@@ -1,0 +1,219 @@
+package com.scigraphrag.core.modules.paper.service.impl;
+
+import com.scigraphrag.core.common.api.ErrorCode;
+import com.scigraphrag.core.common.exception.ApiException;
+import com.scigraphrag.core.integration.papersource.ArxivPdfDownloader;
+import com.scigraphrag.core.integration.papersource.ArxivPdfRightsVerifier;
+import com.scigraphrag.core.integration.papersource.PaperSourceTransientException;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
+import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
+import com.scigraphrag.core.modules.paper.enums.PaperIngestionMethod;
+import com.scigraphrag.core.modules.paper.repository.PaperJpaRepository;
+import com.scigraphrag.core.modules.paper.service.PaperFinalizationService;
+import com.scigraphrag.core.modules.paper.service.PaperFinalizationService.PaperInput;
+import com.scigraphrag.core.modules.paper.service.PaperImportReference;
+import com.scigraphrag.core.modules.paper.service.PaperIngestionService;
+import com.scigraphrag.core.modules.paper.service.port.PaperSourcePort;
+import com.scigraphrag.core.modules.paper.service.port.PaperSourcePort.PaperSourceRecord;
+import com.scigraphrag.core.modules.project.enums.ProjectStatus;
+import com.scigraphrag.core.modules.project.service.ProjectService;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class PaperIngestionServiceImpl implements PaperIngestionService {
+    private final IdentityDirectoryService identities;
+    private final ProjectService projects;
+    private final PaperSourcePort source;
+    private final ArxivPdfRightsVerifier rights;
+    private final ArxivPdfDownloader downloader;
+    private final PaperFinalizationService finalization;
+    private final PaperJpaRepository papers;
+
+    @Override
+    public IngestionResult upload(
+            UUID actorUserId,
+            UUID projectId,
+            String idempotencyKey,
+            String statementVersion,
+            boolean accepted,
+            String requestedAccessLevel,
+            InputStream file)
+            throws IOException {
+        requireAccess(actorUserId, projectId);
+        if (!accepted
+                || statementVersion == null
+                || statementVersion.isBlank()
+                || !("PREVIEW_ONLY".equals(requestedAccessLevel)
+                        || "DOWNLOAD_ALLOWED".equals(requestedAccessLevel))) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Valid upload rights attestation required");
+        }
+        String attestation = statementVersion + ":" + requestedAccessLevel;
+        PaperInput input =
+                new PaperInput(
+                        projectId,
+                        actorUserId,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        PaperIngestionMethod.UPLOAD_PDF.name(),
+                        "upload:" + idempotencyKey,
+                        "UPLOAD",
+                        "UPLOAD",
+                        requestedAccessLevel,
+                        "UPLOADER_ATTESTATION",
+                        attestation,
+                        idempotencyKey);
+        finalizePaper(input, file);
+        return result(projectId, idempotencyKey, PaperIngestionMethod.UPLOAD_PDF);
+    }
+
+    @Override
+    public IngestionResult importPaper(
+            UUID actorUserId,
+            UUID projectId,
+            String idempotencyKey,
+            PaperIngestionMethod method,
+            String reference)
+            throws IOException {
+        requireAccess(actorUserId, projectId);
+        PaperImportReference selected;
+        try {
+            selected = new PaperImportReference(method, reference);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Invalid Paper import reference");
+        }
+        PaperSourceRecord paper;
+        try {
+            paper =
+                    source.resolve(selected)
+                            .orElseThrow(
+                                    () ->
+                                            new ApiException(
+                                                    HttpStatus.UNPROCESSABLE_CONTENT,
+                                                    ErrorCode.UNSUPPORTED_SOURCE,
+                                                    "Paper source unavailable"));
+        } catch (PaperSourceTransientException unavailable) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    ErrorCode.SOURCE_RETRIEVAL_FAILED,
+                    "Paper source temporarily unavailable");
+        }
+        if ((method == PaperIngestionMethod.DOI
+                        && !selected.reference().equalsIgnoreCase(paper.doi()))
+                || (method == PaperIngestionMethod.ARXIV_ID
+                        && !selected.reference().equalsIgnoreCase(paper.arxivId()))
+                || (method == PaperIngestionMethod.SEARCH_CANDIDATE
+                        && !selected.reference().equals(paper.providerId()))) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    ErrorCode.UNSUPPORTED_SOURCE,
+                    "Paper source identifier mismatch");
+        }
+        ArxivPdfRightsVerifier.AllowedPdf allowed;
+        try {
+            allowed =
+                    rights.verify(paper)
+                            .orElseThrow(
+                                    () ->
+                                            new ApiException(
+                                                    HttpStatus.UNPROCESSABLE_CONTENT,
+                                                    ErrorCode.UNSUPPORTED_SOURCE,
+                                                    "Approved Paper full text unavailable"));
+        } catch (PaperSourceTransientException unavailable) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    ErrorCode.SOURCE_RETRIEVAL_FAILED,
+                    "Paper rights source temporarily unavailable");
+        }
+        PaperInput input =
+                new PaperInput(
+                        projectId,
+                        actorUserId,
+                        paper.title(),
+                        paper.doi(),
+                        paper.arxivId(),
+                        "SEMANTIC_SCHOLAR",
+                        paper.providerId(),
+                        method.name(),
+                        selected.reference(),
+                        "SEMANTIC_SCHOLAR",
+                        allowed.url().toString(),
+                        "DOWNLOAD_ALLOWED",
+                        allowed.license(),
+                        null,
+                        idempotencyKey,
+                        allowed.arxivVersion(),
+                        allowed.license(),
+                        allowed.licenseUrl(),
+                        "ARXIV_CC_BY_CC0_V1");
+        InputStream pdf;
+        try {
+            pdf = downloader.open(allowed);
+        } catch (IOException unavailable) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    ErrorCode.SOURCE_RETRIEVAL_FAILED,
+                    "Approved Paper PDF temporarily unavailable");
+        }
+        try (pdf) {
+            finalizePaper(input, pdf);
+        }
+        return result(projectId, idempotencyKey, method);
+    }
+
+    private IngestionResult result(
+            UUID projectId, String idempotencyKey, PaperIngestionMethod method) {
+        UUID runId = papers.findRunId(projectId, idempotencyKey);
+        if (runId == null) throw new IllegalStateException("Paper ingestion run missing");
+        return new IngestionResult(runId, method, "READY");
+    }
+
+    private void finalizePaper(PaperInput input, InputStream content) throws IOException {
+        try {
+            finalization.finalizePaper(input, content);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    ErrorCode.PDF_UNREADABLE,
+                    "Paper full text or metadata is invalid");
+        } catch (IllegalStateException conflict) {
+            if ("Idempotency key conflict".equals(conflict.getMessage())
+                    || "Strong identifier conflict".equals(conflict.getMessage())) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, conflict.getMessage());
+            }
+            throw conflict;
+        }
+    }
+
+    private void requireAccess(UUID actorUserId, UUID projectId) {
+        if (!identities.isActive(actorUserId))
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN, ErrorCode.ACCESS_DENIED, "Active account required");
+        var project = projects.getProject(actorUserId, projectId);
+        if (project.status() != ProjectStatus.ACTIVE
+                || project.currentMembership() == null
+                || !project.currentMembership()
+                        .effectivePermissions()
+                        .contains(ProjectPermissionCode.PAPER_INGEST.code())) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    ErrorCode.PERMISSION_DENIED,
+                    "PAPER_INGEST access required on ACTIVE Project");
+        }
+    }
+}

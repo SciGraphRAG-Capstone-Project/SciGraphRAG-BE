@@ -1,6 +1,7 @@
 package com.scigraphrag.core.modules.authorization.service;
 
 import com.scigraphrag.core.modules.authorization.enums.PermissionEffect;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.project.enums.ProjectRole;
 import java.time.Instant;
 import java.util.List;
@@ -9,7 +10,7 @@ import java.util.UUID;
 public interface ProjectPermissionService {
     List<String> resolve(UUID memberId, ProjectRole role);
 
-    boolean allows(UUID memberId, ProjectRole role, String permissionCode);
+    boolean allows(UUID memberId, ProjectRole role, ProjectPermissionCode permissionCode);
 
     void validateOverrides(List<OverrideDraft> overrides);
 

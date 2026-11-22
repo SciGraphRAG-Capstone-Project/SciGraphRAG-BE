@@ -75,7 +75,7 @@ class LocalOpenApiConfigurationTest {
         return new ApplicationContextRunner()
                 .withInitializer(context -> context.getEnvironment().setActiveProfiles(profile))
                 .withPropertyValues("springdoc.api-docs.enabled=" + enabled)
-                .withPropertyValues("core.openapi.origin=http://localhost:8080")
+                .withPropertyValues("core.openapi.origins=http://localhost:8080")
                 .withUserConfiguration(LocalOpenApiConfiguration.class);
     }
 }
