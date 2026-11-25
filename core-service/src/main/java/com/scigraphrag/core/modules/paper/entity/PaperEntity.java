@@ -41,6 +41,9 @@ public class PaperEntity {
     @Column(name = "normalized_provider_id")
     private String normalizedProviderId;
 
+    @Column(name = "publication_year")
+    private Integer publicationYear;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "metadata_snapshot", nullable = false)
     private Map<String, String> metadataSnapshot;
@@ -58,6 +61,7 @@ public class PaperEntity {
             String provider,
             String providerId,
             Map<String, String> metadataSnapshot,
+            Integer publicationYear,
             Instant now) {
         PaperEntity paper = new PaperEntity();
         paper.id = id;
@@ -68,6 +72,7 @@ public class PaperEntity {
         paper.normalizedArxivId = arxiv;
         paper.provider = provider;
         paper.normalizedProviderId = providerId;
+        paper.publicationYear = publicationYear;
         paper.metadataSnapshot = Map.copyOf(metadataSnapshot);
         paper.createdAt = now;
         return paper;

@@ -7,13 +7,7 @@ import java.util.UUID;
 
 public interface PaperIngestionService {
     IngestionResult upload(
-            UUID actorUserId,
-            UUID projectId,
-            String idempotencyKey,
-            String statementVersion,
-            boolean accepted,
-            String requestedAccessLevel,
-            InputStream file)
+            UUID actorUserId, UUID projectId, String idempotencyKey, InputStream file)
             throws IOException;
 
     IngestionResult importPaper(
@@ -22,6 +16,15 @@ public interface PaperIngestionService {
             String idempotencyKey,
             PaperIngestionMethod method,
             String reference)
+            throws IOException;
+
+    IngestionResult importPaper(
+            UUID actorUserId,
+            UUID projectId,
+            String idempotencyKey,
+            PaperIngestionMethod method,
+            String reference,
+            PaperIngestionCheckpoint checkpoint)
             throws IOException;
 
     record IngestionResult(UUID ingestionRunId, PaperIngestionMethod method, String status) {}

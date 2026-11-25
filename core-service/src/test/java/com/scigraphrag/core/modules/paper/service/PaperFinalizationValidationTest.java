@@ -25,7 +25,7 @@ class PaperFinalizationValidationTest {
     private final UUID actor = UUID.randomUUID();
 
     @Test
-    void rejectsIncompleteUploadIdentityAndRightsBeforeStorage() {
+    void rejectsIncompleteUploadIdentityAndProvenanceBeforeStorage() {
         List<PaperInput> invalid =
                 List.of(
                         upload(
@@ -126,18 +126,7 @@ class PaperFinalizationValidationTest {
                                 "PREVIEW_ONLY",
                                 "UPLOAD",
                                 null,
-                                "v1"),
-                        upload(
-                                project,
-                                actor,
-                                "UPLOAD_PDF",
-                                "upload",
-                                "key",
-                                "ATTESTATION",
-                                "PREVIEW_ONLY",
-                                "UPLOAD",
-                                "UPLOAD",
-                                null));
+                                "v1"));
         for (PaperInput input : invalid) {
             assertThatThrownBy(
                             () ->

@@ -4,6 +4,7 @@ import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.paper.entity.PaperEntity;
 import com.scigraphrag.core.modules.paper.repository.PaperJpaRepository;
 import com.scigraphrag.core.modules.paper.service.PaperCommitService;
+import com.scigraphrag.core.modules.paper.service.PaperIngestionCheckpoint;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -24,6 +25,13 @@ public class PaperCommitServiceImpl implements PaperCommitService {
     @Override
     @Transactional
     public UUID commit(PreparedPaper prepared) {
+        return commit(prepared, PaperIngestionCheckpoint.NONE);
+    }
+
+    @Override
+    @Transactional
+    public UUID commit(PreparedPaper prepared, PaperIngestionCheckpoint checkpoint) {
+        checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
         var input = prepared.input();
         UUID memberId =
                 projects.requirePaperIngestAccessForUpdate(input.actorUserId(), input.projectId());
@@ -65,6 +73,7 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                             PaperFinalizationServiceImpl.normalize(input.provider()),
                             PaperFinalizationServiceImpl.normalize(input.providerId()),
                             metadataSnapshot(input),
+                            input.publicationYear(),
                             clock.instant()));
         }
         papers.insertRun(

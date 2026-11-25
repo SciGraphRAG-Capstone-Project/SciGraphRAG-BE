@@ -12,6 +12,7 @@ import com.scigraphrag.core.modules.paper.repository.PaperJpaRepository;
 import com.scigraphrag.core.modules.paper.service.PaperFinalizationService;
 import com.scigraphrag.core.modules.paper.service.PaperFinalizationService.PaperInput;
 import com.scigraphrag.core.modules.paper.service.PaperImportReference;
+import com.scigraphrag.core.modules.paper.service.PaperIngestionCheckpoint;
 import com.scigraphrag.core.modules.paper.service.PaperIngestionService;
 import com.scigraphrag.core.modules.paper.service.port.PaperSourcePort;
 import com.scigraphrag.core.modules.paper.service.port.PaperSourcePort.PaperSourceRecord;
@@ -37,26 +38,9 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
 
     @Override
     public IngestionResult upload(
-            UUID actorUserId,
-            UUID projectId,
-            String idempotencyKey,
-            String statementVersion,
-            boolean accepted,
-            String requestedAccessLevel,
-            InputStream file)
+            UUID actorUserId, UUID projectId, String idempotencyKey, InputStream file)
             throws IOException {
         requireAccess(actorUserId, projectId);
-        if (!accepted
-                || statementVersion == null
-                || statementVersion.isBlank()
-                || !("PREVIEW_ONLY".equals(requestedAccessLevel)
-                        || "DOWNLOAD_ALLOWED".equals(requestedAccessLevel))) {
-            throw new ApiException(
-                    HttpStatus.UNPROCESSABLE_CONTENT,
-                    ErrorCode.VALIDATION_ERROR,
-                    "Valid upload rights attestation required");
-        }
-        String attestation = statementVersion + ":" + requestedAccessLevel;
         PaperInput input =
                 new PaperInput(
                         projectId,
@@ -70,9 +54,9 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
                         "upload:" + idempotencyKey,
                         "UPLOAD",
                         "UPLOAD",
-                        requestedAccessLevel,
-                        "UPLOADER_ATTESTATION",
-                        attestation,
+                        "DOWNLOAD_ALLOWED",
+                        "PROJECT_UPLOAD",
+                        null,
                         idempotencyKey);
         finalizePaper(input, file);
         return result(projectId, idempotencyKey, PaperIngestionMethod.UPLOAD_PDF);
@@ -86,6 +70,24 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
             PaperIngestionMethod method,
             String reference)
             throws IOException {
+        return importPaper(
+                actorUserId,
+                projectId,
+                idempotencyKey,
+                method,
+                reference,
+                PaperIngestionCheckpoint.NONE);
+    }
+
+    @Override
+    public IngestionResult importPaper(
+            UUID actorUserId,
+            UUID projectId,
+            String idempotencyKey,
+            PaperIngestionMethod method,
+            String reference,
+            PaperIngestionCheckpoint checkpoint)
+            throws IOException {
         requireAccess(actorUserId, projectId);
         PaperImportReference selected;
         try {
@@ -98,6 +100,7 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
         }
         PaperSourceRecord paper;
         try {
+            checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FETCH);
             paper =
                     source.resolve(selected)
                             .orElseThrow(
@@ -159,7 +162,8 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
                         allowed.arxivVersion(),
                         allowed.license(),
                         allowed.licenseUrl(),
-                        "ARXIV_CC_BY_CC0_V1");
+                        "ARXIV_CC_BY_CC0_V1",
+                        paper.publicationYear());
         InputStream pdf;
         try {
             pdf = downloader.open(allowed);
@@ -170,7 +174,8 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
                     "Approved Paper PDF temporarily unavailable");
         }
         try (pdf) {
-            finalizePaper(input, pdf);
+            if (checkpoint == PaperIngestionCheckpoint.NONE) finalizePaper(input, pdf);
+            else finalizePaper(input, pdf, checkpoint);
         }
         return result(projectId, idempotencyKey, method);
     }
@@ -185,6 +190,26 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
     private void finalizePaper(PaperInput input, InputStream content) throws IOException {
         try {
             finalization.finalizePaper(input, content);
+        } catch (IllegalArgumentException invalid) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    ErrorCode.PDF_UNREADABLE,
+                    "Paper full text or metadata is invalid");
+        } catch (IllegalStateException conflict) {
+            if ("Idempotency key conflict".equals(conflict.getMessage())
+                    || "Strong identifier conflict".equals(conflict.getMessage())) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, conflict.getMessage());
+            }
+            throw conflict;
+        }
+    }
+
+    private void finalizePaper(
+            PaperInput input, InputStream content, PaperIngestionCheckpoint checkpoint)
+            throws IOException {
+        try {
+            finalization.finalizePaper(input, content, checkpoint);
         } catch (IllegalArgumentException invalid) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_CONTENT,

@@ -39,7 +39,13 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
                 .forEach(value -> effects.put(value.getPermissionId(), value.getEffect()));
         overrides
                 .findAllByProjectMemberId(memberId)
-                .forEach(value -> effects.put(value.getPermissionId(), value.getEffect()));
+                .forEach(
+                        value -> {
+                            PermissionEntity permission = active.get(value.getPermissionId());
+                            if (permission != null && permission.isCustomizable()) {
+                                effects.put(value.getPermissionId(), value.getEffect());
+                            }
+                        });
         return effects.entrySet().stream()
                 .filter(entry -> entry.getValue() == PermissionEffect.ALLOW)
                 .map(Map.Entry::getKey)
@@ -118,6 +124,7 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
     public List<OverrideView> overrides(UUID memberId) {
         Map<UUID, String> codes =
                 permissions.findAllByOrderByCodeAsc().stream()
+                        .filter(PermissionEntity::isCustomizable)
                         .collect(
                                 Collectors.toMap(
                                         PermissionEntity::getId, PermissionEntity::getCode));

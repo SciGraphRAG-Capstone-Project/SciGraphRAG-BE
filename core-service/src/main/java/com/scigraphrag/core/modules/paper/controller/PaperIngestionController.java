@@ -3,7 +3,6 @@ package com.scigraphrag.core.modules.paper.controller;
 import com.scigraphrag.core.common.api.ApiResponse;
 import com.scigraphrag.core.common.web.CurrentUserId;
 import com.scigraphrag.core.modules.paper.dto.request.PaperImportRequest;
-import com.scigraphrag.core.modules.paper.dto.request.UploaderRightsAttestation;
 import com.scigraphrag.core.modules.paper.dto.response.PaperIngestionAcceptedResponse;
 import com.scigraphrag.core.modules.paper.enums.PaperIngestionMethod;
 import com.scigraphrag.core.modules.paper.mapper.PaperMapper;
@@ -39,19 +38,10 @@ public class PaperIngestionController {
             @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
             @PathVariable UUID projectId,
             @RequestHeader("Idempotency-Key") @Pattern(regexp = "^[A-Za-z0-9._:-]{8,128}$") String idempotencyKey,
-            @RequestPart("file") MultipartFile file,
-            @Valid @RequestPart("rightsAttestation") UploaderRightsAttestation attestation)
+            @RequestPart("file") MultipartFile file)
             throws IOException {
         try (var content = file.getInputStream()) {
-            var result =
-                    service.upload(
-                            actorUserId,
-                            projectId,
-                            idempotencyKey,
-                            attestation.statementVersion(),
-                            Boolean.TRUE.equals(attestation.accepted()),
-                            attestation.requestedAccessLevel(),
-                            content);
+            var result = service.upload(actorUserId, projectId, idempotencyKey, content);
             return ResponseEntity.accepted()
                     .body(
                             ApiResponse.of(

@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
+import com.scigraphrag.core.modules.paper.exception.PaperBatchCancelledException;
 import com.scigraphrag.core.modules.paper.service.PaperCommitService;
 import com.scigraphrag.core.modules.paper.service.PaperFinalizationService;
 import com.scigraphrag.core.modules.paper.service.PaperFinalizationService.PaperInput;
+import com.scigraphrag.core.modules.paper.service.PaperIngestionCheckpoint;
 import com.scigraphrag.core.modules.paper.service.impl.PaperFinalizationServiceImpl;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.io.ByteArrayInputStream;
@@ -274,6 +276,87 @@ class PaperFinalizationIT {
                                 Integer.class,
                                 project))
                 .isZero();
+        assertThat(
+                        s3.listObjectsV2(
+                                        ListObjectsV2Request.builder()
+                                                .bucket(BUCKET)
+                                                .prefix("projects/" + project)
+                                                .build())
+                                .contents())
+                .isEmpty();
+    }
+
+    @Test
+    void cancellationAtStorageCheckpointsLeavesNoPaperOrOrphanObject() throws Exception {
+        UUID actor = UUID.randomUUID();
+        UUID project = seedProject(actor);
+        byte[] pdf = readablePdf();
+        for (var cancelledAt :
+                new PaperIngestionCheckpoint.Stage[] {
+                    PaperIngestionCheckpoint.Stage.BEFORE_STAGING,
+                    PaperIngestionCheckpoint.Stage.BEFORE_VALIDATION,
+                    PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION
+                }) {
+            var visited = new java.util.ArrayList<PaperIngestionCheckpoint.Stage>();
+            PaperIngestionCheckpoint checkpoint =
+                    stage -> {
+                        visited.add(stage);
+                        if (stage == cancelledAt) throw new PaperBatchCancelledException();
+                    };
+            assertThatThrownBy(
+                            () ->
+                                    service.finalizePaper(
+                                            input(
+                                                    project,
+                                                    actor,
+                                                    null,
+                                                    UUID.randomUUID().toString()),
+                                            new ByteArrayInputStream(pdf),
+                                            checkpoint))
+                    .isInstanceOf(PaperBatchCancelledException.class);
+            assertThat(visited).contains(cancelledAt);
+            assertThat(
+                            jdbc.queryForObject(
+                                    "SELECT count(*) FROM papers WHERE project_id=?",
+                                    Integer.class,
+                                    project))
+                    .isZero();
+            assertThat(
+                            s3.listObjectsV2(
+                                            ListObjectsV2Request.builder()
+                                                    .bucket(BUCKET)
+                                                    .prefix("projects/" + project)
+                                                    .build())
+                                    .contents())
+                    .isEmpty();
+        }
+    }
+
+    @Test
+    void objectIntentMustBeRecordedBeforeAnyStorageWrite() throws Exception {
+        UUID actor = UUID.randomUUID();
+        UUID project = seedProject(actor);
+        var recorded = new java.util.concurrent.atomic.AtomicBoolean();
+        PaperIngestionCheckpoint checkpoint =
+                new PaperIngestionCheckpoint() {
+                    @Override
+                    public void check(Stage stage) {}
+
+                    @Override
+                    public void recordObjectIntent(
+                            String staging, String finalKey, String sha256, long size) {
+                        recorded.set(true);
+                        throw new PaperBatchCancelledException();
+                    }
+                };
+        assertThatThrownBy(
+                        () ->
+                                service.finalizePaper(
+                                        input(project, actor, null, UUID.randomUUID().toString()),
+                                        new ByteArrayInputStream(readablePdf()),
+                                        checkpoint))
+                .isInstanceOf(PaperBatchCancelledException.class);
+        assertThat(recorded).isTrue();
         assertThat(
                         s3.listObjectsV2(
                                         ListObjectsV2Request.builder()

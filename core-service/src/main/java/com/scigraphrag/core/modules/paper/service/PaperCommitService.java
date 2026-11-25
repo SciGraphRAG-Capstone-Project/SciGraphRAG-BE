@@ -6,6 +6,11 @@ import java.util.UUID;
 public interface PaperCommitService {
     UUID commit(PreparedPaper paper);
 
+    default UUID commit(PreparedPaper paper, PaperIngestionCheckpoint checkpoint) {
+        checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
+        return commit(paper);
+    }
+
     record PreparedPaper(
             PaperFinalizationService.PaperInput input,
             UUID runId,

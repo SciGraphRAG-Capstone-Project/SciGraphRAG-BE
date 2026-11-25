@@ -14,7 +14,7 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithPaperLibrary() throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithPaperBatches() throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -27,7 +27,10 @@ class FlywayMigrationInventoryTest {
                         "V202610201300__protect_immutable_decision_fields.sql",
                         "V202610220115__add_payment_plan_reference.sql")
                 .contains("V202611191200__allow_password_reset_otp.sql")
-                .endsWith("V202611211200__create_direct_project_paper_library.sql");
+                .contains("V202611211200__create_direct_project_paper_library.sql")
+                .contains("V202611231200__add_paper_ingestion_batches.sql")
+                .contains("V202611231300__add_paper_batch_recovery.sql")
+                .endsWith("V202611251300__project_paper_download_policy.sql");
     }
 
     @Test

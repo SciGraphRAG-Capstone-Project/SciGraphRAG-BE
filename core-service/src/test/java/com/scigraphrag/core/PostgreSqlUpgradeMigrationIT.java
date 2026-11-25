@@ -19,7 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 class PostgreSqlUpgradeMigrationIT {
 
     private static final String LEGACY_VERSION = "202610220115";
-    private static final String LATEST_VERSION = "202611211200";
+    private static final String LATEST_VERSION = "202611251300";
     private static final String SCHEMA = "core_upgrade";
 
     @Container

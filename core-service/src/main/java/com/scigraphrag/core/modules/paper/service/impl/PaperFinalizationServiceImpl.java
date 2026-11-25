@@ -9,6 +9,7 @@ import com.scigraphrag.core.modules.paper.service.PaperCommitService;
 import com.scigraphrag.core.modules.paper.service.PaperFinalizationService;
 import com.scigraphrag.core.modules.paper.service.PaperFinalizationService.PaperInput;
 import com.scigraphrag.core.modules.paper.service.PaperImportReference;
+import com.scigraphrag.core.modules.paper.service.PaperIngestionCheckpoint;
 import com.scigraphrag.core.modules.paper.service.port.PaperStoragePort;
 import com.scigraphrag.core.modules.project.enums.ProjectStatus;
 import com.scigraphrag.core.modules.project.service.ProjectService;
@@ -40,6 +41,13 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
 
     @Override
     public UUID finalizePaper(PaperInput input, InputStream content) throws IOException {
+        return finalizePaper(input, content, PaperIngestionCheckpoint.NONE);
+    }
+
+    @Override
+    public UUID finalizePaper(
+            PaperInput input, InputStream content, PaperIngestionCheckpoint checkpoint)
+            throws IOException {
         PaperIngestionMethod method = requireInput(input);
         requireAccess(input);
         Path temporary = Files.createTempFile("paper-ingestion-", ".pdf");
@@ -66,14 +74,18 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
             }
             if (size == 0) throw new IllegalArgumentException("Empty Paper content");
             String hash = HexFormat.of().formatHex(digest.digest());
+            checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_STAGING);
+            checkpoint.recordObjectIntent(staging, finalKey, hash, size);
             try (var stream = Files.newInputStream(temporary)) {
                 storage.write(staging, stream, size, "application/pdf");
             }
             verifyStored(staging, hash);
+            checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_VALIDATION);
             String title = validateMachineReadable(temporary, method);
             PaperInput finalizedInput =
                     method == PaperIngestionMethod.UPLOAD_PDF ? input.withTitle(title) : input;
             String requestHash = requestHash(finalizedInput, hash);
+            checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
             finalWritten = true;
             try (var stream = Files.newInputStream(temporary)) {
                 storage.write(finalKey, stream, size, "application/pdf");
@@ -90,7 +102,8 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
                                     finalKey,
                                     hash,
                                     requestHash,
-                                    size));
+                                    size),
+                            checkpoint);
             if (!paperId.equals(result)) storage.delete(finalKey);
             return result;
         } catch (Exception failure) {
@@ -226,11 +239,6 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
         if (method != PaperIngestionMethod.UPLOAD_PDF
                 && (input.title() == null || input.title().isBlank())) {
             throw new IllegalArgumentException("Missing Paper title");
-        }
-        if (method == PaperIngestionMethod.UPLOAD_PDF
-                && (input.attestationReference() == null
-                        || input.attestationReference().isBlank())) {
-            throw new IllegalArgumentException("Upload rights attestation required");
         }
         if (method != PaperIngestionMethod.UPLOAD_PDF) {
             new PaperImportReference(method, input.sourceReference());

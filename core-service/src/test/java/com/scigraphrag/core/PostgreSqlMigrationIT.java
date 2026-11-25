@@ -110,6 +110,9 @@ class PostgreSqlMigrationIT {
                         "email_verification_otps",
                         "inbox_events",
                         "outbox_events",
+                        "paper_ingestion_batch_items",
+                        "paper_ingestion_batches",
+                        "paper_ingestion_object_intents",
                         "paper_ingestion_runs",
                         "paper_sources",
                         "papers",
@@ -127,7 +130,7 @@ class PostgreSqlMigrationIT {
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611211200");
+        assertThat(flywayRow.get("version")).isEqualTo("202611251300");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 
@@ -165,7 +168,7 @@ class PostgreSqlMigrationIT {
                                 Map.entry("PAPER_INGEST_CANCEL", customizablePolicy),
                                 Map.entry("PAPER_UNLINK", protectedPolicy),
                                 Map.entry("PAPER_CONTENT_VIEW", customizablePolicy),
-                                Map.entry("PAPER_CONTENT_DOWNLOAD", customizablePolicy),
+                                Map.entry("PAPER_CONTENT_DOWNLOAD", protectedPolicy),
                                 Map.entry("GRAPH_BUILD_INITIATE", protectedPolicy),
                                 Map.entry("GRAPH_VIEW", customizablePolicy),
                                 Map.entry("GRAPH_EVIDENCE_VIEW", customizablePolicy),
@@ -220,6 +223,7 @@ class PostgreSqlMigrationIT {
                 .containsExactlyInAnyOrder(
                         "PROJECT_VIEW",
                         "PAPER_CONTENT_VIEW",
+                        "PAPER_CONTENT_DOWNLOAD",
                         "GRAPH_VIEW",
                         "GRAPH_EVIDENCE_VIEW",
                         "GRAPH_REVIEW",

@@ -119,57 +119,18 @@ class PaperIngestionServiceTest {
     }
 
     @Test
-    void uploadRequiresAttestationBeforeFinalization() {
-        authorize();
-        assertThatThrownBy(
-                        () ->
-                                service.upload(
-                                        actor,
-                                        project,
-                                        "paper-key-1",
-                                        "v1",
-                                        false,
-                                        "DOWNLOAD_ALLOWED",
-                                        new ByteArrayInputStream(new byte[] {1})))
-                .isInstanceOf(ApiException.class);
-        verifyNoInteractions(finalization);
-    }
-
-    @Test
-    void uploadsAttestedPdfAndReturnsDurableRun() throws Exception {
+    void uploadsProjectDownloadablePdfAndReturnsDurableRun() throws Exception {
         authorize();
         when(papers.findRunId(project, "paper-key-1")).thenReturn(run);
         var result =
                 service.upload(
-                        actor,
-                        project,
-                        "paper-key-1",
-                        "v1",
-                        true,
-                        "PREVIEW_ONLY",
-                        new ByteArrayInputStream(new byte[] {1}));
+                        actor, project, "paper-key-1", new ByteArrayInputStream(new byte[] {1}));
         assertThat(result.ingestionRunId()).isEqualTo(run);
         assertThat(result.status()).isEqualTo("READY");
         var input = ArgumentCaptor.forClass(PaperFinalizationService.PaperInput.class);
         verify(finalization).finalizePaper(input.capture(), any());
-        assertThat(input.getValue().rightsBasis()).isEqualTo("UPLOADER_ATTESTATION");
-    }
-
-    @Test
-    void rejectsUnknownAttestationAccessLevel() {
-        authorize();
-        assertThatThrownBy(
-                        () ->
-                                service.upload(
-                                        actor,
-                                        project,
-                                        "paper-key-1",
-                                        "v1",
-                                        true,
-                                        "PUBLIC",
-                                        new ByteArrayInputStream(new byte[] {1})))
-                .isInstanceOf(ApiException.class);
-        verifyNoInteractions(finalization);
+        assertThat(input.getValue().rightsBasis()).isEqualTo("PROJECT_UPLOAD");
+        assertThat(input.getValue().accessLevel()).isEqualTo("DOWNLOAD_ALLOWED");
     }
 
     @Test

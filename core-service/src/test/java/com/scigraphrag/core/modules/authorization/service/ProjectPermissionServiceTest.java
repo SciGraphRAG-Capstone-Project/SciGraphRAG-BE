@@ -129,6 +129,7 @@ class ProjectPermissionServiceTest {
         UUID deniedId = UUID.randomUUID();
         PermissionEntity allowed = permission(allowedId, "PROJECT_VIEW");
         PermissionEntity denied = permission(deniedId, "PROJECT_METADATA_EDIT");
+        when(denied.isCustomizable()).thenReturn(true);
         ProjectRolePermissionEntity defaultAllow = mock(ProjectRolePermissionEntity.class);
         when(defaultAllow.getPermissionId()).thenReturn(allowedId);
         when(defaultAllow.getEffect()).thenReturn(PermissionEffect.ALLOW);
@@ -152,6 +153,36 @@ class ProjectPermissionServiceTest {
                                 ProjectRole.RESEARCHER,
                                 ProjectPermissionCode.PROJECT_METADATA_EDIT))
                 .isFalse();
+    }
+
+    @Test
+    void historicalDenyCannotRevokeProtectedPaperDownload() {
+        PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);
+        ProjectRolePermissionJpaRepository defaults =
+                mock(ProjectRolePermissionJpaRepository.class);
+        ProjectMemberPermissionOverrideJpaRepository overrides =
+                mock(ProjectMemberPermissionOverrideJpaRepository.class);
+        ProjectPermissionService service =
+                new ProjectPermissionServiceImpl(permissions, defaults, overrides);
+        UUID memberId = UUID.randomUUID();
+        UUID downloadId = UUID.randomUUID();
+        PermissionEntity download = permission(downloadId, "PAPER_CONTENT_DOWNLOAD");
+        ProjectRolePermissionEntity defaultAllow = mock(ProjectRolePermissionEntity.class);
+        when(defaultAllow.getPermissionId()).thenReturn(downloadId);
+        when(defaultAllow.getEffect()).thenReturn(PermissionEffect.ALLOW);
+        ProjectMemberPermissionOverrideEntity oldDeny =
+                mock(ProjectMemberPermissionOverrideEntity.class);
+        when(oldDeny.getPermissionId()).thenReturn(downloadId);
+        when(permissions.findAllByActiveTrueOrderByCodeAsc()).thenReturn(List.of(download));
+        when(defaults.findAllByRole(ProjectRole.CURATOR)).thenReturn(List.of(defaultAllow));
+        when(overrides.findAllByProjectMemberId(memberId)).thenReturn(List.of(oldDeny));
+
+        assertThat(
+                        service.allows(
+                                memberId,
+                                ProjectRole.CURATOR,
+                                ProjectPermissionCode.PAPER_CONTENT_DOWNLOAD))
+                .isTrue();
     }
 
     @Test
