@@ -1,0 +1,22 @@
+{
+  "messageId": "20000000-0000-4000-8000-000000000001",
+  "messageType": "GRAPH_BUILT",
+  "schemaVersion": 1,
+  "occurredAt": "2026-11-25T00:00:00Z",
+  "producer": "ai-worker",
+  "correlationId": "10000000-0000-4000-8000-000000000002",
+  "causationId": "10000000-0000-4000-8000-000000000001",
+  "aggregateId": "10000000-0000-4000-8000-000000000003",
+  "idempotencyKey": "10000000-0000-4000-8000-000000000003:completed",
+  "data": {
+    "projectId": "10000000-0000-4000-8000-000000000004",
+    "jobId": "10000000-0000-4000-8000-000000000005",
+    "buildId": "10000000-0000-4000-8000-000000000003",
+    "manifestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "artifactGatePassed": true,
+    "scientificGatePassed": true,
+    "integrityGatePassed": true,
+    "retrievalReadinessGatePassed": true,
+    "qualitySummary": {}
+  }
+}

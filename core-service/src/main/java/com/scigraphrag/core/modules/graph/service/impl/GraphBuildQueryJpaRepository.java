@@ -1,0 +1,57 @@
+package com.scigraphrag.core.modules.graph.service.impl;
+
+import jakarta.persistence.EntityManager;
+import java.util.List;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Repository;
+
+@Repository
+@RequiredArgsConstructor
+public class GraphBuildQueryJpaRepository {
+    private static final String FIELDS =
+            "SELECT id, project_id, ai_job_id, build_number, graph_schema_version, "
+                    + "pipeline_config_id, status, quality_summary, active, activated_at, "
+                    + "created_at, paper_manifest_json FROM graph_builds ";
+    private final EntityManager em;
+
+    public long count(UUID projectId) {
+        return ((Number)
+                        em.createNativeQuery(
+                                        "SELECT count(*) FROM graph_builds WHERE project_id = :projectId")
+                                .setParameter("projectId", projectId)
+                                .getSingleResult())
+                .longValue();
+    }
+
+    public List<Object[]> list(UUID projectId, int page, int size) {
+        return em.createNativeQuery(
+                        FIELDS
+                                + "WHERE project_id = :projectId "
+                                + "ORDER BY created_at DESC, id DESC")
+                .setParameter("projectId", projectId)
+                .setFirstResult(Math.multiplyExact(page, size))
+                .setMaxResults(size)
+                .getResultList();
+    }
+
+    public Object[] find(UUID projectId, UUID buildId) {
+        List<?> rows =
+                em.createNativeQuery(FIELDS + "WHERE project_id = :projectId AND id = :buildId")
+                        .setParameter("projectId", projectId)
+                        .setParameter("buildId", buildId)
+                        .getResultList();
+        return rows.isEmpty() ? null : (Object[]) rows.getFirst();
+    }
+
+    public Object[] active(UUID projectId) {
+        List<?> rows =
+                em.createNativeQuery(
+                                FIELDS
+                                        + "WHERE project_id = :projectId "
+                                        + "AND active = true AND status = 'ACTIVE'")
+                        .setParameter("projectId", projectId)
+                        .getResultList();
+        return rows.isEmpty() ? null : (Object[]) rows.getFirst();
+    }
+}
