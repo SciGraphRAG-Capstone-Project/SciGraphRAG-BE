@@ -13,6 +13,7 @@ import com.scigraphrag.core.modules.paper.enums.PaperIngestionMethod;
 import com.scigraphrag.core.modules.paper.service.PaperImportReference;
 import com.scigraphrag.core.modules.paper.service.port.PaperSourcePort;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -178,5 +179,58 @@ class SemanticScholarPaperSourceAdapterTest {
                                         "graph", null, null, List.of())))
                 .isEmpty();
         assertThat(server.getAllServeEvents()).hasSize(1);
+    }
+
+    @Test
+    void limitsConcurrentSearchAndLookupAcrossEndpoints() {
+        server.stubFor(
+                get(urlPathMatching("/graph/v1/paper/search"))
+                        .atPriority(1)
+                        .willReturn(aResponse().withBody("{\"data\":[]}")));
+        server.stubFor(
+                get(urlPathMatching("/graph/v1/paper/.*")).willReturn(aResponse().withStatus(404)));
+        var search =
+                CompletableFuture.runAsync(
+                        () ->
+                                adapter.search(
+                                        new PaperSourcePort.PaperSearchQuery(
+                                                "graph", null, null, List.of())));
+        var lookup =
+                CompletableFuture.runAsync(
+                        () ->
+                                adapter.resolve(
+                                        new PaperImportReference(
+                                                PaperIngestionMethod.DOI, "10.1234/example")));
+        CompletableFuture.allOf(search, lookup).join();
+        var events = server.getAllServeEvents();
+        assertThat(events).hasSize(2);
+        assertThat(
+                        Math.abs(
+                                events.get(0).getRequest().getLoggedDate().getTime()
+                                        - events.get(1).getRequest().getLoggedDate().getTime()))
+                .isGreaterThanOrEqualTo(1000L);
+    }
+
+    @Test
+    void honorsRetryAfterOnRateLimit() {
+        server.stubFor(
+                get(urlPathMatching("/graph/v1/paper/search"))
+                        .inScenario("retry-after")
+                        .whenScenarioStateIs("Started")
+                        .willReturn(aResponse().withStatus(429).withHeader("Retry-After", "2"))
+                        .willSetStateTo("ready"));
+        server.stubFor(
+                get(urlPathMatching("/graph/v1/paper/search"))
+                        .inScenario("retry-after")
+                        .whenScenarioStateIs("ready")
+                        .willReturn(aResponse().withBody("{\"data\":[]}")));
+        adapter.search(new PaperSourcePort.PaperSearchQuery("graph", null, null, List.of()));
+        var events = server.getAllServeEvents();
+        assertThat(events).hasSize(2);
+        assertThat(
+                        Math.abs(
+                                events.get(0).getRequest().getLoggedDate().getTime()
+                                        - events.get(1).getRequest().getLoggedDate().getTime()))
+                .isGreaterThanOrEqualTo(1900L);
     }
 }

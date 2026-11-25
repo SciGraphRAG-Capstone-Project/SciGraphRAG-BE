@@ -41,6 +41,10 @@ class LocalOpenApiConfigurationTest {
                             OpenAPI openApi = context.getBean(OpenAPI.class);
                             assertThat(openApi.getInfo().getTitle())
                                     .isEqualTo("SciGraphRAG Core API");
+                            assertThat(openApi.getServers())
+                                    .singleElement()
+                                    .satisfies(
+                                            server -> assertThat(server.getUrl()).isEqualTo("/"));
                             assertThat(openApi.getComponents().getSecuritySchemes())
                                     .containsKey(LocalOpenApiConfiguration.BEARER_AUTH);
                             assertThat(

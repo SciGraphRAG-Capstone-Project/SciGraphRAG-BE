@@ -65,6 +65,7 @@ class OpenApiIT {
         assertThat(apiDocs.body())
                 .contains(
                         "SciGraphRAG Core API",
+                        "\"servers\":[{\"url\":\"/\"}]",
                         "bearerAuth",
                         "\"security\":[{\"bearerAuth\":[]}]",
                         "/api/v1/auth/login",

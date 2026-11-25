@@ -42,6 +42,7 @@ core:
     semantic-scholar:
       base-url: ${CORE_PAPER_SEMANTIC_SCHOLAR_BASE_URL:https://api.semanticscholar.org}
       api-key: ${CORE_PAPER_SEMANTIC_SCHOLAR_API_KEY:}
+      min-request-interval: ${CORE_PAPER_SEMANTIC_SCHOLAR_MIN_REQUEST_INTERVAL:1100ms}
     arxiv:
       base-url: ${CORE_PAPER_ARXIV_BASE_URL:https://arxiv.org}
     storage:

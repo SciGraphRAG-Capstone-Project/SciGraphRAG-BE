@@ -10,7 +10,8 @@ public class PaperProviderConfiguration {
     @Bean
     SemanticScholarPaperSourceAdapter semanticScholarPaperSourceAdapter(
             SemanticScholarProperties properties) {
-        return new SemanticScholarPaperSourceAdapter(properties.baseUrl(), properties.apiKey());
+        return new SemanticScholarPaperSourceAdapter(
+                properties.baseUrl(), properties.apiKey(), properties.minRequestInterval());
     }
 
     @Bean

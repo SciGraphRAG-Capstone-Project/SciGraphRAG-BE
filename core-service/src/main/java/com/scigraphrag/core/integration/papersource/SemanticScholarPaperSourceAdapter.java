@@ -12,6 +12,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -23,9 +25,20 @@ public class SemanticScholarPaperSourceAdapter implements PaperSourcePort {
     private final URI baseUri;
     private final String apiKey;
     private final HttpClient client;
+    private final long intervalNanos;
+    private final Object rateLock = new Object();
+    private long nextRequestNanos;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public SemanticScholarPaperSourceAdapter(String baseUrl, String apiKey) {
+        this(baseUrl, apiKey, Duration.ofMillis(1100));
+    }
+
+    public SemanticScholarPaperSourceAdapter(
+            String baseUrl, String apiKey, Duration minRequestInterval) {
+        if (minRequestInterval == null || minRequestInterval.compareTo(Duration.ofSeconds(1)) <= 0)
+            throw new IllegalArgumentException("Semantic Scholar interval must exceed one second");
+        this.intervalNanos = minRequestInterval.toNanos();
         this.baseUri = URI.create(baseUrl);
         if (baseUri.getHost() == null
                 || !("https".equals(baseUri.getScheme())
@@ -99,11 +112,13 @@ public class SemanticScholarPaperSourceAdapter implements PaperSourcePort {
         if (apiKey != null && !apiKey.isBlank()) request.header("x-api-key", apiKey);
         for (int attempt = 1; attempt <= 3; attempt++) {
             try {
+                awaitRequestSlot();
                 HttpResponse<java.io.InputStream> response =
                         client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
                 try (var body = response.body()) {
                     if (response.statusCode() == 404 && missingAllowed) return null;
                     if (response.statusCode() == 429 || response.statusCode() >= 500) {
+                        if (response.statusCode() == 429) honorRetryAfter(response);
                         if (attempt == 3)
                             throw new PaperSourceTransientException("Paper provider unavailable");
                     } else if (response.statusCode() != 200) {
@@ -123,14 +138,46 @@ public class SemanticScholarPaperSourceAdapter implements PaperSourcePort {
                 Thread.currentThread().interrupt();
                 throw new PaperSourceTransientException("Paper provider interrupted", failure);
             }
-            try {
-                Thread.sleep(100L * attempt);
-            } catch (InterruptedException failure) {
-                Thread.currentThread().interrupt();
-                throw new PaperSourceTransientException("Paper provider interrupted", failure);
-            }
         }
         throw new IllegalStateException("Paper provider retry exhausted");
+    }
+
+    private void awaitRequestSlot() throws InterruptedException {
+        synchronized (rateLock) {
+            long remaining;
+            while ((remaining = nextRequestNanos - System.nanoTime()) > 0) {
+                java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(rateLock, remaining);
+            }
+            nextRequestNanos = System.nanoTime() + intervalNanos;
+            rateLock.notifyAll();
+        }
+    }
+
+    private void honorRetryAfter(HttpResponse<?> response) {
+        String header = response.headers().firstValue("Retry-After").orElse(null);
+        if (header == null) return;
+        Duration delay;
+        try {
+            delay = Duration.ofSeconds(Long.parseLong(header.trim()));
+        } catch (NumberFormatException ignored) {
+            try {
+                delay =
+                        Duration.between(
+                                java.time.Instant.now(),
+                                ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME)
+                                        .toInstant());
+            } catch (RuntimeException invalidDate) {
+                return;
+            }
+        }
+        if (delay.isNegative() || delay.isZero()) return;
+        if (delay.compareTo(Duration.ofSeconds(30)) > 0)
+            throw new PaperSourceTransientException("Paper provider rate limited");
+        synchronized (rateLock) {
+            long requested = System.nanoTime() + delay.toNanos();
+            if (requested - nextRequestNanos > 0) nextRequestNanos = requested;
+            rateLock.notifyAll();
+        }
     }
 
     private static PaperSourceRecord readPaper(JsonNode node) {

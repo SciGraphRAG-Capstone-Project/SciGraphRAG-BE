@@ -12,6 +12,7 @@ class PaperProviderConfigurationTest {
                     .withPropertyValues(
                             "core.paper.semantic-scholar.base-url=https://api.semanticscholar.org",
                             "core.paper.semantic-scholar.api-key=",
+                            "core.paper.semantic-scholar.min-request-interval=1100ms",
                             "core.paper.arxiv.base-url=https://arxiv.org");
 
     @Test
@@ -30,6 +31,12 @@ class PaperProviderConfigurationTest {
         new ApplicationContextRunner()
                 .withUserConfiguration(PaperProviderConfiguration.class)
                 .withPropertyValues("core.paper.semantic-scholar.api-key=")
+                .run(application -> assertThat(application).hasFailed());
+    }
+
+    @Test
+    void rejectsProviderIntervalAtOrAboveQuota() {
+        context.withPropertyValues("core.paper.semantic-scholar.min-request-interval=1s")
                 .run(application -> assertThat(application).hasFailed());
     }
 }
