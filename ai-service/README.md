@@ -93,7 +93,9 @@ uv run scigraphrag-ai-worker
 The Worker validates all required `AI_*` settings at startup, declares the process/retry/DLQ/event
 topology, and then runs until interrupted. It never opens an HTTP listener. Commands are accepted
 only as versioned neutral JSON; PDFs cross the broker only as S3 object references with SHA-256,
-content type, and size.
+content type, and size. `AI_SOURCE_S3_BUCKET` is the read-only source bucket populated by Core,
+while `AI_ARTIFACT_S3_BUCKET` is the AI-owned destination for parse and chunk artifacts. Production
+credentials should grant only the corresponding source-read and artifact-write permissions.
 
 AI-201 uses retry delays of 10 seconds, 60 seconds, and 5 minutes before the domain DLQ. It writes
 Inbox, TaskExecution, and result Outbox state to Neo4j before acknowledging a command. Result

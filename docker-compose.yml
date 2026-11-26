@@ -228,7 +228,8 @@ services:
       AI_NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
       AI_NEO4J_DATABASE: neo4j
       AI_S3_ENDPOINT_URL: http://localstack:4566
-      AI_S3_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
+      AI_SOURCE_S3_BUCKET: ${S3_CORE_BUCKET:?Set S3_CORE_BUCKET in .env}
+      AI_ARTIFACT_S3_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test

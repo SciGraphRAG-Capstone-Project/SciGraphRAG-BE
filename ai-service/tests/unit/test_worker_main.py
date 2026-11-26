@@ -34,7 +34,8 @@ def test_worker_console_entrypoint_initializes_bootstrap(
     monkeypatch.setenv("AI_NEO4J_URI", "neo4j://localhost:7687")
     monkeypatch.setenv("AI_NEO4J_USERNAME", "neo4j")
     monkeypatch.setenv("AI_NEO4J_PASSWORD", "test-password")
-    monkeypatch.setenv("AI_S3_BUCKET", "test-bucket")
+    monkeypatch.setenv("AI_SOURCE_S3_BUCKET", "test-source-bucket")
+    monkeypatch.setenv("AI_ARTIFACT_S3_BUCKET", "test-artifact-bucket")
 
     worker_main.main()
 

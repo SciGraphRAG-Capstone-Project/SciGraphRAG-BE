@@ -2,24 +2,25 @@
 
 import asyncio
 import json
+import logging
 from hashlib import sha256
 from typing import Protocol, cast
 
 from aio_pika.abc import AbstractIncomingMessage
 from pydantic import ValidationError
 
-from scigraphrag.application.dto.processing_message import ProcessingCommand
+from scigraphrag.application.dto.processing_message import ProcessingCommand, ProcessingOutcome
 from scigraphrag.application.ports.outbound.artifact_store import ArtifactIntegrityError
 from scigraphrag.application.ports.outbound.execution_store import (
     ClaimResult,
     ExecutionStore,
     PayloadHashConflictError,
 )
-from scigraphrag.application.use_cases.process_paper import ProcessPaper
 from scigraphrag.infrastructure.rabbitmq.publisher import RetryPublisher
 from scigraphrag.pipeline.source.artifact import PdfParseError
 
 MAX_MESSAGE_BYTES = 256 * 1024
+LOGGER = logging.getLogger(__name__)
 _FORBIDDEN_NAMES = frozenset(
     {"authorization", "jwt", "password", "refreshtoken", "otp", "secret", "credential"}
 )
@@ -28,17 +29,22 @@ _FORBIDDEN_NAMES = frozenset(
 class IncomingMessage(Protocol):
     body: bytes
     headers: dict[str, object] | None
+    redelivered: bool
 
     async def ack(self, multiple: bool = False) -> None: ...
 
     async def reject(self, requeue: bool = False) -> None: ...
 
 
+class PaperProcessor(Protocol):
+    def execute(self, command: ProcessingCommand) -> ProcessingOutcome: ...
+
+
 class PaperProcessingConsumer:
     def __init__(
         self,
         execution_store: ExecutionStore,
-        use_case: ProcessPaper,
+        use_case: PaperProcessor,
         retry_publisher: RetryPublisher,
     ) -> None:
         self._execution_store = execution_store
@@ -49,18 +55,43 @@ class PaperProcessingConsumer:
         await self.consume(cast(IncomingMessage, message))
 
     async def consume(self, message: IncomingMessage) -> None:
+        command: ProcessingCommand | None = None
         try:
             command, payload_hash = decode_command(message.body)
-            claim = await asyncio.to_thread(self._execution_store.claim, command, payload_hash)
+            delivery_attempt = _delivery_attempt(message.headers)
+            claim = await asyncio.to_thread(
+                self._execution_store.claim,
+                command,
+                payload_hash,
+                redelivered=message.redelivered,
+                delivery_attempt=delivery_attempt,
+            )
         except (ValidationError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+            LOGGER.warning("Rejecting malformed paper-processing command")
             await message.reject(requeue=False)
             return
         except PayloadHashConflictError:
+            LOGGER.error(
+                "Rejecting conflicting paper-processing command message_id=%s correlation_id=%s",
+                command.messageId if command else None,
+                command.correlationId if command else None,
+            )
             await message.reject(requeue=False)
             return
 
         if claim is ClaimResult.COMPLETED:
             await message.ack()
+            return
+        if claim is ClaimResult.IN_PROGRESS:
+            LOGGER.info(
+                "Acknowledging duplicate in-progress command message_id=%s processing_run_id=%s",
+                command.messageId,
+                command.data.processingRunId,
+            )
+            await message.ack()
+            return
+        if claim is ClaimResult.DEAD_LETTER_PENDING:
+            await message.reject(requeue=False)
             return
 
         try:
@@ -76,19 +107,44 @@ class PaperProcessingConsumer:
             await message.ack()
             return
         except Exception:
-            await self._route_transient(message)
+            await self._route_transient(message, command)
             return
         await message.ack()
 
-    async def _route_transient(self, message: IncomingMessage) -> None:
+    async def _route_transient(self, message: IncomingMessage, command: ProcessingCommand) -> None:
         headers = dict(message.headers or {})
-        attempt_value = headers.get("x-scigraphrag-attempt", 0)
-        attempt = attempt_value if isinstance(attempt_value, int) else 0
+        attempt = _delivery_attempt(headers)
         if attempt < 3:
-            await self._retry_publisher.retry(message.body, headers, attempt + 1)
+            next_attempt = attempt + 1
+            await asyncio.to_thread(
+                self._execution_store.defer_retry,
+                command,
+                attempt=next_attempt,
+            )
+            await self._retry_publisher.retry(message.body, headers, next_attempt)
+            LOGGER.warning(
+                "Deferred transient paper-processing failure message_id=%s "
+                "processing_run_id=%s retry_attempt=%s",
+                command.messageId,
+                command.data.processingRunId,
+                next_attempt,
+            )
+            await message.ack()
         else:
-            await self._retry_publisher.dead_letter(message.body, headers)
-        await message.ack()
+            await asyncio.to_thread(self._execution_store.fail_after_retries, command)
+            LOGGER.error(
+                "Paper-processing retry schedule exhausted message_id=%s processing_run_id=%s",
+                command.messageId,
+                command.data.processingRunId,
+            )
+            await message.reject(requeue=False)
+
+
+def _delivery_attempt(headers: dict[str, object] | None) -> int:
+    value = (headers or {}).get("x-scigraphrag-attempt", 0)
+    if not isinstance(value, int) or isinstance(value, bool) or value not in range(0, 4):
+        raise ValueError("invalid retry attempt header")
+    return value
 
 
 def decode_command(body: bytes) -> tuple[ProcessingCommand, str]:

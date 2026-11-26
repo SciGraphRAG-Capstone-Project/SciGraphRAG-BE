@@ -3,12 +3,17 @@
 import json
 from datetime import UTC, datetime
 from hashlib import sha256
-from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from neo4j import Driver, GraphDatabase, ManagedTransaction
 
-from scigraphrag.application.dto.processing_message import ProcessingCommand, ProcessingOutcome
+from scigraphrag.application.dto.processing_message import (
+    ProcessingCommand,
+    ProcessingFailure,
+    ProcessingOutcome,
+    ProcessingResultEvent,
+    ResultMessageType,
+)
 from scigraphrag.application.ports.outbound.execution_store import (
     ClaimResult,
     PayloadHashConflictError,
@@ -44,19 +49,45 @@ class Neo4jExecutionStore:
             for statement in statements:
                 session.run(statement).consume()
 
-    def claim(self, command: ProcessingCommand, payload_sha256: str) -> ClaimResult:
+    def claim(
+        self,
+        command: ProcessingCommand,
+        payload_sha256: str,
+        *,
+        redelivered: bool = False,
+        delivery_attempt: int = 0,
+    ) -> ClaimResult:
         with self._driver.session(database=self._database) as session:
-            record = session.execute_write(self._claim, command, payload_sha256)
-        if record["payloadHash"] != payload_sha256 or record["commandHash"] != payload_sha256:
-            raise PayloadHashConflictError(
-                "messageId or processingRunId was reused with a different payload hash"
+            record = session.execute_write(
+                self._claim,
+                command,
+                payload_sha256,
+                redelivered,
+                delivery_attempt,
             )
-        return ClaimResult.COMPLETED if record["status"] == "COMPLETED" else ClaimResult.CLAIMED
+        prior_status = record["priorStatus"]
+        if (
+            prior_status == "NEW"
+            or (prior_status == "RETRYING" and record["retryAttempt"] == delivery_attempt)
+            or (prior_status == "RUNNING" and redelivered)
+        ):
+            return ClaimResult.CLAIMED
+        if prior_status in {"RUNNING", "RETRYING"}:
+            return ClaimResult.IN_PROGRESS
+        if prior_status == "DLQ_PENDING":
+            return ClaimResult.DEAD_LETTER_PENDING
+        if prior_status in {"COMPLETED", "FAILED"}:
+            return ClaimResult.COMPLETED
+        raise RuntimeError(f"Unsupported task execution status: {prior_status}")
 
     @staticmethod
     def _claim(
-        tx: ManagedTransaction, command: ProcessingCommand, payload_sha256: str
-    ) -> dict[str, str]:
+        tx: ManagedTransaction,
+        command: ProcessingCommand,
+        payload_sha256: str,
+        redelivered: bool,
+        delivery_attempt: int,
+    ) -> dict[str, object]:
         record = tx.run(
             """
             MERGE (i:IntegrationInbox {messageId: $messageId})
@@ -64,12 +95,23 @@ class Neo4jExecutionStore:
                           i.status = 'CLAIMED', i.receivedAt = datetime()
             MERGE (t:TaskExecution {processingRunId: $processingRunId})
             ON CREATE SET t.projectId = $projectId, t.jobId = $jobId,
-                          t.correlationId = $correlationId, t.status = 'RUNNING',
+                          t.correlationId = $correlationId, t.status = 'NEW',
                           t.commandHash = $payloadHash,
                           t.startedAt = datetime()
             MERGE (i)-[:EXECUTES]->(t)
+            WITH i, t, t.status AS priorStatus
+            FOREACH (_ IN CASE
+                WHEN priorStatus = 'NEW'
+                     OR (priorStatus = 'RETRYING'
+                         AND coalesce(t.retryAttempt, -1) = $deliveryAttempt)
+                     OR ($redelivered AND priorStatus = 'RUNNING')
+                THEN [1] ELSE [] END |
+                SET t.status = 'RUNNING', t.claimedAt = datetime(),
+                    t.attemptCount = coalesce(t.attemptCount, 0) + 1,
+                    i.status = 'CLAIMED'
+            )
             RETURN i.payloadHash AS payloadHash, t.commandHash AS commandHash,
-                   t.status AS status
+                   priorStatus AS priorStatus, coalesce(t.retryAttempt, -1) AS retryAttempt
             """,
             messageId=str(command.messageId),
             payloadHash=payload_sha256,
@@ -78,33 +120,61 @@ class Neo4jExecutionStore:
             projectId=str(command.data.projectId),
             jobId=str(command.data.jobId),
             correlationId=str(command.correlationId),
+            redelivered=redelivered,
+            deliveryAttempt=delivery_attempt,
         ).single(strict=True)
-        return {
+        result: dict[str, object] = {
             "payloadHash": record["payloadHash"],
             "commandHash": record["commandHash"],
-            "status": record["status"],
+            "priorStatus": record["priorStatus"],
+            "retryAttempt": record["retryAttempt"],
         }
+        if result["payloadHash"] != payload_sha256 or result["commandHash"] != payload_sha256:
+            raise PayloadHashConflictError(
+                "messageId or processingRunId was reused with a different payload hash"
+            )
+        return result
+
+    def defer_retry(self, command: ProcessingCommand, *, attempt: int) -> None:
+        with self._driver.session(database=self._database) as session:
+            changed = session.run(
+                """
+                MATCH (i:IntegrationInbox {messageId: $messageId})-[:EXECUTES]->
+                      (t:TaskExecution {processingRunId: $processingRunId, status: 'RUNNING'})
+                SET i.status = 'RETRYING', t.status = 'RETRYING',
+                    t.retryAttempt = $attempt, t.retryScheduledAt = datetime()
+                RETURN count(t) AS changed
+                """,
+                messageId=str(command.messageId),
+                processingRunId=str(command.data.processingRunId),
+                attempt=attempt,
+            ).single(strict=True)["changed"]
+        if changed != 1:
+            raise RuntimeError("running task execution could not be deferred for retry")
 
     def complete(self, command: ProcessingCommand, outcome: ProcessingOutcome) -> None:
         event_id = uuid5(NAMESPACE_URL, f"{command.messageId}:PAPER_PROCESSED")
-        event = self._event(command, event_id, "PAPER_PROCESSED", outcome.model_dump(mode="json"))
+        event = self._event(command, event_id, ResultMessageType.PAPER_PROCESSED, outcome)
         with self._driver.session(database=self._database) as session:
             session.execute_write(self._finish, command, event_id, event, "COMPLETED", None)
 
     def fail_permanently(self, command: ProcessingCommand, *, code: str, detail: str) -> None:
         event_id = uuid5(NAMESPACE_URL, f"{command.messageId}:OPERATION_FAILED")
-        data = {
-            "projectId": str(command.data.projectId),
-            "jobId": str(command.data.jobId),
-            "paperId": str(command.data.paperId),
-            "processingRunId": str(command.data.processingRunId),
-            "code": code,
-            "detail": detail,
-            "retryable": False,
-        }
-        event = self._event(command, event_id, "OPERATION_FAILED", data)
+        event = self._failure_event(command, event_id, code=code, detail=detail)
         with self._driver.session(database=self._database) as session:
             session.execute_write(self._finish, command, event_id, event, "FAILED", code)
+
+    def fail_after_retries(self, command: ProcessingCommand) -> None:
+        event_id = uuid5(NAMESPACE_URL, f"{command.messageId}:OPERATION_FAILED")
+        code = "RETRY_EXHAUSTED"
+        event = self._failure_event(
+            command,
+            event_id,
+            code=code,
+            detail="Paper processing exhausted the approved retry schedule",
+        )
+        with self._driver.session(database=self._database) as session:
+            session.execute_write(self._finish, command, event_id, event, "DLQ_PENDING", code)
 
     @staticmethod
     def _finish(
@@ -171,18 +241,43 @@ class Neo4jExecutionStore:
     def _event(
         command: ProcessingCommand,
         event_id: UUID,
-        message_type: str,
-        data: dict[str, Any],
+        message_type: ResultMessageType,
+        data: ProcessingOutcome | ProcessingFailure,
     ) -> dict[str, object]:
-        return {
-            "messageId": str(event_id),
-            "messageType": message_type,
-            "schemaVersion": 1,
-            "occurredAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "producer": "ai-worker",
-            "correlationId": str(command.correlationId),
-            "causationId": str(command.messageId),
-            "aggregateId": str(command.aggregateId),
-            "idempotencyKey": f"{command.idempotencyKey}:{message_type}",
-            "data": data,
-        }
+        return ProcessingResultEvent(
+            messageId=event_id,
+            messageType=message_type,
+            schemaVersion=1,
+            occurredAt=datetime.now(UTC),
+            producer="ai-worker",
+            correlationId=command.correlationId,
+            causationId=command.messageId,
+            aggregateId=command.aggregateId,
+            idempotencyKey=f"{command.idempotencyKey}:{message_type.value}",
+            data=data,
+        ).model_dump(mode="json")
+
+    @classmethod
+    def _failure_event(
+        cls,
+        command: ProcessingCommand,
+        event_id: UUID,
+        *,
+        code: str,
+        detail: str,
+    ) -> dict[str, object]:
+        return cls._event(
+            command,
+            event_id,
+            ResultMessageType.OPERATION_FAILED,
+            ProcessingFailure(
+                projectId=command.data.projectId,
+                jobId=command.data.jobId,
+                paperId=command.data.paperId,
+                sourceId=command.data.sourceId,
+                processingRunId=command.data.processingRunId,
+                code=code,
+                detail=detail,
+                retryable=False,
+            ),
+        )
