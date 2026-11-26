@@ -16,6 +16,11 @@ class MessageType(StrEnum):
     REPROCESS_PAPER = "REPROCESS_PAPER"
 
 
+class ResultMessageType(StrEnum):
+    PAPER_PROCESSED = "PAPER_PROCESSED"
+    OPERATION_FAILED = "OPERATION_FAILED"
+
+
 class ObjectReference(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -53,6 +58,17 @@ class ProcessPaperData(BaseModel):
     parseLimits: ParseLimitsDto
     chunking: ChunkingDto
     previousProcessingRunId: UUID | None = None
+
+    @model_validator(mode="after")
+    def validate_source_object_scope(self) -> "ProcessPaperData":
+        prefix = f"projects/{self.projectId}/papers/{self.paperId}/sources/{self.sourceId}/"
+        key = self.sourceObject.key
+        if not key.startswith(prefix):
+            raise ValueError("sourceObject.key must match project, paper, and source lineage")
+        filename = key[len(prefix) :]
+        if not filename or "/" in filename or filename in {".", ".."}:
+            raise ValueError("sourceObject.key must identify one source object")
+        return self
 
 
 class ProcessingCommand(BaseModel):
@@ -94,3 +110,44 @@ class ProcessingOutcome(BaseModel):
     chunkArtifactSha256: Sha256
     conversionStatus: str
     issueCodes: tuple[str, ...]
+
+
+class ProcessingFailure(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    projectId: UUID
+    jobId: UUID
+    paperId: UUID
+    sourceId: UUID
+    processingRunId: UUID
+    code: Annotated[str, StringConstraints(min_length=1, max_length=120)]
+    detail: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    retryable: Literal[False]
+
+
+class ProcessingResultEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    messageId: UUID
+    messageType: ResultMessageType
+    schemaVersion: Literal[1]
+    occurredAt: datetime
+    producer: Literal["ai-worker"]
+    correlationId: UUID
+    causationId: UUID
+    aggregateId: UUID
+    idempotencyKey: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    data: ProcessingOutcome | ProcessingFailure
+
+    @model_validator(mode="after")
+    def validate_lineage(self) -> "ProcessingResultEvent":
+        if self.aggregateId != self.data.processingRunId:
+            raise ValueError("aggregateId must equal data.processingRunId")
+        expected = (
+            ResultMessageType.PAPER_PROCESSED
+            if isinstance(self.data, ProcessingOutcome)
+            else ResultMessageType.OPERATION_FAILED
+        )
+        if self.messageType is not expected:
+            raise ValueError("messageType does not match result data")
+        return self

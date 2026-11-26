@@ -4,22 +4,28 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from scigraphrag.application.dto.processing_message import ProcessingCommand, ProcessingOutcome
-from scigraphrag.application.ports.outbound.artifact_store import ArtifactStore
+from scigraphrag.application.ports.outbound.artifact_store import ArtifactStore, SourceObjectStore
 from scigraphrag.application.ports.outbound.document_parser import DocumentParser
 from scigraphrag.pipeline.chunking.artifact import ChunkingConfig, build_chunk_artifact
 from scigraphrag.pipeline.source.artifact import ParseLimits, ParseLineage, PdfParseRequest
 
 
 class ProcessPaper:
-    def __init__(self, parser: DocumentParser, artifacts: ArtifactStore) -> None:
+    def __init__(
+        self,
+        parser: DocumentParser,
+        sources: SourceObjectStore,
+        artifacts: ArtifactStore,
+    ) -> None:
         self._parser = parser
+        self._sources = sources
         self._artifacts = artifacts
 
     def execute(self, command: ProcessingCommand) -> ProcessingOutcome:
         data = command.data
         with TemporaryDirectory(prefix="scigraphrag-") as directory:
             source_path = Path(directory) / "source.pdf"
-            self._artifacts.download_verified(data.sourceObject, source_path)
+            self._sources.download_verified(data.sourceObject, source_path)
             parsed = self._parser.parse(
                 PdfParseRequest(
                     source_path=source_path,

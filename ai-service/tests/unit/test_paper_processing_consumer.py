@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -12,9 +13,16 @@ FIXTURE = Path(__file__).parents[1] / "contract" / "fixtures" / "process-paper-v
 
 
 class FakeMessage:
-    def __init__(self, body: bytes = FIXTURE.read_bytes(), attempt: int = 0) -> None:
+    def __init__(
+        self,
+        body: bytes = FIXTURE.read_bytes(),
+        attempt: int = 0,
+        *,
+        redelivered: bool = False,
+    ) -> None:
         self.body = body
-        self.headers: dict[str, object] = {"x-scigraphrag-attempt": attempt}
+        self.headers: dict[str, object] | None = {"x-scigraphrag-attempt": attempt}
+        self.redelivered = redelivered
         self.acked = False
         self.rejected = False
 
@@ -30,15 +38,36 @@ class FakeStore:
         self.claim_result = claim
         self.completed = 0
         self.failed = 0
+        self.retry_attempts: list[int] = []
+        self.retry_exhausted = 0
 
-    def claim(self, command: object, payload_sha256: str) -> ClaimResult:
+    def claim(
+        self,
+        command: object,
+        payload_sha256: str,
+        *,
+        redelivered: bool = False,
+        delivery_attempt: int = 0,
+    ) -> ClaimResult:
         return self.claim_result
+
+    def defer_retry(self, command: object, *, attempt: int) -> None:
+        self.retry_attempts.append(attempt)
 
     def complete(self, command: object, outcome: object) -> None:
         self.completed += 1
 
     def fail_permanently(self, command: object, *, code: str, detail: str) -> None:
         self.failed += 1
+
+    def fail_after_retries(self, command: object) -> None:
+        self.retry_exhausted += 1
+
+    def pending_events(self, limit: int) -> tuple[dict[str, object], ...]:
+        return ()
+
+    def mark_event_published(self, event_id: UUID) -> None:
+        return None
 
 
 class FakeUseCase:
@@ -57,13 +86,9 @@ class FakeUseCase:
 class FakeRetryPublisher:
     def __init__(self) -> None:
         self.retries: list[int] = []
-        self.dead_letters = 0
 
     async def retry(self, body: bytes, headers: dict[str, object], attempt: int) -> None:
         self.retries.append(attempt)
-
-    async def dead_letter(self, body: bytes, headers: dict[str, object]) -> None:
-        self.dead_letters += 1
 
 
 @pytest.mark.unit
@@ -72,7 +97,7 @@ async def test_commits_before_ack() -> None:
     message = FakeMessage()
     store = FakeStore()
     use_case = FakeUseCase()
-    consumer = PaperProcessingConsumer(store, use_case, FakeRetryPublisher())  # type: ignore[arg-type]
+    consumer = PaperProcessingConsumer(store, use_case, FakeRetryPublisher())
 
     await consumer.consume(message)
 
@@ -86,7 +111,7 @@ async def test_commits_before_ack() -> None:
 async def test_redelivery_of_completed_message_is_noop() -> None:
     message = FakeMessage()
     use_case = FakeUseCase()
-    consumer = PaperProcessingConsumer(  # type: ignore[arg-type]
+    consumer = PaperProcessingConsumer(
         FakeStore(ClaimResult.COMPLETED), use_case, FakeRetryPublisher()
     )
 
@@ -98,11 +123,53 @@ async def test_redelivery_of_completed_message_is_noop() -> None:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_duplicate_in_progress_message_is_acknowledged_without_execution() -> None:
+    message = FakeMessage()
+    use_case = FakeUseCase()
+    consumer = PaperProcessingConsumer(
+        FakeStore(ClaimResult.IN_PROGRESS), use_case, FakeRetryPublisher()
+    )
+
+    await consumer.consume(message)
+
+    assert use_case.calls == 0
+    assert message.acked
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_pending_dead_letter_is_rejected_to_queue_dlx() -> None:
+    message = FakeMessage(attempt=3, redelivered=True)
+    use_case = FakeUseCase()
+    consumer = PaperProcessingConsumer(
+        FakeStore(ClaimResult.DEAD_LETTER_PENDING), use_case, FakeRetryPublisher()
+    )
+
+    await consumer.consume(message)
+
+    assert use_case.calls == 0
+    assert message.rejected
+    assert not message.acked
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_rejects_invalid_retry_attempt_header() -> None:
+    message = FakeMessage()
+    message.headers = {"x-scigraphrag-attempt": 4}
+    consumer = PaperProcessingConsumer(FakeStore(), FakeUseCase(), FakeRetryPublisher())
+
+    await consumer.consume(message)
+
+    assert message.rejected
+    assert not message.acked
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_malformed_message_routes_to_queue_dlx() -> None:
     message = FakeMessage(json.dumps({"schemaVersion": 1}).encode())
-    consumer = PaperProcessingConsumer(  # type: ignore[arg-type]
-        FakeStore(), FakeUseCase(), FakeRetryPublisher()
-    )
+    consumer = PaperProcessingConsumer(FakeStore(), FakeUseCase(), FakeRetryPublisher())
 
     await consumer.consume(message)
 
@@ -115,7 +182,7 @@ async def test_malformed_message_routes_to_queue_dlx() -> None:
 async def test_permanent_parser_failure_emits_failure_and_acknowledges() -> None:
     message = FakeMessage()
     store = FakeStore()
-    consumer = PaperProcessingConsumer(  # type: ignore[arg-type]
+    consumer = PaperProcessingConsumer(
         store, FakeUseCase(error=PdfParseError("invalid source")), FakeRetryPublisher()
     )
 
@@ -131,13 +198,15 @@ async def test_permanent_parser_failure_emits_failure_and_acknowledges() -> None
 async def test_transient_failure_uses_bounded_retry(attempt: int, expected_retry: int) -> None:
     message = FakeMessage(attempt=attempt)
     publisher = FakeRetryPublisher()
-    consumer = PaperProcessingConsumer(  # type: ignore[arg-type]
-        FakeStore(), FakeUseCase(error=RuntimeError("temporary")), publisher
+    store = FakeStore()
+    consumer = PaperProcessingConsumer(
+        store, FakeUseCase(error=RuntimeError("temporary")), publisher
     )
 
     await consumer.consume(message)
 
     assert publisher.retries == [expected_retry]
+    assert store.retry_attempts == [expected_retry]
     assert message.acked
 
 
@@ -146,11 +215,13 @@ async def test_transient_failure_uses_bounded_retry(attempt: int, expected_retry
 async def test_fourth_failure_routes_to_dlq() -> None:
     message = FakeMessage(attempt=3)
     publisher = FakeRetryPublisher()
-    consumer = PaperProcessingConsumer(  # type: ignore[arg-type]
-        FakeStore(), FakeUseCase(error=RuntimeError("still unavailable")), publisher
+    store = FakeStore()
+    consumer = PaperProcessingConsumer(
+        store, FakeUseCase(error=RuntimeError("still unavailable")), publisher
     )
 
     await consumer.consume(message)
 
-    assert publisher.dead_letters == 1
-    assert message.acked
+    assert store.retry_exhausted == 1
+    assert message.rejected
+    assert not message.acked

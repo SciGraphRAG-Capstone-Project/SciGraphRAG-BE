@@ -1,0 +1,35 @@
+{
+  "messageId": "20000000-0000-0000-0000-000000000008",
+  "messageType": "PAPER_PROCESSED",
+  "schemaVersion": 1,
+  "occurredAt": "2026-11-20T00:01:00Z",
+  "producer": "ai-worker",
+  "correlationId": "20000000-0000-0000-0000-000000000002",
+  "causationId": "20000000-0000-0000-0000-000000000001",
+  "aggregateId": "20000000-0000-0000-0000-000000000007",
+  "idempotencyKey": "process:20000000-0000-0000-0000-000000000007:PAPER_PROCESSED",
+  "data": {
+    "projectId": "20000000-0000-0000-0000-000000000003",
+    "jobId": "20000000-0000-0000-0000-000000000004",
+    "paperId": "20000000-0000-0000-0000-000000000005",
+    "sourceId": "20000000-0000-0000-0000-000000000006",
+    "processingRunId": "20000000-0000-0000-0000-000000000007",
+    "parseArtifact": {
+      "key": "projects/20000000-0000-0000-0000-000000000003/papers/20000000-0000-0000-0000-000000000005/processing/20000000-0000-0000-0000-000000000007/parse-artifact.json",
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "contentType": "application/json",
+      "sizeBytes": 100
+    },
+    "chunkArtifact": {
+      "key": "projects/20000000-0000-0000-0000-000000000003/papers/20000000-0000-0000-0000-000000000005/processing/20000000-0000-0000-0000-000000000007/chunk-artifact.json",
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "contentType": "application/json",
+      "sizeBytes": 200
+    },
+    "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "parseArtifactSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "chunkArtifactSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "conversionStatus": "success",
+    "issueCodes": []
+  }
+}

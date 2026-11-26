@@ -24,8 +24,8 @@ class FakeS3:
 
 def _store(client: FakeS3) -> S3ArtifactStore:
     store = object.__new__(S3ArtifactStore)
-    store._bucket = "test"  # type: ignore[attr-defined]
-    store._client = client  # type: ignore[attr-defined]
+    store._bucket = "test"
+    store._client = client
     return store
 
 

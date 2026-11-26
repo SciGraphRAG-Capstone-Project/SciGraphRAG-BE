@@ -1,0 +1,21 @@
+{
+  "messageId": "20000000-0000-0000-0000-000000000009",
+  "messageType": "OPERATION_FAILED",
+  "schemaVersion": 1,
+  "occurredAt": "2026-11-20T00:01:00Z",
+  "producer": "ai-worker",
+  "correlationId": "20000000-0000-0000-0000-000000000002",
+  "causationId": "20000000-0000-0000-0000-000000000001",
+  "aggregateId": "20000000-0000-0000-0000-000000000007",
+  "idempotencyKey": "process:20000000-0000-0000-0000-000000000007:OPERATION_FAILED",
+  "data": {
+    "projectId": "20000000-0000-0000-0000-000000000003",
+    "jobId": "20000000-0000-0000-0000-000000000004",
+    "paperId": "20000000-0000-0000-0000-000000000005",
+    "sourceId": "20000000-0000-0000-0000-000000000006",
+    "processingRunId": "20000000-0000-0000-0000-000000000007",
+    "code": "RETRY_EXHAUSTED",
+    "detail": "Paper processing exhausted the approved retry schedule",
+    "retryable": false
+  }
+}
