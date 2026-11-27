@@ -4,7 +4,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from scigraphrag.infrastructure.rabbitmq.publisher import OutboxPublisher
-from scigraphrag.infrastructure.rabbitmq.topology import EVENT_PROCESSED_ROUTING_KEY
+from scigraphrag.infrastructure.rabbitmq.topology import (
+    EVENT_GRAPH_BUILT_ROUTING_KEY,
+    EVENT_PROCESSED_ROUTING_KEY,
+)
 
 
 class FakeStore:
@@ -70,3 +73,25 @@ async def test_rejects_unknown_outbox_event_without_marking_it_published() -> No
         await publisher.publish_pending()
 
     assert store.published == []
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_routes_graph_built_event_to_core_event_contract() -> None:
+    event_id = uuid4()
+    store = FakeStore(
+        (
+            {
+                "eventId": event_id,
+                "messageType": "GRAPH_BUILT",
+                "payload": {"messageType": "GRAPH_BUILT"},
+            },
+        )
+    )
+    exchange = FakeExchange()
+
+    published = await OutboxPublisher(cast(Any, store), cast(Any, exchange)).publish_pending()
+
+    assert published == 1
+    assert store.published == [event_id]
+    assert exchange.messages == [(b'{"messageType":"GRAPH_BUILT"}', EVENT_GRAPH_BUILT_ROUTING_KEY)]

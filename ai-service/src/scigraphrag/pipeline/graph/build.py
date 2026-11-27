@@ -1,0 +1,420 @@
+"""Research-v1 graph extraction and Triple Context embedding assembly."""
+
+import json
+import unicodedata
+from dataclasses import dataclass
+from hashlib import sha256
+from typing import Any, cast
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from scigraphrag.application.dto.graph_build_message import (
+    BuildPaperInput,
+    GraphBuildManifest,
+)
+from scigraphrag.application.ports.outbound.model_provider import (
+    ChatMessage,
+    EmbeddingProvider,
+    LlmProvider,
+    StructuredGenerationRequest,
+)
+from scigraphrag.pipeline.source.artifact import JsonObject
+
+
+@dataclass(frozen=True, slots=True)
+class GraphEntity:
+    entity_id: UUID
+    canonical_name: str
+    entity_type: str
+    aliases: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GraphEvidence:
+    evidence_id: UUID
+    paper_id: UUID
+    processing_version_id: UUID
+    chunk_id: str
+    text: str
+    checksum: str
+    page: int | None
+    section: str | None
+    start_offset: int
+    end_offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class GraphClaim:
+    claim_id: UUID
+    subject_entity_id: UUID
+    object_entity_id: UUID
+    predicate: str
+    polarity: str
+    modality: str
+    qualifiers: JsonObject
+    context: str
+    quality: float
+    status: str
+    valid: bool
+    active: bool
+    evidence_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class TripleEmbedding:
+    embedding_id: UUID
+    claim_id: UUID
+    input_hash: str
+    text: str
+    vector: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BuildGraphPackage:
+    project_id: UUID
+    build_id: UUID
+    manifest_hash: str
+    pipeline_config_id: str
+    entities: tuple[GraphEntity, ...]
+    evidence: tuple[GraphEvidence, ...]
+    claims: tuple[GraphClaim, ...]
+    embeddings: tuple[TripleEmbedding, ...]
+    model_pins: dict[str, str]
+
+
+class GraphExtractor:
+    def __init__(
+        self,
+        llm: LlmProvider,
+        embeddings: EmbeddingProvider,
+        *,
+        llm_max_output_tokens: int,
+    ) -> None:
+        self._llm = llm
+        self._embeddings = embeddings
+        self._llm_max_output_tokens = llm_max_output_tokens
+
+    def build(
+        self,
+        manifest: GraphBuildManifest,
+        manifest_hash: str,
+        chunk_artifacts: tuple[JsonObject, ...],
+    ) -> BuildGraphPackage:
+        if len(chunk_artifacts) != len(manifest.papers):
+            raise ValueError("one verified chunk artifact is required per manifest Paper")
+        entities: dict[tuple[str, str], GraphEntity] = {}
+        evidence_by_id: dict[UUID, GraphEvidence] = {}
+        claims: list[GraphClaim] = []
+        triple_texts: list[str] = []
+        triple_claims: list[UUID] = []
+        for paper, artifact in zip(manifest.papers, chunk_artifacts, strict=True):
+            self._validate_artifact(manifest, paper, artifact)
+            for chunk in _chunks(artifact):
+                extracted = self._extract_chunk(chunk)
+                local_entities: dict[str, GraphEntity] = {}
+                for item in _object_list(extracted, "entities"):
+                    local_id = _required_text(item, "localId")
+                    name = _required_text(item, "name")
+                    entity_type = _required_text(item, "type")
+                    key = (_normalize(name), _normalize(entity_type))
+                    entity = entities.get(key)
+                    if entity is None:
+                        entity = GraphEntity(
+                            entity_id=uuid5(
+                                NAMESPACE_URL,
+                                f"{manifest.projectId}:{manifest.buildId}:entity:{key[0]}:{key[1]}",
+                            ),
+                            canonical_name=name.strip(),
+                            entity_type=entity_type.strip(),
+                            aliases=tuple(sorted(set(_string_list(item.get("aliases", []))))),
+                        )
+                        entities[key] = entity
+                    local_entities[local_id] = entity
+                for item in _object_list(extracted, "claims"):
+                    claim, evidence, triple = self._claim(
+                        manifest, paper, chunk, item, local_entities
+                    )
+                    if evidence.evidence_id in evidence_by_id:
+                        raise ValueError("duplicate deterministic Evidence identity")
+                    evidence_by_id[evidence.evidence_id] = evidence
+                    claims.append(claim)
+                    if claim.status == "ACCEPTED" and claim.valid and claim.active:
+                        triple_claims.append(claim.claim_id)
+                        triple_texts.append(triple)
+        vector_result = self._embeddings.embed(tuple(triple_texts)) if triple_texts else None
+        embeddings = tuple(
+            TripleEmbedding(
+                embedding_id=uuid5(NAMESPACE_URL, f"triple-context:{claim_id}"),
+                claim_id=claim_id,
+                input_hash=sha256(text.encode()).hexdigest(),
+                text=text,
+                vector=vector,
+            )
+            for claim_id, text, vector in zip(
+                triple_claims,
+                triple_texts,
+                vector_result.vectors if vector_result else (),
+                strict=True,
+            )
+        )
+        if len(embeddings) != len(triple_claims):
+            raise ValueError("eligible Claim vector completeness gate failed")
+        return BuildGraphPackage(
+            project_id=manifest.projectId,
+            build_id=manifest.buildId,
+            manifest_hash=manifest_hash,
+            pipeline_config_id=manifest.pipelineConfigId,
+            entities=tuple(sorted(entities.values(), key=lambda item: str(item.entity_id))),
+            evidence=tuple(sorted(evidence_by_id.values(), key=lambda item: str(item.evidence_id))),
+            claims=tuple(sorted(claims, key=lambda item: str(item.claim_id))),
+            embeddings=embeddings,
+            model_pins=dict(manifest.scientificConfig),
+        )
+
+    def _extract_chunk(self, chunk: JsonObject) -> JsonObject:
+        text = _required_text(chunk, "text")
+        return self._llm.generate_structured(
+            StructuredGenerationRequest(
+                messages=(
+                    ChatMessage(
+                        role="system",
+                        content=(
+                            "Extract only explicit scientific entities and source-grounded binary "
+                            "claims. Evidence quotes must be exact substrings. Do not infer "
+                            "transitive relations. Use NEEDS_REVIEW when polarity, attribution, "
+                            "or endpoints are "
+                            "ambiguous. Judge every claim with G/A/E/C values in [0,1]."
+                        ),
+                    ),
+                    ChatMessage(role="user", content=text),
+                ),
+                json_schema=_extraction_schema(),
+                max_output_tokens=self._llm_max_output_tokens,
+            )
+        ).value
+
+    def _claim(
+        self,
+        manifest: GraphBuildManifest,
+        paper: BuildPaperInput,
+        chunk: JsonObject,
+        item: JsonObject,
+        local_entities: dict[str, GraphEntity],
+    ) -> tuple[GraphClaim, GraphEvidence, str]:
+        local_id = _required_text(item, "localId")
+        subject = local_entities.get(_required_text(item, "subjectLocalId"))
+        object_ = local_entities.get(_required_text(item, "objectLocalId"))
+        if subject is None or object_ is None or subject.entity_id == object_.entity_id:
+            raise ValueError("Claim endpoints must resolve to distinct extracted entities")
+        predicate = _required_text(item, "predicate")
+        quote = _required_text(item, "evidenceQuote")
+        chunk_text = _required_text(chunk, "text")
+        relative = chunk_text.find(quote)
+        if relative < 0:
+            raise ValueError("Claim evidence quote is not an exact chunk substring")
+        scores = item.get("judge")
+        if not isinstance(scores, dict):
+            raise ValueError("Claim judge output is required")
+        values = tuple(
+            _score(scores, field) for field in ("grammar", "attribution", "evidence", "context")
+        )
+        quality = 0.15 * values[0] + 0.25 * values[1] + 0.35 * values[2] + 0.25 * values[3]
+        status = item.get("status")
+        if status not in {"ACCEPTED", "NEEDS_REVIEW"}:
+            raise ValueError("Claim status must be ACCEPTED or NEEDS_REVIEW")
+        chunk_id = _required_text(chunk, "chunkId")
+        claim_id = uuid5(
+            NAMESPACE_URL,
+            f"{manifest.buildId}:{paper.paperId}:{chunk_id}:claim:{local_id}:"
+            f"{subject.entity_id}:{object_.entity_id}",
+        )
+        evidence_id = uuid5(NAMESPACE_URL, f"{claim_id}:evidence:{relative}:{quote}")
+        start = _required_int(chunk, "startOffset") + relative
+        pages = chunk.get("pageNumbers", [])
+        page = pages[0] if isinstance(pages, list) and pages and isinstance(pages[0], int) else None
+        sections = chunk.get("sectionPath", [])
+        section = (
+            sections[-1]
+            if isinstance(sections, list) and sections and isinstance(sections[-1], str)
+            else None
+        )
+        evidence = GraphEvidence(
+            evidence_id=evidence_id,
+            paper_id=paper.paperId,
+            processing_version_id=paper.processing.runId,
+            chunk_id=chunk_id,
+            text=quote,
+            checksum=sha256(quote.encode()).hexdigest(),
+            page=page,
+            section=section,
+            start_offset=start,
+            end_offset=start + len(quote),
+        )
+        qualifiers = item.get("qualifiers", {})
+        if not isinstance(qualifiers, dict):
+            raise ValueError("Claim qualifiers must be an object")
+        claim = GraphClaim(
+            claim_id=claim_id,
+            subject_entity_id=subject.entity_id,
+            object_entity_id=object_.entity_id,
+            predicate=predicate,
+            polarity=_required_text(item, "polarity"),
+            modality=_required_text(item, "modality"),
+            qualifiers=qualifiers,
+            context=str(item.get("context", "")).strip(),
+            quality=quality,
+            status=str(status),
+            valid=True,
+            active=status == "ACCEPTED",
+            evidence_id=evidence_id,
+        )
+        triple = json.dumps(
+            {
+                "subject": {"name": subject.canonical_name, "type": subject.entity_type},
+                "predicate": predicate,
+                "object": {"name": object_.canonical_name, "type": object_.entity_type},
+                "polarity": claim.polarity,
+                "modality": claim.modality,
+                "qualifiers": qualifiers,
+                "context": claim.context,
+                "evidence": quote,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        return claim, evidence, triple
+
+    @staticmethod
+    def _validate_artifact(
+        manifest: GraphBuildManifest, paper: BuildPaperInput, artifact: JsonObject
+    ) -> None:
+        if artifact.get("artifactSha256") != paper.processing.chunkSha256:
+            raise ValueError("chunk artifact self-hash differs from manifest")
+        lineage = artifact.get("lineage")
+        if not isinstance(lineage, dict):
+            raise ValueError("chunk artifact lineage is missing")
+        expected = {
+            "projectId": str(manifest.projectId),
+            "paperId": str(paper.paperId),
+            "sourceId": str(paper.sourceId),
+            "processingRunId": str(paper.processing.runId),
+        }
+        if any(str(lineage.get(field)) != value for field, value in expected.items()):
+            raise ValueError("chunk artifact lineage differs from build manifest")
+
+
+def _chunks(artifact: JsonObject) -> tuple[JsonObject, ...]:
+    chunks = artifact.get("chunks")
+    if not isinstance(chunks, list):
+        raise ValueError("chunk artifact chunks must be an array")
+    return tuple(item for item in chunks if isinstance(item, dict))
+
+
+def _object_list(value: JsonObject, field: str) -> tuple[JsonObject, ...]:
+    items = value.get(field)
+    if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+        raise ValueError(f"model output {field} must be an object array")
+    return tuple(cast(JsonObject, item) for item in items)
+
+
+def _required_text(value: JsonObject, field: str) -> str:
+    item = value.get(field)
+    if not isinstance(item, str) or not item.strip():
+        raise ValueError(f"{field} must be non-blank text")
+    return item
+
+
+def _required_int(value: JsonObject, field: str) -> int:
+    item = value.get(field)
+    if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+        raise ValueError(f"{field} must be a non-negative integer")
+    return item
+
+
+def _string_list(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise ValueError("aliases must be a string array")
+    return tuple(item.strip() for item in value if item.strip())
+
+
+def _score(value: dict[str, Any], field: str) -> float:
+    item = value.get(field)
+    if isinstance(item, bool) or not isinstance(item, int | float) or not 0 <= item <= 1:
+        raise ValueError(f"judge {field} must be within [0,1]")
+    return float(item)
+
+
+def _normalize(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+def _extraction_schema() -> JsonObject:
+    return {
+        "name": "scientific_graph_extraction",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "entities": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "localId": {"type": "string"},
+                            "name": {"type": "string"},
+                            "type": {"type": "string"},
+                            "aliases": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["localId", "name", "type", "aliases"],
+                        "additionalProperties": False,
+                    },
+                },
+                "claims": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "localId": {"type": "string"},
+                            "subjectLocalId": {"type": "string"},
+                            "predicate": {"type": "string"},
+                            "objectLocalId": {"type": "string"},
+                            "evidenceQuote": {"type": "string"},
+                            "polarity": {"type": "string"},
+                            "modality": {"type": "string"},
+                            "context": {"type": "string"},
+                            "qualifiers": {"type": "object"},
+                            "status": {
+                                "type": "string",
+                                "enum": ["ACCEPTED", "NEEDS_REVIEW"],
+                            },
+                            "judge": {
+                                "type": "object",
+                                "properties": {
+                                    key: {"type": "number", "minimum": 0, "maximum": 1}
+                                    for key in ("grammar", "attribution", "evidence", "context")
+                                },
+                                "required": ["grammar", "attribution", "evidence", "context"],
+                                "additionalProperties": False,
+                            },
+                        },
+                        "required": [
+                            "localId",
+                            "subjectLocalId",
+                            "predicate",
+                            "objectLocalId",
+                            "evidenceQuote",
+                            "polarity",
+                            "modality",
+                            "context",
+                            "qualifiers",
+                            "status",
+                            "judge",
+                        ],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["entities", "claims"],
+            "additionalProperties": False,
+        },
+    }

@@ -11,7 +11,9 @@ from aio_pika.abc import AbstractExchange
 from scigraphrag.application.ports.outbound.execution_store import ExecutionStore
 from scigraphrag.infrastructure.rabbitmq.topology import (
     EVENT_FAILED_ROUTING_KEY,
+    EVENT_GRAPH_BUILT_ROUTING_KEY,
     EVENT_PROCESSED_ROUTING_KEY,
+    graph_retry_routing_key,
     retry_routing_key,
 )
 
@@ -29,6 +31,17 @@ class RabbitRetryPublisher:
         await self._retry_exchange.publish(_persistent(body, updated), retry_routing_key(attempt))
 
 
+class GraphRabbitRetryPublisher:
+    def __init__(self, retry_exchange: AbstractExchange) -> None:
+        self._retry_exchange = retry_exchange
+
+    async def retry(self, body: bytes, headers: dict[str, object], attempt: int) -> None:
+        updated = {**headers, "x-scigraphrag-attempt": attempt}
+        await self._retry_exchange.publish(
+            _persistent(body, updated), graph_retry_routing_key(attempt)
+        )
+
+
 class OutboxPublisher:
     def __init__(self, store: ExecutionStore, exchange: AbstractExchange) -> None:
         self._store = store
@@ -44,6 +57,7 @@ class OutboxPublisher:
             routing_keys = {
                 "PAPER_PROCESSED": EVENT_PROCESSED_ROUTING_KEY,
                 "OPERATION_FAILED": EVENT_FAILED_ROUTING_KEY,
+                "GRAPH_BUILT": EVENT_GRAPH_BUILT_ROUTING_KEY,
             }
             try:
                 routing_key = routing_keys[str(message_type)]

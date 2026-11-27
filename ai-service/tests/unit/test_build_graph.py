@@ -1,0 +1,176 @@
+from typing import Any, cast
+
+import pytest
+
+from scigraphrag.application.dto.graph_build_message import GraphBuildCommand
+from scigraphrag.application.use_cases.build_graph import BuildGraph
+from scigraphrag.bootstrap.model_provider_config import (
+    ModelEndpointSettings,
+    ModelProviderSettings,
+)
+from scigraphrag.pipeline.graph.build import BuildGraphPackage
+
+HASH = "a" * 64
+PROJECT_ID = "10000000-0000-4000-8000-000000000004"
+BUILD_ID = "10000000-0000-4000-8000-000000000003"
+
+
+def _models() -> ModelProviderSettings:
+    return ModelProviderSettings(
+        pipeline_config_id="research-v1-test",
+        llm=ModelEndpointSettings("test", "https://test.invalid", "secret", "qwen", "1"),
+        embedding=ModelEndpointSettings("test", "https://test.invalid", "secret", "bge", "1"),
+        embedding_dimensions=3,
+        embedding_normalized=True,
+        embedding_metric="cosine",
+        embedding_pooling="cls",
+        embedding_max_input_tokens=512,
+        request_timeout_seconds=10,
+        llm_max_output_tokens=1000,
+    )
+
+
+def _pins() -> dict[str, str]:
+    return {
+        "llm.provider": "test",
+        "llm.model": "qwen",
+        "llm.revision": "1",
+        "embedding.provider": "test",
+        "embedding.model": "bge",
+        "embedding.revision": "1",
+        "embedding.dimensions": "3",
+        "embedding.normalized": "true",
+        "embedding.metric": "cosine",
+        "embedding.pooling": "cls",
+        "embedding.maxInputTokens": "512",
+    }
+
+
+def _command() -> GraphBuildCommand:
+    return GraphBuildCommand.model_validate(
+        {
+            "messageId": "10000000-0000-4000-8000-000000000001",
+            "messageType": "BUILD_GRAPH",
+            "schemaVersion": 1,
+            "occurredAt": "2026-11-27T00:00:00Z",
+            "producer": "core-platform-service",
+            "correlationId": "10000000-0000-4000-8000-000000000002",
+            "causationId": None,
+            "aggregateId": BUILD_ID,
+            "idempotencyKey": "build-key",
+            "data": {
+                "projectId": PROJECT_ID,
+                "jobId": "10000000-0000-4000-8000-000000000005",
+                "buildId": BUILD_ID,
+                "paperManifestId": "10000000-0000-4000-8000-000000000006",
+                "ontologyReleaseId": "10000000-0000-4000-8000-000000000007",
+                "requestedByMemberId": "10000000-0000-4000-8000-000000000008",
+                "manifestObjectKey": f"projects/{PROJECT_ID}/builds/{BUILD_ID}/input-manifest.json",
+                "manifestHash": HASH,
+            },
+        }
+    )
+
+
+def _manifest(*, pins: dict[str, str] | None = None) -> dict[str, Any]:
+    return {
+        "schemaVersion": 1,
+        "projectId": PROJECT_ID,
+        "buildId": BUILD_ID,
+        "requestedByMemberId": "10000000-0000-4000-8000-000000000008",
+        "ontologyReleaseId": "10000000-0000-4000-8000-000000000007",
+        "pipelineConfigId": "research-v1-test",
+        "scientificConfig": pins or _pins(),
+        "papers": [
+            {
+                "projectPaperId": "10000000-0000-4000-8000-000000000009",
+                "paperId": "10000000-0000-4000-8000-000000000010",
+                "sourceId": "10000000-0000-4000-8000-000000000011",
+                "ingestionRunId": "10000000-0000-4000-8000-000000000012",
+                "objectKey": "source.pdf",
+                "sha256": "b" * 64,
+                "processing": {
+                    "runId": "10000000-0000-4000-8000-000000000013",
+                    "configId": "parse-v1",
+                    "parseObjectKey": "parse.json",
+                    "parseSha256": "c" * 64,
+                    "chunkObjectKey": "chunk.json",
+                    "chunkSha256": "d" * 64,
+                },
+            }
+        ],
+    }
+
+
+class FakeStore:
+    def __init__(self, manifest: dict[str, Any]) -> None:
+        self.manifest = manifest
+        self.requests: list[tuple[str, str]] = []
+
+    def get_json_verified(self, key: str, digest: str) -> dict[str, Any]:
+        self.requests.append((key, digest))
+        return self.manifest if key.endswith("input-manifest.json") else {"chunks": []}
+
+
+class FakeExtractor:
+    def build(self, manifest: Any, digest: str, chunks: Any) -> BuildGraphPackage:
+        return BuildGraphPackage(
+            manifest.projectId,
+            manifest.buildId,
+            digest,
+            manifest.pipelineConfigId,
+            (),
+            (),
+            (),
+            (),
+            dict(manifest.scientificConfig),
+        )
+
+
+class FakeImporter:
+    def __init__(self) -> None:
+        self.imported = 0
+
+    def import_package(self, package: BuildGraphPackage) -> bool:
+        self.imported += 1
+        return True
+
+
+@pytest.mark.unit
+def test_validates_manifest_and_emits_all_strict_build_gates() -> None:
+    store, importer = FakeStore(_manifest()), FakeImporter()
+    use_case = BuildGraph(
+        cast(Any, store),
+        cast(Any, store),
+        cast(Any, FakeExtractor()),
+        cast(Any, importer),
+        _models(),
+    )
+
+    outcome = use_case.execute(_command())
+
+    assert outcome.artifactGatePassed is True
+    assert outcome.scientificGatePassed is True
+    assert outcome.integrityGatePassed is True
+    assert outcome.retrievalReadinessGatePassed is True
+    assert importer.imported == 1
+    assert len(store.requests) == 2
+
+
+@pytest.mark.unit
+def test_rejects_model_pin_drift_before_reading_chunk_artifacts() -> None:
+    pins = _pins()
+    pins["embedding.revision"] = "different"
+    store = FakeStore(_manifest(pins=pins))
+    use_case = BuildGraph(
+        cast(Any, store),
+        cast(Any, store),
+        cast(Any, FakeExtractor()),
+        cast(Any, FakeImporter()),
+        _models(),
+    )
+
+    with pytest.raises(ValueError, match="model compatibility"):
+        use_case.execute(_command())
+
+    assert len(store.requests) == 1

@@ -5,27 +5,56 @@ import logging
 
 import aio_pika
 
+from scigraphrag.application.use_cases.build_graph import BuildGraph
 from scigraphrag.application.use_cases.process_paper import ProcessPaper
+from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 from scigraphrag.bootstrap.worker_config import WorkerSettings
+from scigraphrag.infrastructure.model_providers.openai_compatible import (
+    OpenAICompatibleEmbeddingProvider,
+    OpenAICompatibleLlmProvider,
+)
 from scigraphrag.infrastructure.neo4j.execution_store import Neo4jExecutionStore
+from scigraphrag.infrastructure.neo4j.graph_build_store import Neo4jGraphBuildStore
+from scigraphrag.infrastructure.neo4j.graph_importer import Neo4jGraphImporter
 from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
 from scigraphrag.infrastructure.paper_sources.docling_parser import DoclingPdfParser
 from scigraphrag.infrastructure.rabbitmq.consumer import PaperProcessingConsumer
-from scigraphrag.infrastructure.rabbitmq.publisher import OutboxPublisher, RabbitRetryPublisher
+from scigraphrag.infrastructure.rabbitmq.graph_build_consumer import GraphBuildConsumer
+from scigraphrag.infrastructure.rabbitmq.publisher import (
+    GraphRabbitRetryPublisher,
+    OutboxPublisher,
+    RabbitRetryPublisher,
+)
 from scigraphrag.infrastructure.rabbitmq.topology import declare_topology
+from scigraphrag.pipeline.graph.build import GraphExtractor
 
 LOGGER = logging.getLogger(__name__)
 
 
 async def run_worker(settings: WorkerSettings) -> None:
+    models = ModelProviderSettings.from_environment()
     store = Neo4jExecutionStore.connect(
         settings.neo4j_uri,
         settings.neo4j_username,
         settings.neo4j_password,
         settings.neo4j_database,
     )
+    build_store = Neo4jGraphBuildStore.connect(
+        settings.neo4j_uri,
+        settings.neo4j_username,
+        settings.neo4j_password,
+        settings.neo4j_database,
+    )
+    importer = Neo4jGraphImporter.connect(
+        settings.neo4j_uri,
+        settings.neo4j_username,
+        settings.neo4j_password,
+        settings.neo4j_database,
+        embedding_dimensions=models.embedding_dimensions,
+    )
     try:
         await asyncio.to_thread(store.ensure_schema)
+        await asyncio.to_thread(importer.ensure_schema)
         sources = S3ArtifactStore(
             bucket=settings.source_s3_bucket,
             endpoint_url=settings.s3_endpoint_url,
@@ -37,6 +66,22 @@ async def run_worker(settings: WorkerSettings) -> None:
             region_name=settings.aws_region,
         )
         use_case = ProcessPaper(DoclingPdfParser(), sources, artifacts)
+        embeddings = OpenAICompatibleEmbeddingProvider(
+            models.embedding,
+            dimensions=models.embedding_dimensions,
+            timeout_seconds=models.request_timeout_seconds,
+        )
+        llm = OpenAICompatibleLlmProvider(
+            models.llm,
+            timeout_seconds=models.request_timeout_seconds,
+        )
+        graph_use_case = BuildGraph(
+            sources,
+            artifacts,
+            GraphExtractor(llm, embeddings, llm_max_output_tokens=models.llm_max_output_tokens),
+            importer,
+            models,
+        )
         connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         async with connection:
             channel = await connection.channel(publisher_confirms=True)
@@ -48,6 +93,12 @@ async def run_worker(settings: WorkerSettings) -> None:
                 RabbitRetryPublisher(topology.retry_exchange),
             )
             await topology.process_queue.consume(consumer, no_ack=False)
+            graph_consumer = GraphBuildConsumer(
+                build_store,
+                graph_use_case,
+                GraphRabbitRetryPublisher(topology.retry_exchange),
+            )
+            await topology.build_graph_queue.consume(graph_consumer, no_ack=False)
             publisher = OutboxPublisher(store, topology.event_exchange)
             LOGGER.info("AI Worker ready")
             while True:
@@ -55,3 +106,5 @@ async def run_worker(settings: WorkerSettings) -> None:
                 await asyncio.sleep(0.25 if published else 1.0)
     finally:
         await asyncio.to_thread(store.close)
+        await asyncio.to_thread(build_store.close)
+        await asyncio.to_thread(importer.close)

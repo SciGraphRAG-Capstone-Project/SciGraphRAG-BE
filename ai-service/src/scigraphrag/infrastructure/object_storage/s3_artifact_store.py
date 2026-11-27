@@ -77,3 +77,23 @@ class S3ArtifactStore:
             contentType="application/json",
             sizeBytes=len(body),
         )
+
+    def get_json_verified(self, key: str, expected_sha256: str) -> JsonObject:
+        """Read immutable JSON and verify both bytes and object metadata when present."""
+        response = self._client.get_object(Bucket=self._bucket, Key=key)
+        if response.get("ContentType") != "application/json":
+            raise ArtifactIntegrityError("JSON artifact has an unexpected content type")
+        body = response["Body"].read()
+        actual = sha256(body).hexdigest()
+        metadata_hash = response.get("Metadata", {}).get("sha256")
+        if actual != expected_sha256 or (metadata_hash and metadata_hash != actual):
+            raise ArtifactIntegrityError(
+                "JSON artifact checksum does not match immutable reference"
+            )
+        try:
+            value = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ArtifactIntegrityError("JSON artifact is malformed") from error
+        if not isinstance(value, dict) or any(not isinstance(name, str) for name in value):
+            raise ArtifactIntegrityError("JSON artifact root must be an object")
+        return value

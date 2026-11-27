@@ -1,0 +1,185 @@
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from scigraphrag.application.dto.graph_build_message import GraphBuildManifest
+from scigraphrag.application.ports.outbound.model_provider import (
+    EmbeddingResult,
+    StructuredGenerationResult,
+)
+from scigraphrag.pipeline.graph.build import GraphExtractor
+
+PROJECT_ID = UUID("10000000-0000-4000-8000-000000000001")
+BUILD_ID = UUID("10000000-0000-4000-8000-000000000002")
+PAPER_ID = UUID("10000000-0000-4000-8000-000000000003")
+SOURCE_ID = UUID("10000000-0000-4000-8000-000000000004")
+RUN_ID = UUID("10000000-0000-4000-8000-000000000005")
+HASH = "a" * 64
+
+
+class FakeLlm:
+    def __init__(self, *, quote: str = "Aspirin reduces fever.", status: str = "ACCEPTED") -> None:
+        self.quote = quote
+        self.status = status
+
+    def generate_structured(self, request: Any) -> StructuredGenerationResult:
+        return StructuredGenerationResult(
+            value={
+                "entities": [
+                    {"localId": "e1", "name": "Aspirin", "type": "DRUG", "aliases": []},
+                    {"localId": "e2", "name": "Fever", "type": "CONDITION", "aliases": []},
+                ],
+                "claims": [
+                    {
+                        "localId": "c1",
+                        "subjectLocalId": "e1",
+                        "predicate": "REDUCES",
+                        "objectLocalId": "e2",
+                        "evidenceQuote": self.quote,
+                        "polarity": "POSITIVE",
+                        "modality": "ASSERTED",
+                        "context": "Adults",
+                        "qualifiers": {"population": "adults"},
+                        "status": self.status,
+                        "judge": {
+                            "grammar": 0.8,
+                            "attribution": 0.6,
+                            "evidence": 0.9,
+                            "context": 0.7,
+                        },
+                    }
+                ],
+            },
+            raw_text="{}",
+            response_model="qwen-test",
+        )
+
+
+class FakeEmbeddings:
+    def __init__(self) -> None:
+        self.inputs: tuple[str, ...] = ()
+
+    def embed(self, texts: tuple[str, ...]) -> EmbeddingResult:
+        self.inputs = texts
+        return EmbeddingResult(
+            vectors=tuple((1.0, 0.0, 0.0) for _ in texts),
+            response_model="bge-test",
+            dimensions=3,
+        )
+
+
+def _manifest() -> GraphBuildManifest:
+    return GraphBuildManifest.model_validate(
+        {
+            "schemaVersion": 1,
+            "projectId": str(PROJECT_ID),
+            "buildId": str(BUILD_ID),
+            "requestedByMemberId": "10000000-0000-4000-8000-000000000006",
+            "ontologyReleaseId": "10000000-0000-4000-8000-000000000007",
+            "pipelineConfigId": "research-v1-test",
+            "scientificConfig": {
+                "llm.provider": "test",
+                "llm.model": "qwen-test",
+                "llm.revision": "1",
+                "embedding.provider": "test",
+                "embedding.model": "bge-test",
+                "embedding.revision": "1",
+                "embedding.dimensions": "3",
+                "embedding.normalized": "true",
+                "embedding.metric": "cosine",
+                "embedding.pooling": "cls",
+                "embedding.maxInputTokens": "512",
+            },
+            "papers": [
+                {
+                    "projectPaperId": "10000000-0000-4000-8000-000000000008",
+                    "paperId": str(PAPER_ID),
+                    "sourceId": str(SOURCE_ID),
+                    "ingestionRunId": "10000000-0000-4000-8000-000000000009",
+                    "objectKey": "source.pdf",
+                    "sha256": "b" * 64,
+                    "processing": {
+                        "runId": str(RUN_ID),
+                        "configId": "parse-v1",
+                        "parseObjectKey": "parse.json",
+                        "parseSha256": "c" * 64,
+                        "chunkObjectKey": "chunk.json",
+                        "chunkSha256": HASH,
+                    },
+                }
+            ],
+        }
+    )
+
+
+def _artifact() -> dict[str, Any]:
+    return {
+        "artifactSha256": HASH,
+        "lineage": {
+            "projectId": str(PROJECT_ID),
+            "paperId": str(PAPER_ID),
+            "sourceId": str(SOURCE_ID),
+            "processingRunId": str(RUN_ID),
+        },
+        "chunks": [
+            {
+                "chunkId": "chunk-1",
+                "text": "Aspirin reduces fever.",
+                "startOffset": 100,
+                "pageNumbers": [2],
+                "sectionPath": ["Results"],
+            }
+        ],
+    }
+
+
+@pytest.mark.unit
+def test_builds_deterministic_triple_context_and_complete_vectors() -> None:
+    embeddings = FakeEmbeddings()
+    extractor = GraphExtractor(FakeLlm(), embeddings, llm_max_output_tokens=1000)
+
+    package = extractor.build(_manifest(), "d" * 64, (_artifact(),))
+
+    assert len(package.entities) == 2
+    assert len(package.claims) == 1
+    assert package.claims[0].quality == pytest.approx(0.76)
+    assert package.claims[0].active is True
+    assert package.evidence[0].start_offset == 100
+    assert package.evidence[0].page == 2
+    assert len(package.embeddings) == 1
+    assert '"evidence":"Aspirin reduces fever."' in embeddings.inputs[0]
+
+
+@pytest.mark.unit
+def test_needs_review_is_visible_but_excluded_from_trusted_vector_index() -> None:
+    embeddings = FakeEmbeddings()
+    package = GraphExtractor(
+        FakeLlm(status="NEEDS_REVIEW"), embeddings, llm_max_output_tokens=1000
+    ).build(_manifest(), "d" * 64, (_artifact(),))
+
+    assert package.claims[0].status == "NEEDS_REVIEW"
+    assert package.claims[0].active is False
+    assert package.embeddings == ()
+    assert embeddings.inputs == ()
+
+
+@pytest.mark.unit
+def test_rejects_model_evidence_not_present_in_immutable_chunk() -> None:
+    extractor = GraphExtractor(
+        FakeLlm(quote="Fabricated evidence."), FakeEmbeddings(), llm_max_output_tokens=1000
+    )
+
+    with pytest.raises(ValueError, match="exact chunk substring"):
+        extractor.build(_manifest(), "d" * 64, (_artifact(),))
+
+
+@pytest.mark.unit
+def test_rejects_cross_project_chunk_lineage() -> None:
+    artifact = _artifact()
+    artifact["lineage"]["projectId"] = "10000000-0000-4000-8000-000000000099"
+
+    with pytest.raises(ValueError, match="lineage differs"):
+        GraphExtractor(FakeLlm(), FakeEmbeddings(), llm_max_output_tokens=1000).build(
+            _manifest(), "d" * 64, (artifact,)
+        )

@@ -1,0 +1,1049 @@
+"""Parameterized Neo4j adapter for Project/build-scoped graph research."""
+
+import json
+from hashlib import sha256
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from neo4j import Driver, GraphDatabase, ManagedTransaction
+
+from scigraphrag.application.dto.graph_api import (
+    AssertionSearchRequest,
+    CurationActionType,
+    CurationRequest,
+    EvidenceRequest,
+    FindingValidityRequest,
+    GraphQueryRequest,
+    GraphQueryType,
+    HiddenPathRequest,
+    JsonObject,
+)
+from scigraphrag.application.ports.outbound.graph_repository import (
+    AcceptanceEmbedding,
+    AcceptanceEmbeddingInput,
+    GraphConflictError,
+    GraphRepository,
+    GraphScopeNotFoundError,
+    GraphValidationError,
+    PlanRetrievalResult,
+)
+from scigraphrag.pipeline.retrieval.planning import CompiledPlan, Direction
+
+
+class Neo4jGraphRepository(GraphRepository):
+    def __init__(self, driver: Driver, database: str = "neo4j") -> None:
+        self._driver = driver
+        self._database = database
+
+    @classmethod
+    def connect(
+        cls, uri: str, username: str, password: str, database: str
+    ) -> "Neo4jGraphRepository":
+        return cls(GraphDatabase.driver(uri, auth=(username, password)), database)
+
+    def close(self) -> None:
+        self._driver.close()
+
+    def ensure_schema(self) -> None:
+        statements = (
+            "CREATE CONSTRAINT graph_build_scope IF NOT EXISTS FOR (n:GraphBuild) "
+            "REQUIRE (n.projectId, n.buildId) IS UNIQUE",
+            "CREATE CONSTRAINT entity_scope IF NOT EXISTS FOR (n:Entity) "
+            "REQUIRE (n.projectId, n.buildId, n.entityId) IS UNIQUE",
+            "CREATE CONSTRAINT claim_scope IF NOT EXISTS FOR (n:Claim) "
+            "REQUIRE (n.projectId, n.buildId, n.claimId) IS UNIQUE",
+            "CREATE CONSTRAINT evidence_scope IF NOT EXISTS FOR (n:Evidence) "
+            "REQUIRE (n.projectId, n.buildId, n.evidenceId) IS UNIQUE",
+            "CREATE CONSTRAINT curation_effect_action IF NOT EXISTS "
+            "FOR (n:CurationEffect) REQUIRE n.actionId IS UNIQUE",
+            "CREATE INDEX claim_eligibility IF NOT EXISTS FOR (n:Claim) "
+            "ON (n.projectId, n.buildId, n.status, n.valid, n.active)",
+        )
+        with self._driver.session(database=self._database) as session:
+            for statement in statements:
+                session.run(statement).consume()
+
+    def query(self, request: GraphQueryRequest) -> JsonObject:
+        self._assert_scope(request.projectId, request.buildId)
+        params: dict[str, Any] = self._scope(request.projectId, request.buildId)
+        params.update(
+            {
+                "text": (request.text or "").casefold(),
+                "entityIds": [str(value) for value in request.entityIds],
+                "entityTypes": list(request.entityTypes),
+                "relationTypes": list(request.relationTypes),
+                "maxNodes": request.maxNodes,
+            }
+        )
+        if request.queryType is GraphQueryType.SEARCH:
+            seed = (
+                "toLower(e.canonicalName) CONTAINS $text OR "
+                "any(a IN coalesce(e.aliases, []) WHERE toLower(a) CONTAINS $text)"
+            )
+        else:
+            seed = "e.entityId IN $entityIds"
+        depth = request.maxDepth
+        cypher = f"""
+            MATCH (e:Entity {{projectId: $projectId, buildId: $buildId}})
+            WHERE coalesce(e.active, true) AND ({seed})
+              AND (size($entityTypes) = 0 OR e.entityType IN $entityTypes)
+            WITH collect(DISTINCT e)[..$maxNodes] AS seeds
+            UNWIND seeds AS seed
+            OPTIONAL MATCH path=(seed)-[links:CLAIM_LINK*0..{depth}]-(neighbor:Entity)
+            WHERE all(link IN links WHERE link.projectId = $projectId AND link.buildId = $buildId
+                      AND link.status = 'ACCEPTED' AND link.valid = true AND link.active = true
+                      AND (size($relationTypes) = 0 OR link.predicate IN $relationTypes))
+            WITH collect(DISTINCT seed) + collect(DISTINCT neighbor) AS rawNodes,
+                 [path IN collect(DISTINCT path) WHERE path IS NOT NULL] AS paths
+            UNWIND rawNodes AS node
+            WITH collect(DISTINCT node)[..$maxNodes] AS nodes, paths
+            WITH nodes, [path IN paths | relationships(path)] AS relationLists
+            UNWIND CASE WHEN size(relationLists) = 0
+                   THEN [[]] ELSE relationLists END AS relationList
+            UNWIND CASE WHEN size(relationList) = 0 THEN [null] ELSE relationList END AS edge
+            RETURN [node IN nodes | node{{.entityId, .buildId, .entityType, .canonicalName,
+                   .aliases, .status}}] AS nodes,
+                   collect(DISTINCT CASE WHEN edge IS NULL THEN null ELSE edge{{.claimId,
+                   .buildId, .sourceEntityId, .targetEntityId, .predicate, .status, .valid,
+                   .active, .quality, .evidenceCount}} END) AS edges
+        """
+        with self._driver.session(database=self._database) as session:
+            record = session.run(cypher, **params).single()
+        nodes = [] if record is None else [_node(item) for item in record["nodes"] if item]
+        edges = [] if record is None else [_edge(item) for item in record["edges"] if item]
+        return {
+            "buildId": str(request.buildId),
+            "nodes": nodes,
+            "edges": edges,
+            "truncated": len(nodes) >= request.maxNodes,
+        }
+
+    def evidence(self, request: EvidenceRequest) -> JsonObject:
+        self._assert_scope(request.projectId, request.buildId)
+        target_property = {
+            "ENTITY": "entityId",
+            "ASSERTION": "claimId",
+            "RELATION": "claimId",
+            "EVIDENCE_UNIT": "evidenceId",
+        }[request.targetType.value]
+        target_label = {
+            "ENTITY": "Entity",
+            "ASSERTION": "Claim",
+            "RELATION": "Claim",
+            "EVIDENCE_UNIT": "Evidence",
+        }[request.targetType.value]
+        cypher = f"""
+            MATCH (target:{target_label} {{projectId: $projectId, buildId: $buildId,
+                  {target_property}: $targetId}})
+            OPTIONAL MATCH (claim:Claim {{projectId: $projectId, buildId: $buildId}})
+            WHERE target = claim OR (target:Entity AND
+                  (claim.subjectEntityId = target.entityId
+                   OR claim.objectEntityId = target.entityId))
+                  OR (target:Evidence AND (claim)-[:SUPPORTED_BY]->(target))
+            OPTIONAL MATCH (claim)-[:SUPPORTED_BY]->(evidence:Evidence)
+            RETURN collect(DISTINCT claim{{.*}}) AS claims,
+                   collect(DISTINCT evidence{{.*}}) AS evidence
+        """
+        with self._driver.session(database=self._database) as session:
+            record = session.run(
+                cypher,
+                **self._scope(request.projectId, request.buildId),
+                targetId=str(request.targetId),
+            ).single()
+        if record is None:
+            raise GraphScopeNotFoundError("graph target does not exist in requested scope")
+        evidence = [_evidence(item) for item in record["evidence"] if item]
+        by_id = {item["id"]: item for item in evidence}
+        assertions = [_assertion(item, by_id) for item in record["claims"] if item]
+        return {
+            "buildId": str(request.buildId),
+            "targetType": request.targetType.value,
+            "targetId": str(request.targetId),
+            "evidence": evidence,
+            "assertions": assertions,
+        }
+
+    def retrieve_for_qa(
+        self, project_id: UUID, build_id: UUID, query_vector: tuple[float, ...], limit: int
+    ) -> tuple[JsonObject, ...]:
+        self._assert_scope(project_id, build_id)
+        cypher = """
+            CALL db.index.vector.queryNodes('triple_context_embedding', $overfetch, $vector)
+            YIELD node AS embedding, score
+            MATCH (embedding)-[:EMBEDS_CLAIM]->(claim:Claim)-[:SUPPORTED_BY]->(evidence:Evidence)
+            WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
+              AND embedding.representation = 'TRIPLE_CONTEXT'
+              AND embedding.stale = false AND claim.projectId = $projectId
+              AND claim.buildId = $buildId AND claim.status = 'ACCEPTED'
+              AND claim.valid = true AND claim.active = true
+            WITH claim, score, collect(DISTINCT evidence{.*}) AS evidence
+            RETURN claim{.*, score: score, evidence: evidence} AS context
+            ORDER BY score DESC, claim.claimId LIMIT $limit
+        """
+        with self._driver.session(database=self._database) as session:
+            records = session.run(
+                cypher,
+                **self._scope(project_id, build_id),
+                vector=list(query_vector),
+                overfetch=max(limit * 3, limit),
+                limit=limit,
+            )
+            return tuple(dict(record["context"]) for record in records)
+
+    def predicate_registry(self, project_id: UUID, build_id: UUID) -> frozenset[str]:
+        self._assert_scope(project_id, build_id)
+        with self._driver.session(database=self._database) as session:
+            records = session.run(
+                "MATCH (claim:Claim {projectId: $projectId, buildId: $buildId}) "
+                "WHERE claim.status = 'ACCEPTED' AND claim.valid = true "
+                "AND claim.active = true RETURN DISTINCT claim.predicate AS predicate",
+                **self._scope(project_id, build_id),
+            )
+            return frozenset(str(record["predicate"]) for record in records)
+
+    def retrieve_linear_plan(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        plan: CompiledPlan,
+        root_vector: tuple[float, ...],
+        step_vectors: tuple[tuple[float, ...], ...],
+        *,
+        embedding_model: str,
+        evidence_limit: int,
+        candidate_budget: int,
+    ) -> PlanRetrievalResult:
+        self._assert_scope(project_id, build_id)
+        if len(step_vectors) != len(plan.steps):
+            raise GraphValidationError("one compatible query vector is required per plan step")
+        compatibility = self._embedding_compatibility(project_id, build_id)
+        if compatibility is None:
+            raise GraphValidationError("active build has no complete Triple Context embeddings")
+        stored_model, stored_dimension = compatibility
+        if stored_model != embedding_model or any(
+            len(vector) != stored_dimension for vector in (root_vector, *step_vectors)
+        ):
+            raise GraphValidationError("query/document embedding compatibility preflight failed")
+        root_id, failure = self._resolve_root(
+            project_id,
+            build_id,
+            plan.root_mention,
+            root_vector,
+            embedding_model,
+        )
+        if root_id is None:
+            return PlanRetrievalResult((), None, 0, failure)
+
+        params: dict[str, Any] = {
+            **self._scope(project_id, build_id),
+            "rootId": root_id,
+            "embeddingModel": embedding_model,
+            "embeddingDimension": stored_dimension,
+            "candidateBudget": candidate_budget,
+        }
+        patterns: list[str] = []
+        conditions: list[str] = []
+        semantic_terms: list[str] = []
+        quality_terms: list[str] = []
+        flow_terms: list[str] = []
+        for index, (step, vector) in enumerate(zip(plan.steps, step_vectors, strict=True)):
+            left = f"entity{index}"
+            right = f"entity{index + 1}"
+            link = f"link{index}"
+            claim = f"claim{index}"
+            embedding = f"embedding{index}"
+            if step.direction is Direction.OUTGOING:
+                pattern = f"({left})-[{link}:CLAIM_LINK]->({right}:Entity)"
+            elif step.direction is Direction.INCOMING:
+                pattern = f"({left})<-[{link}:CLAIM_LINK]-({right}:Entity)"
+            else:
+                pattern = f"({left})-[{link}:CLAIM_LINK]-({right}:Entity)"
+            patterns.extend(
+                (
+                    f"MATCH {pattern}",
+                    f"MATCH ({embedding}:TripleContextEmbedding)-[:EMBEDS_CLAIM]->"
+                    f"({claim}:Claim {{projectId: $projectId, buildId: $buildId, "
+                    f"claimId: {link}.claimId}})",
+                )
+            )
+            params[f"predicates{index}"] = list(step.candidate_predicates)
+            params[f"entityTypes{index}"] = list(step.target_entity_types)
+            params[f"polarity{index}"] = step.polarity
+            params[f"modality{index}"] = step.modality
+            params[f"contextTerms{index}"] = [term.casefold() for term in step.context_terms]
+            params[f"vector{index}"] = list(vector)
+            conditions.extend(
+                (
+                    f"{link}.projectId = $projectId AND {link}.buildId = $buildId",
+                    f"{link}.status = 'ACCEPTED' AND {link}.valid = true AND {link}.active = true",
+                    f"{claim}.status = 'ACCEPTED' AND {claim}.valid = true "
+                    f"AND {claim}.active = true",
+                    f"{embedding}.stale = false AND {embedding}.representation = 'TRIPLE_CONTEXT'",
+                    f"{embedding}.model = $embeddingModel AND "
+                    f"{embedding}.dimension = $embeddingDimension",
+                    f"{link}.predicate IN $predicates{index}",
+                    f"(size($entityTypes{index}) = 0 OR {right}.entityType IN $entityTypes{index})",
+                    f"($polarity{index} IS NULL OR {claim}.polarity = $polarity{index})",
+                    f"($modality{index} IS NULL OR {claim}.modality = $modality{index})",
+                    f"all(term IN $contextTerms{index} WHERE "
+                    f"toLower(coalesce({claim}.context, '')) CONTAINS term)",
+                )
+            )
+            semantic_terms.append(
+                f"(vector.similarity.cosine({embedding}.vector, $vector{index}) + 1.0) / 2.0"
+            )
+            quality_terms.append(f"coalesce({claim}.quality, 0.0)")
+            flow_terms.append(f"coalesce({link}.resourceFlow, 0.0)")
+        node_names = ", ".join(f"entity{index}" for index in range(len(plan.steps) + 1))
+        claim_ids = ", ".join(f"link{index}.claimId" for index in range(len(plan.steps)))
+        cypher = "\n".join(
+            (
+                "MATCH (entity0:Entity {projectId: $projectId, buildId: $buildId, "
+                "entityId: $rootId, active: true})",
+                *patterns,
+                "WHERE " + "\n  AND ".join(conditions),
+                f"AND all(node IN [{node_names}] WHERE "
+                f"single(other IN [{node_names}] WHERE other = node))",
+                f"RETURN [{claim_ids}] AS claimIds, "
+                f"[{', '.join(semantic_terms)}] AS semanticScores, "
+                f"[{', '.join(quality_terms)}] AS qualityScores, "
+                f"reduce(flow = 0.0, value IN [{', '.join(flow_terms)}] | flow + value) "
+                "AS resourceFlow",
+                "LIMIT $candidateBudget",
+            )
+        )
+        with self._driver.session(database=self._database) as session:
+            raw = [dict(record) for record in session.run(cypher, **params)]
+        if not raw:
+            return PlanRetrievalResult((), root_id, 0, "NO_VALID_PATH")
+        flow_values = [float(item["resourceFlow"]) for item in raw]
+        flow_min, flow_max = min(flow_values), max(flow_values)
+        ranked: list[tuple[float, str, list[str]]] = []
+        for item in raw:
+            flow = float(item["resourceFlow"])
+            flow_norm = 0.5 if flow_max == flow_min else (flow - flow_min) / (flow_max - flow_min)
+            semantics = [float(value) for value in item["semanticScores"]]
+            qualities = [float(value) for value in item["qualityScores"]]
+            semantic = sum(semantics) / len(semantics)
+            quality = min(qualities)
+            final = 0.25 * flow_norm + 0.50 * semantic + 0.25 * quality
+            ids = [str(value) for value in item["claimIds"]]
+            ranked.append((final, "|".join(ids), ids))
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        selected_ids: list[str] = []
+        for _, _, ids in ranked:
+            for claim_id in ids:
+                if claim_id not in selected_ids:
+                    selected_ids.append(claim_id)
+                if len(selected_ids) >= evidence_limit:
+                    break
+            if len(selected_ids) >= evidence_limit:
+                break
+        contexts = self._claim_contexts(project_id, build_id, selected_ids)
+        return PlanRetrievalResult(contexts, root_id, len(raw))
+
+    def _embedding_compatibility(self, project_id: UUID, build_id: UUID) -> tuple[str, int] | None:
+        with self._driver.session(database=self._database) as session:
+            records = list(
+                session.run(
+                    "MATCH (embedding:TripleContextEmbedding {projectId: $projectId, "
+                    "buildId: $buildId, stale: false}) RETURN DISTINCT embedding.model AS model, "
+                    "embedding.dimension AS dimension",
+                    **self._scope(project_id, build_id),
+                )
+            )
+        if len(records) != 1:
+            return None
+        return str(records[0]["model"]), int(records[0]["dimension"])
+
+    def _resolve_root(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        mention: str,
+        root_vector: tuple[float, ...],
+        embedding_model: str,
+    ) -> tuple[str | None, str | None]:
+        scope = self._scope(project_id, build_id)
+        with self._driver.session(database=self._database) as session:
+            exact = list(
+                session.run(
+                    "MATCH (entity:Entity {projectId: $projectId, buildId: $buildId, "
+                    "active: true}) WHERE toLower(entity.canonicalName) = toLower($mention) "
+                    "OR any(alias IN coalesce(entity.aliases, []) WHERE "
+                    "toLower(alias) = toLower($mention)) RETURN DISTINCT entity.entityId AS id",
+                    **scope,
+                    mention=mention,
+                )
+            )
+            if len(exact) == 1:
+                return str(exact[0]["id"]), None
+            if len(exact) > 1:
+                return None, "AMBIGUOUS_SEED_ENTITY"
+            if len(_normalized_name(mention)) < 4:
+                return None, "NO_SEED_ENTITY"
+            candidates = list(
+                session.run(
+                    "CALL db.index.vector.queryNodes('triple_context_embedding', 30, $vector) "
+                    "YIELD node AS embedding MATCH (embedding)-[:EMBEDS_CLAIM]->(claim:Claim) "
+                    "MATCH (entity:Entity {projectId: $projectId, buildId: $buildId}) "
+                    "WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId "
+                    "AND embedding.model = $embeddingModel AND embedding.stale = false "
+                    "AND entity.entityId IN [claim.subjectEntityId, claim.objectEntityId] "
+                    "RETURN DISTINCT entity.entityId AS id, entity.canonicalName AS name, "
+                    "entity.aliases AS aliases",
+                    **scope,
+                    vector=list(root_vector),
+                    embeddingModel=embedding_model,
+                )
+            )
+        scored: list[tuple[float, str]] = []
+        normalized = _normalized_name(mention)
+        for candidate in candidates:
+            names = [str(candidate["name"]), *(candidate["aliases"] or [])]
+            score = max(_jaro_winkler(normalized, _normalized_name(name)) for name in names)
+            scored.append((score, str(candidate["id"])))
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        if not scored or scored[0][0] < 0.82:
+            return None, "NO_SEED_ENTITY"
+        if len(scored) > 1 and scored[0][0] == scored[1][0]:
+            return None, "AMBIGUOUS_SEED_ENTITY"
+        return scored[0][1], None
+
+    def _claim_contexts(
+        self, project_id: UUID, build_id: UUID, claim_ids: list[str]
+    ) -> tuple[JsonObject, ...]:
+        if not claim_ids:
+            return ()
+        cypher = """
+            UNWIND range(0, size($claimIds) - 1) AS position
+            MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                  claimId: $claimIds[position]})-[:SUPPORTED_BY]->(evidence:Evidence)
+            WITH position, claim, collect(DISTINCT evidence{.*}) AS evidence
+            RETURN claim{.*, evidence: evidence} AS context ORDER BY position
+        """
+        with self._driver.session(database=self._database) as session:
+            return tuple(
+                dict(record["context"])
+                for record in session.run(
+                    cypher,
+                    **self._scope(project_id, build_id),
+                    claimIds=claim_ids,
+                )
+            )
+
+    def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
+        self._assert_scope(request.projectId, request.buildId)
+        with self._driver.session(database=self._database) as session:
+            record = session.run(
+                "MATCH (source:Entity {projectId: $projectId, buildId: $buildId, "
+                "entityId: $sourceId, active: true}), "
+                "(target:Entity {projectId: $projectId, buildId: $buildId, "
+                "entityId: $targetId, active: true}) "
+                "RETURN source.canonicalName AS source, target.canonicalName AS target",
+                **self._scope(request.projectId, request.buildId),
+                sourceId=str(request.sourceEntityId),
+                targetId=str(request.targetEntityId),
+            ).single()
+        if record is None:
+            raise GraphScopeNotFoundError("hidden-path endpoints do not exist in requested scope")
+        return f"scientific connection between {record['source']} and {record['target']}"
+
+    def hidden_paths(
+        self,
+        request: HiddenPathRequest,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        *,
+        candidate_budget: int,
+    ) -> JsonObject:
+        self._assert_scope(request.projectId, request.buildId)
+        skip = _decode_cursor(request.cursor)
+        if request.maxHops < 2:
+            return {
+                "resultId": str(request.resultId),
+                "buildId": str(request.buildId),
+                "outcome": "NO_GROUNDED_PATH",
+                "paths": [],
+                "hasMore": False,
+            }
+        compatibility = self._embedding_compatibility(request.projectId, request.buildId)
+        if compatibility is None or compatibility != (embedding_model, len(query_vector)):
+            raise GraphValidationError("query/document embedding compatibility preflight failed")
+        depth = request.maxHops
+        cypher = f"""
+            MATCH (source:Entity {{projectId: $projectId, buildId: $buildId,
+                  entityId: $sourceId, active: true}}),
+                  (target:Entity {{projectId: $projectId, buildId: $buildId,
+                  entityId: $targetId, active: true}})
+            MATCH path=(source)-[links:CLAIM_LINK*2..{depth}]-(target)
+            WHERE all(link IN links WHERE link.projectId = $projectId AND link.buildId = $buildId
+                  AND link.status = 'ACCEPTED' AND link.valid = true AND link.active = true
+                  AND coalesce(link.evidenceCount, 0) > 0)
+              AND all(node IN nodes(path) WHERE single(other IN nodes(path) WHERE other = node))
+            WITH path, links, nodes(path) AS pathNodes
+            UNWIND range(0, size(links)-1) AS position
+            WITH path, links, pathNodes, position, links[position] AS link
+            MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
+                  (claim:Claim {{projectId: $projectId, buildId: $buildId,
+                  claimId: link.claimId}})-[:SUPPORTED_BY]->(:Evidence)
+            WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
+              AND embedding.model = $embeddingModel
+              AND embedding.dimension = $embeddingDimension
+              AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
+              AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
+            WITH path, links, pathNodes, position, claim,
+                 (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
+                 AS semantic
+            ORDER BY position
+            WITH path, links, pathNodes, collect(semantic) AS semanticScores,
+                 collect(claim.claimId) AS claimIds
+            RETURN claimIds, semanticScores,
+                   [node IN pathNodes | node.entityId] AS entityIds,
+                   [link IN links | link.predicate] AS predicates,
+                   reduce(quality = 1.0, link IN links |
+                      CASE WHEN coalesce(link.quality, 0.0) < quality
+                           THEN coalesce(link.quality, 0.0) ELSE quality END) AS quality,
+                   reduce(flow = 0.0, link IN links |
+                      flow + coalesce(link.resourceFlow, 0.0)) AS resourceFlow
+            LIMIT $candidateBudget
+        """
+        with self._driver.session(database=self._database) as session:
+            records = [
+                dict(record)
+                for record in session.run(
+                    cypher,
+                    **self._scope(request.projectId, request.buildId),
+                    sourceId=str(request.sourceEntityId),
+                    targetId=str(request.targetEntityId),
+                    embeddingModel=embedding_model,
+                    embeddingDimension=len(query_vector),
+                    queryVector=list(query_vector),
+                    candidateBudget=candidate_budget,
+                )
+            ]
+        if not records:
+            ranked: list[tuple[float, str, dict[str, Any]]] = []
+        else:
+            flows = [float(record["resourceFlow"]) for record in records]
+            low, high = min(flows), max(flows)
+            ranked = []
+            for record in records:
+                flow = float(record["resourceFlow"])
+                flow_norm = 0.5 if high == low else (flow - low) / (high - low)
+                scores = [float(value) for value in record["semanticScores"]]
+                semantic = sum(scores) / len(scores)
+                quality = float(record["quality"])
+                final = 0.25 * flow_norm + 0.50 * semantic + 0.25 * quality
+                stable_id = "|".join(str(value) for value in record["claimIds"])
+                ranked.append((final, stable_id, record))
+            ranked.sort(key=lambda item: (-item[0], item[1]))
+        selected = ranked[skip : skip + request.maxPaths]
+        has_more = len(ranked) > skip + request.maxPaths
+        claim_ids = list(
+            dict.fromkeys(
+                str(claim_id) for _, _, record in selected for claim_id in record["claimIds"]
+            )
+        )
+        contexts = {
+            str(context["claimId"]): context
+            for context in self._claim_contexts(request.projectId, request.buildId, claim_ids)
+        }
+        paths: list[JsonObject] = []
+        for index, (score, _, record) in enumerate(selected):
+            ids = [str(value) for value in record["claimIds"]]
+            entities = [str(value) for value in record["entityIds"]]
+            predicates = [str(value) for value in record["predicates"]]
+            hops: list[JsonObject] = []
+            for position, claim_id in enumerate(ids):
+                evidence = contexts.get(claim_id, {}).get("evidence", [])
+                hops.append(
+                    {
+                        "fromEntityId": entities[position],
+                        "relationType": predicates[position],
+                        "toEntityId": entities[position + 1],
+                        "assertionId": claim_id,
+                        "evidence": [
+                            _evidence(item) for item in evidence if isinstance(item, dict)
+                        ],
+                    }
+                )
+            paths.append(
+                {
+                    "rank": skip + index + 1,
+                    "score": score,
+                    "explanation": "Evidence-grounded candidate path; not proof of causality.",
+                    "hops": hops,
+                }
+            )
+        return {
+            "resultId": str(request.resultId),
+            "buildId": str(request.buildId),
+            "outcome": "PATHS_FOUND" if paths else "NO_GROUNDED_PATH",
+            "paths": paths,
+            "hasMore": has_more,
+            **({"nextCursor": f"v1:{skip + request.maxPaths}"} if has_more else {}),
+        }
+
+    def search_assertions(self, request: AssertionSearchRequest) -> JsonObject:
+        self._assert_scope(request.projectId, request.buildId)
+        cypher = """
+            MATCH (claim:Claim {projectId: $projectId, buildId: $buildId})
+            WHERE ($status IS NULL OR claim.status = $status)
+              AND ($searchText IS NULL
+                   OR toLower(claim.predicate) CONTAINS toLower($searchText)
+                   OR toLower(coalesce(claim.context, '')) CONTAINS toLower($searchText))
+            OPTIONAL MATCH (claim)-[:SUPPORTED_BY]->(evidence:Evidence)
+            WITH claim, collect(DISTINCT evidence{.*}) AS evidence
+            ORDER BY claim.claimId
+            SKIP $skip LIMIT $size
+            RETURN claim{.*, evidence: evidence} AS assertion
+        """
+        count_query = """
+            MATCH (claim:Claim {projectId: $projectId, buildId: $buildId})
+            WHERE ($status IS NULL OR claim.status = $status)
+              AND ($searchText IS NULL
+                   OR toLower(claim.predicate) CONTAINS toLower($searchText)
+                   OR toLower(coalesce(claim.context, '')) CONTAINS toLower($searchText))
+            RETURN count(claim) AS total
+        """
+        params: dict[str, Any] = {
+            **self._scope(request.projectId, request.buildId),
+            "status": request.status.value if request.status else None,
+            "searchText": request.query,
+            "skip": request.page * request.size,
+            "size": request.size,
+        }
+        with self._driver.session(database=self._database) as session:
+            items = [
+                _assertion(dict(record["assertion"])) for record in session.run(cypher, **params)
+            ]
+            total = int(session.run(count_query, **params).single(strict=True)["total"])
+        pages = (total + request.size - 1) // request.size
+        return {
+            "items": items,
+            "page": {
+                "page": request.page,
+                "size": request.size,
+                "totalElements": total,
+                "totalPages": pages,
+                "first": request.page == 0,
+                "last": request.page + 1 >= pages,
+            },
+        }
+
+    def acceptance_embedding_input(self, request: CurationRequest) -> AcceptanceEmbeddingInput:
+        if request.actionType is not CurationActionType.ACCEPT_EXISTING_ASSERTION:
+            raise GraphValidationError(
+                "acceptance embedding is only valid for assertion acceptance"
+            )
+        self._assert_scope(request.projectId, request.buildId)
+        payload_hash = sha256(request.model_dump_json().encode()).hexdigest()
+        with self._driver.session(database=self._database) as session:
+            prior = session.run(
+                "MATCH (effect:CurationEffect {actionId: $actionId}) "
+                "RETURN effect.payloadHash AS payloadHash, effect.status AS status",
+                actionId=str(request.actionId),
+            ).single()
+            if prior:
+                if prior["payloadHash"] != payload_hash:
+                    raise GraphConflictError("actionId was reused with a different payload")
+                return AcceptanceEmbeddingInput("", "", 0, str(prior["status"]))
+            record = session.run(
+                """
+                MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                      claimId: $claimId, status: 'NEEDS_REVIEW', valid: true})
+                      -[:SUPPORTED_BY]->(evidence:Evidence),
+                      (subject:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: claim.subjectEntityId, active: true}),
+                      (object:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: claim.objectEntityId, active: true})
+                WITH claim, subject, object, collect(DISTINCT evidence) AS evidence
+                WHERE size(evidence) = 1
+                WITH claim, subject, object, evidence[0] AS evidenceUnit
+                MATCH (reference:TripleContextEmbedding {projectId: $projectId,
+                      buildId: $buildId, stale: false})
+                RETURN claim{.*} AS claim, subject{.*} AS subject, object{.*} AS object,
+                       evidenceUnit{.*} AS evidence, reference.model AS model,
+                       reference.dimension AS dimension
+                LIMIT 1
+                """,
+                **self._scope(request.projectId, request.buildId),
+                claimId=str(request.targetId),
+            ).single()
+        if record is None:
+            raise GraphValidationError(
+                "assertion acceptance requires one valid evidence unit, active endpoints, "
+                "and a compatible active-build embedding family"
+            )
+        claim = dict(record["claim"])
+        subject = dict(record["subject"])
+        object_ = dict(record["object"])
+        evidence = dict(record["evidence"])
+        triple = json.dumps(
+            {
+                "subject": {
+                    "name": subject["canonicalName"],
+                    "type": subject["entityType"],
+                },
+                "predicate": claim["predicate"],
+                "object": {
+                    "name": object_["canonicalName"],
+                    "type": object_["entityType"],
+                },
+                "polarity": claim["polarity"],
+                "modality": claim["modality"],
+                "qualifiers": _json_properties(claim.get("qualifiersJson")),
+                "context": claim.get("context", ""),
+                "evidence": evidence["text"],
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        return AcceptanceEmbeddingInput(triple, str(record["model"]), int(record["dimension"]))
+
+    def curate(
+        self,
+        request: CurationRequest,
+        acceptance_embedding: AcceptanceEmbedding | None = None,
+    ) -> JsonObject:
+        self._assert_scope(request.projectId, request.buildId)
+        payload_hash = sha256(request.model_dump_json().encode()).hexdigest()
+        with self._driver.session(database=self._database) as session:
+            status = session.execute_write(
+                self._curate_tx, request, payload_hash, acceptance_embedding
+            )
+        return {"actionId": str(request.actionId), "status": status}
+
+    def _curate_tx(
+        self,
+        tx: ManagedTransaction,
+        request: CurationRequest,
+        payload_hash: str,
+        acceptance_embedding: AcceptanceEmbedding | None,
+    ) -> str:
+        prior = tx.run(
+            "MATCH (effect:CurationEffect {actionId: $actionId}) "
+            "RETURN effect.payloadHash AS payloadHash, effect.status AS status",
+            actionId=str(request.actionId),
+        ).single()
+        if prior:
+            if prior["payloadHash"] != payload_hash:
+                raise GraphConflictError("actionId was reused with a different payload")
+            return str(prior["status"])
+        if (
+            request.actionType is CurationActionType.ACCEPT_EXISTING_ASSERTION
+            and acceptance_embedding is None
+        ):
+            raise GraphValidationError("assertion acceptance requires a compatible embedding")
+        changed = self._apply_curation(tx, request, acceptance_embedding)
+        if changed != 1:
+            raise GraphValidationError("curation target is absent or not in required state")
+        tx.run(
+            "CREATE (:CurationEffect {actionId: $actionId, projectId: $projectId, "
+            "buildId: $buildId, payloadHash: $payloadHash, status: 'APPLIED', "
+            "actionType: $actionType, appliedAt: datetime()})",
+            actionId=str(request.actionId),
+            payloadHash=payload_hash,
+            actionType=request.actionType.value,
+            **self._scope(request.projectId, request.buildId),
+        ).consume()
+        return "APPLIED"
+
+    def validate_finding(self, request: FindingValidityRequest) -> JsonObject:
+        try:
+            self._assert_scope(request.projectId, request.buildId)
+        except GraphScopeNotFoundError:
+            return {"currentValidity": "UNABLE_TO_VERIFY", "checkError": "build unavailable"}
+        with self._driver.session(database=self._database) as session:
+            assertion_count = int(
+                session.run(
+                    "MATCH (claim:Claim {projectId: $projectId, buildId: $buildId}) "
+                    "WHERE claim.claimId IN $ids AND claim.status = 'ACCEPTED' "
+                    "AND claim.valid = true AND claim.active = true RETURN count(claim) AS count",
+                    **self._scope(request.projectId, request.buildId),
+                    ids=[str(value) for value in request.assertionIds],
+                ).single(strict=True)["count"]
+            )
+            evidence_count = int(
+                session.run(
+                    "MATCH (evidence:Evidence {projectId: $projectId, buildId: $buildId}) "
+                    "WHERE evidence.evidenceId IN $ids RETURN count(evidence) AS count",
+                    **self._scope(request.projectId, request.buildId),
+                    ids=[str(value) for value in request.evidenceUnitIds],
+                ).single(strict=True)["count"]
+            )
+        supported = assertion_count == len(request.assertionIds) and evidence_count == len(
+            request.evidenceUnitIds
+        )
+        return {"currentValidity": "STILL_SUPPORTED" if supported else "NO_LONGER_SUPPORTED"}
+
+    def _assert_scope(self, project_id: UUID, build_id: UUID) -> None:
+        with self._driver.session(database=self._database) as session:
+            found = session.run(
+                "MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId}) "
+                "WHERE build.status IN ['READY', 'ACTIVE'] RETURN count(build) AS found",
+                **self._scope(project_id, build_id),
+            ).single(strict=True)["found"]
+        if found != 1:
+            raise GraphScopeNotFoundError("requested graph build is not ready in Project scope")
+
+    @staticmethod
+    def _scope(project_id: UUID, build_id: UUID) -> dict[str, Any]:
+        return {"projectId": str(project_id), "buildId": str(build_id)}
+
+    def _apply_curation(
+        self,
+        session: Any,
+        request: CurationRequest,
+        acceptance_embedding: AcceptanceEmbedding | None,
+    ) -> int:
+        scope = self._scope(request.projectId, request.buildId)
+        target = str(request.targetId)
+        if request.actionType is CurationActionType.DELETE_EXISTING_ENTITY:
+            query = """
+                MATCH (entity:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: $targetId}) WHERE coalesce(entity.active, true)
+                SET entity.active = false, entity.deletedByActionId = $actionId
+                WITH entity
+                OPTIONAL MATCH (entity)-[link:CLAIM_LINK]-()
+                SET link.active = false, link.curatedByActionId = $actionId
+                WITH entity
+                OPTIONAL MATCH (claim:Claim {projectId: $projectId, buildId: $buildId})
+                WHERE claim.subjectEntityId = entity.entityId
+                   OR claim.objectEntityId = entity.entityId
+                SET claim.active = false, claim.curatedByActionId = $actionId
+                RETURN count(DISTINCT entity) AS changed
+            """
+        elif request.actionType is CurationActionType.DELETE_EXISTING_RELATION:
+            query = """
+                MATCH ()-[link:CLAIM_LINK {projectId: $projectId, buildId: $buildId,
+                      claimId: $targetId}]->() WHERE link.active = true
+                SET link.active = false, link.curatedByActionId = $actionId
+                WITH link MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                     claimId: $targetId}) SET claim.active = false,
+                     claim.curatedByActionId = $actionId
+                RETURN count(link) AS changed
+            """
+        elif request.actionType is CurationActionType.ACCEPT_EXISTING_ASSERTION:
+            if acceptance_embedding is None:
+                raise GraphValidationError("assertion acceptance requires a compatible embedding")
+            query = """
+                MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                      claimId: $targetId, status: 'NEEDS_REVIEW', valid: true})
+                      -[:SUPPORTED_BY]->(:Evidence)
+                MATCH (reference:TripleContextEmbedding {projectId: $projectId,
+                      buildId: $buildId, stale: false, model: $embeddingModel})
+                WHERE reference.dimension = size($embeddingVector)
+                WITH claim, head(collect(reference)) AS reference
+                SET claim.status = 'ACCEPTED', claim.active = true,
+                    claim.curatedByActionId = $actionId
+                WITH claim, reference
+                MATCH (subject:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: claim.subjectEntityId}),
+                      (object:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: claim.objectEntityId})
+                MERGE (subject)-[link:CLAIM_LINK {projectId: $projectId, buildId: $buildId,
+                      claimId: claim.claimId}]->(object)
+                SET link.sourceEntityId = subject.entityId, link.targetEntityId = object.entityId,
+                    link.predicate = claim.predicate, link.status = 'ACCEPTED', link.valid = true,
+                    link.active = true, link.quality = claim.quality,
+                    link.evidenceCount = claim.evidenceCount
+                CREATE (embedding:TripleContextEmbedding {projectId: $projectId,
+                      buildId: $buildId, embeddingId: $embeddingId,
+                      claimId: claim.claimId, inputHash: $embeddingInputHash,
+                      inputText: $embeddingInputText, vector: $embeddingVector,
+                      representation: 'TRIPLE_CONTEXT', provider: reference.provider,
+                      model: reference.model, revision: reference.revision,
+                      dimension: size($embeddingVector), normalized: true,
+                      metric: 'cosine', stale: false})
+                MERGE (embedding)-[:EMBEDS_CLAIM]->(claim)
+                RETURN count(claim) AS changed
+            """
+        elif request.actionType is CurationActionType.WITHDRAW_ACCEPTED_ASSERTION:
+            query = """
+                MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                      claimId: $targetId, status: 'ACCEPTED', active: true})
+                SET claim.active = false, claim.curatedByActionId = $actionId
+                WITH claim OPTIONAL MATCH ()-[link:CLAIM_LINK {projectId: $projectId,
+                     buildId: $buildId, claimId: $targetId}]->()
+                SET link.active = false, link.curatedByActionId = $actionId
+                RETURN count(DISTINCT claim) AS changed
+            """
+        else:
+            query = """
+                MATCH (source:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: $targetId}),
+                      (target:Entity {projectId: $projectId, buildId: $buildId,
+                      entityId: $mergeTargetId})
+                WHERE source <> target AND coalesce(source.active, true)
+                      AND coalesce(target.active, true)
+                OPTIONAL MATCH (source)-[outgoing:CLAIM_LINK]->(outTarget:Entity)
+                FOREACH (_ IN CASE WHEN outgoing IS NOT NULL AND outTarget <> target
+                                   THEN [1] ELSE [] END |
+                    MERGE (target)-[replacement:CLAIM_LINK {projectId: $projectId,
+                          buildId: $buildId, claimId: outgoing.claimId}]->(outTarget)
+                    SET replacement = properties(outgoing),
+                        replacement.sourceEntityId = target.entityId,
+                        replacement.curatedByActionId = $actionId)
+                FOREACH (_ IN CASE WHEN outgoing IS NOT NULL THEN [1] ELSE [] END |
+                    SET outgoing.active = false, outgoing.curatedByActionId = $actionId)
+                WITH DISTINCT source, target
+                OPTIONAL MATCH (inSource:Entity)-[incoming:CLAIM_LINK]->(source)
+                FOREACH (_ IN CASE WHEN incoming IS NOT NULL AND inSource <> target
+                                   THEN [1] ELSE [] END |
+                    MERGE (inSource)-[replacement:CLAIM_LINK {projectId: $projectId,
+                          buildId: $buildId, claimId: incoming.claimId}]->(target)
+                    SET replacement = properties(incoming),
+                        replacement.targetEntityId = target.entityId,
+                        replacement.curatedByActionId = $actionId)
+                FOREACH (_ IN CASE WHEN incoming IS NOT NULL THEN [1] ELSE [] END |
+                    SET incoming.active = false, incoming.curatedByActionId = $actionId)
+                WITH DISTINCT source, target
+                SET source.active = false, source.mergedInto = target.entityId,
+                    source.curatedByActionId = $actionId
+                RETURN count(DISTINCT source) AS changed
+            """
+        record = session.run(
+            query,
+            **scope,
+            targetId=target,
+            mergeTargetId=str(request.mergeTargetEntityId) if request.mergeTargetEntityId else None,
+            actionId=str(request.actionId),
+            embeddingId=str(uuid5(NAMESPACE_URL, f"triple-context:{request.targetId}")),
+            embeddingInputHash=(
+                sha256(acceptance_embedding.text.encode()).hexdigest()
+                if acceptance_embedding
+                else None
+            ),
+            embeddingInputText=acceptance_embedding.text if acceptance_embedding else None,
+            embeddingVector=list(acceptance_embedding.vector) if acceptance_embedding else None,
+            embeddingModel=acceptance_embedding.model if acceptance_embedding else None,
+        ).single()
+        return 0 if record is None else int(record["changed"])
+
+
+def _node(value: dict[str, Any]) -> JsonObject:
+    return {
+        "id": value["entityId"],
+        "buildId": value["buildId"],
+        "nodeType": value.get("entityType", "UNKNOWN"),
+        "label": value.get("canonicalName", ""),
+        "aliases": value.get("aliases", []),
+        "status": value.get("status", "ACTIVE"),
+        "paperMentions": value.get("paperMentions", []),
+        "properties": value.get("properties", {}),
+    }
+
+
+def _edge(value: dict[str, Any]) -> JsonObject:
+    return {
+        "id": value["claimId"],
+        "buildId": value["buildId"],
+        "sourceId": value["sourceEntityId"],
+        "targetId": value["targetEntityId"],
+        "relationType": value.get("predicate", "RELATED_TO"),
+        "status": value.get("status", "ACCEPTED"),
+        "valid": bool(value.get("valid", False)),
+        "active": bool(value.get("active", False)),
+        "rankingScore": float(value.get("quality", 0.0)),
+        "evidenceCount": int(value.get("evidenceCount", 1)),
+    }
+
+
+def _evidence(value: dict[str, Any]) -> JsonObject:
+    location = value.get("sourceLocation") or {
+        key: value[key]
+        for key in ("page", "section", "paragraph", "startOffset", "endOffset")
+        if value.get(key) is not None
+    }
+    return {
+        "id": value["evidenceId"],
+        "paperId": value["paperId"],
+        "processingVersionId": value["processingVersionId"],
+        "sourceLocation": location,
+        "text": value["text"],
+        "checksum": value["checksum"],
+    }
+
+
+def _assertion(
+    value: dict[str, Any], evidence_by_id: dict[str, JsonObject] | None = None
+) -> JsonObject:
+    evidence = value.get("evidence", [])
+    if evidence_by_id is not None:
+        ids = value.get("evidenceIds", [])
+        evidence = [evidence_by_id[item] for item in ids if item in evidence_by_id]
+    return {
+        "id": value["claimId"],
+        "buildId": value["buildId"],
+        "subjectEntityId": value["subjectEntityId"],
+        "relationType": value["predicate"],
+        "objectEntityId": value["objectEntityId"],
+        "rankingScore": float(value.get("quality", 0.0)),
+        "status": value["status"],
+        "valid": bool(value["valid"]),
+        "active": bool(value["active"]),
+        "qualifiers": _json_properties(value.get("qualifiersJson")),
+        "evidence": (
+            evidence if evidence_by_id is not None else [_evidence(item) for item in evidence]
+        ),
+    }
+
+
+def _decode_cursor(cursor: str | None) -> int:
+    if cursor is None:
+        return 0
+    prefix, separator, value = cursor.partition(":")
+    if prefix != "v1" or separator != ":" or not value.isdigit():
+        raise GraphValidationError("unsupported hidden-path cursor")
+    return int(value)
+
+
+def _json_properties(value: object) -> JsonObject:
+    if not isinstance(value, str):
+        return {}
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _normalized_name(value: str) -> str:
+    return " ".join(value.casefold().split())
+
+
+def _jaro_winkler(left: str, right: str) -> float:
+    """Dependency-free Jaro-Winkler normalized similarity used only after ANN fallback."""
+    if left == right:
+        return 1.0
+    if not left or not right:
+        return 0.0
+    distance = max(len(left), len(right)) // 2 - 1
+    left_matches = [False] * len(left)
+    right_matches = [False] * len(right)
+    matches = 0
+    for left_index, character in enumerate(left):
+        start = max(0, left_index - distance)
+        end = min(left_index + distance + 1, len(right))
+        for right_index in range(start, end):
+            if right_matches[right_index] or character != right[right_index]:
+                continue
+            left_matches[left_index] = True
+            right_matches[right_index] = True
+            matches += 1
+            break
+    if matches == 0:
+        return 0.0
+    left_order = [left[index] for index, matched in enumerate(left_matches) if matched]
+    right_order = [right[index] for index, matched in enumerate(right_matches) if matched]
+    transpositions = sum(a != b for a, b in zip(left_order, right_order, strict=True)) / 2
+    jaro = (matches / len(left) + matches / len(right) + (matches - transpositions) / matches) / 3
+    prefix = 0
+    for a, b in zip(left[:4], right[:4], strict=False):
+        if a != b:
+            break
+        prefix += 1
+    return jaro + prefix * 0.1 * (1.0 - jaro)

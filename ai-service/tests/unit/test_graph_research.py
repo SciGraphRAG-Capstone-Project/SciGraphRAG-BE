@@ -1,0 +1,317 @@
+from typing import Any, cast
+from uuid import UUID
+
+import pytest
+
+from scigraphrag.application.dto.graph_api import (
+    CurationActionType,
+    CurationRequest,
+    HiddenPathRequest,
+    QaRequest,
+)
+from scigraphrag.application.ports.outbound.graph_repository import (
+    AcceptanceEmbeddingInput,
+    PlanRetrievalResult,
+)
+from scigraphrag.application.ports.outbound.model_provider import (
+    EmbeddingResult,
+    StructuredGenerationResult,
+)
+from scigraphrag.application.use_cases.graph_research import GraphResearch, TraversalBudgetError
+from scigraphrag.pipeline.source.artifact import JsonObject
+
+PROJECT_ID = UUID("10000000-0000-4000-8000-000000000001")
+BUILD_ID = UUID("10000000-0000-4000-8000-000000000002")
+USER_ID = UUID("10000000-0000-4000-8000-000000000003")
+MEMBER_ID = UUID("10000000-0000-4000-8000-000000000004")
+RESULT_ID = UUID("10000000-0000-4000-8000-000000000005")
+EVIDENCE_ID = "10000000-0000-4000-8000-000000000006"
+CLAIM_ID = "10000000-0000-4000-8000-000000000007"
+
+
+class FakeRepository:
+    def __init__(self, contexts: tuple[dict[str, Any], ...]) -> None:
+        self.contexts = contexts
+        self.retrieval: tuple[Any, ...] | None = None
+        self.accepted_embedding: Any = None
+
+    def predicate_registry(self, project_id: UUID, build_id: UUID) -> frozenset[str]:
+        return frozenset({"REDUCES"})
+
+    def retrieve_for_qa(
+        self, project_id: UUID, build_id: UUID, vector: tuple[float, ...], limit: int
+    ) -> tuple[dict[str, Any], ...]:
+        self.retrieval = (project_id, build_id, vector, limit)
+        return self.contexts
+
+    def retrieve_linear_plan(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        plan: Any,
+        root_vector: tuple[float, ...],
+        step_vectors: tuple[tuple[float, ...], ...],
+        **kwargs: Any,
+    ) -> PlanRetrievalResult:
+        self.retrieval = (project_id, build_id, plan, root_vector, step_vectors, kwargs)
+        return PlanRetrievalResult(
+            self.contexts,
+            "10000000-0000-4000-8000-000000000010",
+            1 if self.contexts else 0,
+            None if self.contexts else "NO_VALID_PATH",
+        )
+
+    def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
+        return "scientific connection between aspirin and fever"
+
+    def hidden_paths(self, request: HiddenPathRequest, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "resultId": str(request.resultId),
+            "buildId": str(request.buildId),
+            "outcome": "NO_GROUNDED_PATH",
+            "paths": [],
+        }
+
+    def acceptance_embedding_input(self, request: CurationRequest) -> AcceptanceEmbeddingInput:
+        return AcceptanceEmbeddingInput("triple context", "bge-test", 2)
+
+    def curate(self, request: CurationRequest, acceptance_embedding: Any = None) -> dict[str, Any]:
+        self.accepted_embedding = acceptance_embedding
+        return {"actionId": str(request.actionId), "status": "APPLIED"}
+
+
+class FakeEmbeddings:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.texts: tuple[str, ...] = ()
+
+    def embed(self, texts: tuple[str, ...]) -> EmbeddingResult:
+        self.calls += 1
+        self.texts = texts
+        return EmbeddingResult(
+            vectors=tuple((0.2, 0.8) for _ in texts),
+            response_model="bge-test",
+            dimensions=2,
+        )
+
+
+class FakeLlm:
+    def __init__(self, citations: list[dict[str, Any]]) -> None:
+        self.citations = citations
+        self.calls = 0
+
+    def generate_structured(self, request: Any) -> StructuredGenerationResult:
+        self.calls += 1
+        if self.calls == 1:
+            return StructuredGenerationResult(
+                value={
+                    "planType": "LINEAR",
+                    "rootMention": "aspirin",
+                    "targetVariable": "x1",
+                    "steps": [
+                        {
+                            "stepId": "s1",
+                            "dependsOn": None,
+                            "fromVariable": "x0",
+                            "toVariable": "x1",
+                            "semanticSearchText": "aspirin reduces fever",
+                            "candidatePredicates": ["REDUCES"],
+                            "direction": "OUTGOING",
+                            "constraints": {
+                                "targetEntityTypes": [],
+                                "polarity": None,
+                                "modality": None,
+                                "contextTerms": [],
+                            },
+                        }
+                    ],
+                },
+                raw_text="{}",
+                response_model="qwen-test",
+            )
+        return StructuredGenerationResult(
+            value=cast(
+                JsonObject,
+                {
+                    "outcome": "ANSWERED",
+                    "answer": "Aspirin reduces fever.",
+                    "metrics": [],
+                    "datasets": [],
+                    "experimentalConditions": ["adults"],
+                    "qualifiers": ["oral dose"],
+                    "uncertainty": "One source claim.",
+                    "citations": self.citations,
+                },
+            ),
+            raw_text="{}",
+            response_model="qwen-test",
+        )
+
+
+def _context() -> dict[str, Any]:
+    return {
+        "claimId": CLAIM_ID,
+        "evidence": [
+            {
+                "id": EVIDENCE_ID,
+                "paperId": "10000000-0000-4000-8000-000000000008",
+                "sourceLocation": {"page": 2},
+                "text": "Aspirin reduces fever.",
+            }
+        ],
+    }
+
+
+def _qa() -> QaRequest:
+    return QaRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000009"),
+        resultId=RESULT_ID,
+        idempotencyKey="qa-idempotency-key",
+        projectId=PROJECT_ID,
+        requestedByUserId=USER_ID,
+        requestedByMemberId=MEMBER_ID,
+        buildId=BUILD_ID,
+        question="Does aspirin reduce fever?",
+    )
+
+
+def _service(repository: FakeRepository, embeddings: FakeEmbeddings, llm: FakeLlm) -> GraphResearch:
+    return GraphResearch(
+        cast(Any, repository),
+        embeddings,
+        llm,
+        max_hops=4,
+        max_paths=20,
+        traversal_method_id="research-v1-test",
+        traversal_candidate_budget=50,
+        llm_max_output_tokens=1000,
+    )
+
+
+@pytest.mark.unit
+def test_qa_is_grounded_in_retrieved_claims_and_embeds_query_once() -> None:
+    citation = {
+        "claimId": CLAIM_ID,
+        "evidenceUnitId": EVIDENCE_ID,
+    }
+    grounded_citation = {
+        **citation,
+        "paperId": "10000000-0000-4000-8000-000000000008",
+        "sourceLocation": {"page": 2},
+    }
+    repository = FakeRepository((_context(),))
+    embeddings = FakeEmbeddings()
+
+    result = _service(repository, embeddings, FakeLlm([citation])).qa(_qa())
+
+    assert result["outcome"] == "ANSWERED"
+    assert result["citations"] == [grounded_citation]
+    assert result["retrievalSummary"] == {
+        "eligibleClaims": 1,
+        "embeddingModel": "bge-test",
+        "planType": "LINEAR",
+        "stepCount": 1,
+        "rootEntityId": "10000000-0000-4000-8000-000000000010",
+        "candidatePathCount": 1,
+    }
+    assert embeddings.calls == 1
+    assert embeddings.texts == ("aspirin", "aspirin reduces fever")
+    assert repository.retrieval is not None
+    assert repository.retrieval[0:2] == (PROJECT_ID, BUILD_ID)
+    assert repository.retrieval[3:5] == ((0.2, 0.8), ((0.2, 0.8),))
+    assert repository.retrieval[5] == {
+        "embedding_model": "bge-test",
+        "evidence_limit": 20,
+        "candidate_budget": 50,
+    }
+
+
+@pytest.mark.unit
+def test_qa_rejects_model_citation_outside_retrieved_context() -> None:
+    bad = {
+        "claimId": CLAIM_ID,
+        "evidenceUnitId": "10000000-0000-4000-8000-000000000099",
+    }
+
+    with pytest.raises(ValueError, match="outside retrieved context"):
+        _service(FakeRepository((_context(),)), FakeEmbeddings(), FakeLlm([bad])).qa(_qa())
+
+
+@pytest.mark.unit
+def test_qa_returns_truthful_insufficient_evidence_without_llm_generation() -> None:
+    result = _service(FakeRepository(()), FakeEmbeddings(), FakeLlm([])).qa(_qa())
+
+    assert result["outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert result["citations"] == []
+    assert result["retrievalSummary"]["failureCode"] == "NO_VALID_PATH"
+
+
+@pytest.mark.unit
+def test_hidden_path_fails_closed_above_explicit_runtime_bound() -> None:
+    service = _service(FakeRepository(()), FakeEmbeddings(), FakeLlm([]))
+    request = HiddenPathRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000009"),
+        resultId=RESULT_ID,
+        idempotencyKey="hidden-path-key",
+        projectId=PROJECT_ID,
+        requestedByUserId=USER_ID,
+        requestedByMemberId=MEMBER_ID,
+        buildId=BUILD_ID,
+        sourceEntityId=UUID("10000000-0000-4000-8000-000000000010"),
+        targetEntityId=UUID("10000000-0000-4000-8000-000000000011"),
+        maxHops=5,
+        maxPaths=10,
+    )
+
+    with pytest.raises(TraversalBudgetError):
+        service.hidden_paths(request)
+
+
+@pytest.mark.unit
+def test_hidden_path_uses_compatible_query_embedding_inside_runtime_bound() -> None:
+    repository = FakeRepository(())
+    embeddings = FakeEmbeddings()
+    service = _service(repository, embeddings, FakeLlm([]))
+    request = HiddenPathRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000009"),
+        resultId=RESULT_ID,
+        idempotencyKey="hidden-path-key",
+        projectId=PROJECT_ID,
+        requestedByUserId=USER_ID,
+        requestedByMemberId=MEMBER_ID,
+        buildId=BUILD_ID,
+        sourceEntityId=UUID("10000000-0000-4000-8000-000000000010"),
+        targetEntityId=UUID("10000000-0000-4000-8000-000000000011"),
+        maxHops=3,
+        maxPaths=10,
+    )
+
+    result = service.hidden_paths(request)
+
+    assert result["methodId"] == "research-v1-test"
+    assert embeddings.texts == ("scientific connection between aspirin and fever",)
+
+
+@pytest.mark.unit
+def test_accept_assertion_creates_compatible_triple_context_embedding() -> None:
+    repository = FakeRepository(())
+    embeddings = FakeEmbeddings()
+    request = CurationRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000009"),
+        actionId=UUID("10000000-0000-4000-8000-000000000012"),
+        idempotencyKey="accept-assertion-key",
+        projectId=PROJECT_ID,
+        requestedByUserId=USER_ID,
+        requestedByMemberId=MEMBER_ID,
+        buildId=BUILD_ID,
+        actionType=CurationActionType.ACCEPT_EXISTING_ASSERTION,
+        targetId=UUID(CLAIM_ID),
+        reason="Scientific validation completed",
+    )
+
+    result = _service(repository, embeddings, FakeLlm([])).curate(request)
+
+    assert result["status"] == "APPLIED"
+    assert repository.accepted_embedding.text == "triple context"
+    assert repository.accepted_embedding.vector == (0.2, 0.8)
+    assert repository.accepted_embedding.model == "bge-test"
