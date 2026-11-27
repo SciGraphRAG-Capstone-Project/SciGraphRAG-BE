@@ -66,6 +66,7 @@ class BuildGraph:
             qualitySummary={
                 "entities": len(package.entities),
                 "claims": len(package.claims),
+                "rejectedClaims": package.rejected_claim_count,
                 "eligibleClaims": eligible,
                 "tripleContextEmbeddings": len(package.embeddings),
                 "pipelineConfigId": package.pipeline_config_id,

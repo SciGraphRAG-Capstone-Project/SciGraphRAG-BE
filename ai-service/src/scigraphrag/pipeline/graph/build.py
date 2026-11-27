@@ -68,6 +68,10 @@ class TripleEmbedding:
     vector: tuple[float, ...]
 
 
+class ClaimStageValidationError(ValueError):
+    """A single model-produced Claim failed deterministic stage validation."""
+
+
 @dataclass(frozen=True, slots=True)
 class BuildGraphPackage:
     project_id: UUID
@@ -79,6 +83,7 @@ class BuildGraphPackage:
     claims: tuple[GraphClaim, ...]
     embeddings: tuple[TripleEmbedding, ...]
     model_pins: dict[str, str]
+    rejected_claim_count: int = 0
 
 
 class GraphExtractor:
@@ -104,6 +109,7 @@ class GraphExtractor:
         entities: dict[tuple[str, str], GraphEntity] = {}
         evidence_by_id: dict[UUID, GraphEvidence] = {}
         claims: list[GraphClaim] = []
+        rejected_claim_count = 0
         triple_texts: list[str] = []
         triple_claims: list[UUID] = []
         for paper, artifact in zip(manifest.papers, chunk_artifacts, strict=True):
@@ -130,9 +136,13 @@ class GraphExtractor:
                         entities[key] = entity
                     local_entities[local_id] = entity
                 for item in _object_list(extracted, "claims"):
-                    claim, evidence, triple = self._claim(
-                        manifest, paper, chunk, item, local_entities
-                    )
+                    try:
+                        claim, evidence, triple = self._claim(
+                            manifest, paper, chunk, item, local_entities
+                        )
+                    except ClaimStageValidationError:
+                        rejected_claim_count += 1
+                        continue
                     if evidence.evidence_id in evidence_by_id:
                         raise ValueError("duplicate deterministic Evidence identity")
                     evidence_by_id[evidence.evidence_id] = evidence
@@ -168,6 +178,7 @@ class GraphExtractor:
             claims=tuple(sorted(claims, key=lambda item: str(item.claim_id))),
             embeddings=embeddings,
             model_pins=dict(manifest.scientificConfig),
+            rejected_claim_count=rejected_claim_count,
         )
 
     def _extract_chunk(self, chunk: JsonObject) -> JsonObject:
@@ -180,8 +191,9 @@ class GraphExtractor:
                         content=(
                             "Extract only explicit scientific entities and source-grounded binary "
                             "claims. Evidence quotes must be exact substrings. Do not infer "
-                            "transitive relations. Use NEEDS_REVIEW when polarity, attribution, "
-                            "or endpoints are "
+                            "transitive relations. Claim endpoints must be distinct entities; "
+                            "never emit a self-relation. Use NEEDS_REVIEW when polarity, "
+                            "attribution, or endpoints are "
                             "ambiguous. Judge every claim with G/A/E/C values in [0,1]."
                         ),
                     ),
@@ -200,27 +212,30 @@ class GraphExtractor:
         item: JsonObject,
         local_entities: dict[str, GraphEntity],
     ) -> tuple[GraphClaim, GraphEvidence, str]:
-        local_id = _required_text(item, "localId")
-        subject = local_entities.get(_required_text(item, "subjectLocalId"))
-        object_ = local_entities.get(_required_text(item, "objectLocalId"))
+        local_id = _claim_text(item, "localId")
+        subject = local_entities.get(_claim_text(item, "subjectLocalId"))
+        object_ = local_entities.get(_claim_text(item, "objectLocalId"))
         if subject is None or object_ is None or subject.entity_id == object_.entity_id:
-            raise ValueError("Claim endpoints must resolve to distinct extracted entities")
-        predicate = _required_text(item, "predicate")
-        quote = _required_text(item, "evidenceQuote")
+            raise ClaimStageValidationError(
+                "Claim endpoints must resolve to distinct extracted entities"
+            )
+        predicate = _claim_text(item, "predicate")
+        quote = _claim_text(item, "evidenceQuote")
         chunk_text = _required_text(chunk, "text")
         relative = chunk_text.find(quote)
         if relative < 0:
-            raise ValueError("Claim evidence quote is not an exact chunk substring")
+            raise ClaimStageValidationError("Claim evidence quote is not an exact chunk substring")
         scores = item.get("judge")
         if not isinstance(scores, dict):
-            raise ValueError("Claim judge output is required")
+            raise ClaimStageValidationError("Claim judge output is required")
         values = tuple(
-            _score(scores, field) for field in ("grammar", "attribution", "evidence", "context")
+            _claim_score(scores, field)
+            for field in ("grammar", "attribution", "evidence", "context")
         )
         quality = 0.15 * values[0] + 0.25 * values[1] + 0.35 * values[2] + 0.25 * values[3]
         status = item.get("status")
         if status not in {"ACCEPTED", "NEEDS_REVIEW"}:
-            raise ValueError("Claim status must be ACCEPTED or NEEDS_REVIEW")
+            raise ClaimStageValidationError("Claim status must be ACCEPTED or NEEDS_REVIEW")
         chunk_id = _required_text(chunk, "chunkId")
         claim_id = uuid5(
             NAMESPACE_URL,
@@ -251,14 +266,14 @@ class GraphExtractor:
         )
         qualifiers = item.get("qualifiers", {})
         if not isinstance(qualifiers, dict):
-            raise ValueError("Claim qualifiers must be an object")
+            raise ClaimStageValidationError("Claim qualifiers must be an object")
         claim = GraphClaim(
             claim_id=claim_id,
             subject_entity_id=subject.entity_id,
             object_entity_id=object_.entity_id,
             predicate=predicate,
-            polarity=_required_text(item, "polarity"),
-            modality=_required_text(item, "modality"),
+            polarity=_claim_text(item, "polarity"),
+            modality=_claim_text(item, "modality"),
             qualifiers=qualifiers,
             context=str(item.get("context", "")).strip(),
             quality=quality,
@@ -356,6 +371,20 @@ def _score(value: dict[str, Any], field: str) -> float:
     if isinstance(item, bool) or not isinstance(item, int | float) or not 0 <= item <= 1:
         raise ValueError(f"judge {field} must be within [0,1]")
     return float(item)
+
+
+def _claim_text(value: JsonObject, field: str) -> str:
+    try:
+        return _required_text(value, field)
+    except ValueError as error:
+        raise ClaimStageValidationError(str(error)) from error
+
+
+def _claim_score(value: dict[str, Any], field: str) -> float:
+    try:
+        return _score(value, field)
+    except ValueError as error:
+        raise ClaimStageValidationError(str(error)) from error
 
 
 def _normalize(value: str) -> str:

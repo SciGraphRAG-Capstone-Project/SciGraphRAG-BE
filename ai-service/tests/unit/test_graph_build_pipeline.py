@@ -21,9 +21,16 @@ HASH = "a" * 64
 
 
 class FakeLlm:
-    def __init__(self, *, quote: str = "Aspirin reduces fever.", status: str = "ACCEPTED") -> None:
+    def __init__(
+        self,
+        *,
+        quote: str = "Aspirin reduces fever.",
+        status: str = "ACCEPTED",
+        self_loop: bool = False,
+    ) -> None:
         self.quote = quote
         self.status = status
+        self.self_loop = self_loop
 
     def generate_structured(self, request: Any) -> StructuredGenerationResult:
         return StructuredGenerationResult(
@@ -37,7 +44,7 @@ class FakeLlm:
                         "localId": "c1",
                         "subjectLocalId": "e1",
                         "predicate": "REDUCES",
-                        "objectLocalId": "e2",
+                        "objectLocalId": "e1" if self.self_loop else "e2",
                         "evidenceQuote": self.quote,
                         "polarity": "POSITIVE",
                         "modality": "ASSERTED",
@@ -180,13 +187,31 @@ def test_needs_review_is_visible_but_excluded_from_trusted_vector_index() -> Non
 
 
 @pytest.mark.unit
-def test_rejects_model_evidence_not_present_in_immutable_chunk() -> None:
+def test_rejects_self_loop_claim_without_failing_the_build() -> None:
+    embeddings = FakeEmbeddings()
+    package = GraphExtractor(FakeLlm(self_loop=True), embeddings, llm_max_output_tokens=1000).build(
+        _manifest(), "d" * 64, (_artifact(),)
+    )
+
+    assert len(package.entities) == 2
+    assert package.claims == ()
+    assert package.evidence == ()
+    assert package.embeddings == ()
+    assert package.rejected_claim_count == 1
+    assert embeddings.inputs == ()
+
+
+@pytest.mark.unit
+def test_rejects_model_evidence_not_present_without_failing_the_build() -> None:
     extractor = GraphExtractor(
         FakeLlm(quote="Fabricated evidence."), FakeEmbeddings(), llm_max_output_tokens=1000
     )
 
-    with pytest.raises(ValueError, match="exact chunk substring"):
-        extractor.build(_manifest(), "d" * 64, (_artifact(),))
+    package = extractor.build(_manifest(), "d" * 64, (_artifact(),))
+
+    assert package.claims == ()
+    assert package.evidence == ()
+    assert package.rejected_claim_count == 1
 
 
 @pytest.mark.unit

@@ -69,10 +69,18 @@ class GraphBuildConsumer:
             ValidationError,
             ValueError,
         ) as error:
+            LOGGER.exception(
+                "Graph-build operation failed permanently for build %s (%s)",
+                command.data.buildId,
+                type(error).__name__,
+            )
             await asyncio.to_thread(self._store.fail, command, type(error).__name__)
             await message.ack()
             return
         except Exception:
+            LOGGER.exception(
+                "Graph-build operation failed transiently for build %s", command.data.buildId
+            )
             attempt = _delivery_attempt(message.headers)
             if attempt < 3:
                 next_attempt = attempt + 1
