@@ -15,13 +15,13 @@
     "sourceId": "40000000-0000-4000-8000-000000000008",
     "processingRunId": "40000000-0000-4000-8000-000000000004",
     "parseArtifact": {
-      "key": "projects/40000000-0000-4000-8000-000000000005/papers/40000000-0000-4000-8000-000000000007/processing/40000000-0000-4000-8000-000000000004/parse.json",
+      "key": "projects/40000000-0000-4000-8000-000000000005/papers/40000000-0000-4000-8000-000000000007/processing/40000000-0000-4000-8000-000000000004/parse-artifact.json",
       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "contentType": "application/json",
       "sizeBytes": 100
     },
     "chunkArtifact": {
-      "key": "projects/40000000-0000-4000-8000-000000000005/papers/40000000-0000-4000-8000-000000000007/processing/40000000-0000-4000-8000-000000000004/chunks.json",
+      "key": "projects/40000000-0000-4000-8000-000000000005/papers/40000000-0000-4000-8000-000000000007/processing/40000000-0000-4000-8000-000000000004/chunk-artifact.json",
       "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
       "contentType": "application/json",
       "sizeBytes": 200

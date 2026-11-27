@@ -10,7 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -29,15 +32,44 @@ public class PaperProcessedResultService {
     public boolean accept(byte[] body) {
         try {
             JsonNode event = mapper.readTree(body);
+            requireFields(
+                    event,
+                    "messageId",
+                    "messageType",
+                    "schemaVersion",
+                    "occurredAt",
+                    "producer",
+                    "correlationId",
+                    "causationId",
+                    "aggregateId",
+                    "idempotencyKey",
+                    "data");
             if (!"PAPER_PROCESSED".equals(text(event, "messageType"))
                     || event.required("schemaVersion").asInt() != 1
                     || !"ai-worker".equals(text(event, "producer"))) {
                 throw invalid();
             }
+            OffsetDateTime.parse(text(event, "occurredAt"));
             UUID messageId = uuid(event, "messageId");
             UUID correlationId = uuid(event, "correlationId");
+            uuid(event, "causationId");
             UUID aggregateId = uuid(event, "aggregateId");
+            if (text(event, "idempotencyKey").length() > 255) throw invalid();
             JsonNode data = event.required("data");
+            requireFields(
+                    data,
+                    "projectId",
+                    "jobId",
+                    "paperId",
+                    "sourceId",
+                    "processingRunId",
+                    "parseArtifact",
+                    "chunkArtifact",
+                    "sourceSha256",
+                    "parseArtifactSha256",
+                    "chunkArtifactSha256",
+                    "conversionStatus",
+                    "issueCodes");
             UUID projectId = uuid(data, "projectId");
             UUID jobId = uuid(data, "jobId");
             UUID paperId = uuid(data, "paperId");
@@ -47,10 +79,12 @@ public class PaperProcessedResultService {
             String sourceHash = sha(data, "sourceSha256");
             JsonNode parse = data.required("parseArtifact");
             JsonNode chunks = data.required("chunkArtifact");
+            requireFields(parse, "key", "sha256", "contentType", "sizeBytes");
+            requireFields(chunks, "key", "sha256", "contentType", "sizeBytes");
             String prefix =
                     "projects/" + projectId + "/papers/" + paperId + "/processing/" + runId + "/";
-            String parseKey = objectKey(parse, prefix);
-            String chunkKey = objectKey(chunks, prefix);
+            String parseKey = objectKey(parse, prefix, "parse-artifact.json");
+            String chunkKey = objectKey(chunks, prefix, "chunk-artifact.json");
             String parseHash = sha(parse, "sha256");
             String chunkHash = sha(chunks, "sha256");
             sha(data, "parseArtifactSha256");
@@ -110,14 +144,16 @@ public class PaperProcessedResultService {
                             .getResultList();
             if (rows.size() != 1) throw invalid();
             Object[] row = (Object[]) rows.getFirst();
-            if (!sourceHash.equals(row[1]) || !"RUNNING".equals(row[0])) throw invalid();
+            if (!sourceHash.equals(row[1])
+                    || !("QUEUED".equals(row[0]) || "RUNNING".equals(row[0]))) throw invalid();
             int changed =
                     em.createNativeQuery(
                                     "UPDATE paper_processing_runs SET status = :status, "
                                             + "parse_artifact_key = :parseKey, parse_artifact_sha256 = :parseHash, "
                                             + "chunk_artifact_key = :chunkKey, chunk_artifact_sha256 = :chunkHash, "
                                             + "issue_codes = cast(:issues AS jsonb), completed_at = :now "
-                                            + "WHERE id = :runId AND project_id = :projectId AND status = 'RUNNING'")
+                                            + "WHERE id = :runId AND project_id = :projectId "
+                                            + "AND status IN ('QUEUED', 'RUNNING')")
                             .setParameter("status", status)
                             .setParameter("parseKey", parseKey)
                             .setParameter("parseHash", parseHash)
@@ -166,12 +202,17 @@ public class PaperProcessedResultService {
         return value;
     }
 
-    private static String objectKey(JsonNode object, String prefix) {
+    private static String objectKey(JsonNode object, String prefix, String filename) {
         String key = text(object, "key");
-        if (key.length() > 1024
-                || !key.startsWith(prefix)
-                || key.substring(prefix.length()).contains("/")) throw invalid();
+        if (key.length() > 1024 || !key.equals(prefix + filename)) throw invalid();
         return key;
+    }
+
+    private static void requireFields(JsonNode node, String... expected) {
+        if (!node.isObject()) throw invalid();
+        Set<String> actual = new HashSet<>();
+        node.fieldNames().forEachRemaining(actual::add);
+        if (!actual.equals(Set.of(expected))) throw invalid();
     }
 
     private static String sha256(byte[] body) {

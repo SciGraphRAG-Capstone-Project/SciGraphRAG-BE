@@ -54,4 +54,14 @@ public class GraphBuildQueryJpaRepository {
                         .getResultList();
         return rows.isEmpty() ? null : (Object[]) rows.getFirst();
     }
+
+    public UUID activeBuildId(UUID projectId) {
+        List<?> rows =
+                em.createNativeQuery(
+                                "SELECT id FROM graph_builds WHERE project_id = :projectId "
+                                        + "AND active = true AND status = 'ACTIVE'")
+                        .setParameter("projectId", projectId)
+                        .getResultList();
+        return rows.isEmpty() ? null : (UUID) rows.getFirst();
+    }
 }

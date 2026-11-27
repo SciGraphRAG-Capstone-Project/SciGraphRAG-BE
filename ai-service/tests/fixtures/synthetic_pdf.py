@@ -3,7 +3,7 @@
 from pathlib import Path
 
 
-def write_scientific_pdf(path: Path) -> Path:
+def write_scientific_pdf(path: Path, *, title: str = "Synthetic Scientific Paper") -> Path:
     content = """BT /F1 18 Tf 72 740 Td (Synthetic Scientific Paper) Tj ET
 BT /F1 12 Tf 72 705 Td (Machine-readable experimental results.) Tj ET
 0.8 w 72 610 360 72 re S
@@ -26,7 +26,7 @@ BT /F1 12 Tf 72 560 Td (E = mc^2) Tj ET
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         _stream(content),
     ]
-    path.write_bytes(_pdf(objects))
+    path.write_bytes(_pdf(objects, title=title))
     return path
 
 
@@ -76,21 +76,27 @@ def _stream(content: bytes) -> bytes:
     return f"<< /Length {len(content)} >>\nstream\n".encode() + content + b"endstream"
 
 
-def _pdf(objects: list[bytes]) -> bytes:
+def _pdf(objects: list[bytes], *, title: str | None = None) -> bytes:
+    document_objects = list(objects)
+    info_reference = ""
+    if title is not None:
+        escaped_title = title.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+        document_objects.append(f"<< /Title ({escaped_title}) >>".encode("ascii"))
+        info_reference = f" /Info {len(document_objects)} 0 R"
     output = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = [0]
-    for object_number, body in enumerate(objects, start=1):
+    for object_number, body in enumerate(document_objects, start=1):
         offsets.append(len(output))
         output.extend(f"{object_number} 0 obj\n".encode())
         output.extend(body)
         output.extend(b"\nendobj\n")
     xref_offset = len(output)
-    output.extend(f"xref\n0 {len(objects) + 1}\n".encode())
+    output.extend(f"xref\n0 {len(document_objects) + 1}\n".encode())
     output.extend(b"0000000000 65535 f \n")
     for offset in offsets[1:]:
         output.extend(f"{offset:010d} 00000 n \n".encode())
     output.extend(
-        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\n"
+        f"trailer\n<< /Size {len(document_objects) + 1} /Root 1 0 R{info_reference} >>\n"
         f"startxref\n{xref_offset}\n%%EOF\n".encode()
     )
     return bytes(output)

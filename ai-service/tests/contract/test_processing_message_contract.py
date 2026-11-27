@@ -14,6 +14,7 @@ from scigraphrag.application.dto.processing_message import (
 from scigraphrag.infrastructure.rabbitmq.consumer import decode_command
 
 FIXTURE = Path(__file__).parent / "fixtures" / "process-paper-v1.json"
+REPROCESS_FIXTURE = Path(__file__).parent / "fixtures" / "reprocess-paper-v1.json"
 PROCESSED_FIXTURE = Path(__file__).parent / "fixtures" / "paper-processed-v1.json"
 FAILED_FIXTURE = Path(__file__).parent / "fixtures" / "paper-processing-failed-v1.json"
 
@@ -24,6 +25,16 @@ def test_decodes_neutral_process_paper_fixture() -> None:
 
     assert command.messageType is MessageType.PROCESS_PAPER
     assert command.aggregateId == command.data.processingRunId
+    assert len(payload_hash) == 64
+
+
+@pytest.mark.contract
+def test_decodes_neutral_reprocess_paper_fixture() -> None:
+    command, payload_hash = decode_command(REPROCESS_FIXTURE.read_bytes())
+
+    assert command.messageType is MessageType.REPROCESS_PAPER
+    assert command.aggregateId == command.data.processingRunId
+    assert command.data.previousProcessingRunId is not None
     assert len(payload_hash) == 64
 
 

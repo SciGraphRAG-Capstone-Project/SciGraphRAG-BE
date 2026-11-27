@@ -11,6 +11,10 @@ public interface PaperCommitService {
         return commit(paper);
     }
 
+    default boolean referencesObject(UUID projectId, String objectKey) {
+        return false;
+    }
+
     record PreparedPaper(
             PaperFinalizationService.PaperInput input,
             UUID runId,

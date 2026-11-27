@@ -103,14 +103,18 @@ public class GraphBuildQueryService {
                     (String) row[6],
                     quality,
                     (Boolean) row[8],
-                    row[9] == null ? null : ((OffsetDateTime) row[9]).toInstant(),
-                    ((OffsetDateTime) row[10]).toInstant());
+                    row[9] == null ? null : toInstant(row[9]),
+                    toInstant(row[10]));
         } catch (Exception ex) {
             throw new ApiException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
                     ErrorCode.INTERNAL_ERROR,
                     "Graph build metadata is invalid");
         }
+    }
+
+    private static Instant toInstant(Object value) {
+        return value instanceof Instant instant ? instant : ((OffsetDateTime) value).toInstant();
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

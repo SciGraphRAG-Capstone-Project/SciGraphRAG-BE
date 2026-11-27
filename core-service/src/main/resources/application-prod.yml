@@ -9,6 +9,12 @@ spring:
     driver-class-name: org.postgresql.Driver
   flyway:
     clean-disabled: true
+  rabbitmq:
+    addresses: ${CORE_RABBITMQ_ADDRESSES}
+    username: ${CORE_RABBITMQ_USERNAME}
+    password: ${CORE_RABBITMQ_PASSWORD}
+    ssl:
+      enabled: ${CORE_RABBITMQ_SSL_ENABLED:true}
   mail:
     host: ${CORE_EMAIL_HOST}
     port: ${CORE_EMAIL_PORT}
@@ -28,6 +34,16 @@ springdoc:
     enabled: false
 
 core:
+  ai:
+    base-url: ${CORE_AI_API_BASE_URL}
+    service-token: ${CORE_AI_SERVICE_TOKEN}
+    connect-timeout-millis: ${CORE_AI_CONNECT_TIMEOUT_MILLIS}
+    read-timeout-millis: ${CORE_AI_READ_TIMEOUT_MILLIS}
+  graph:
+    research:
+      result-retention: ${CORE_GRAPH_RESULT_RETENTION}
+      hidden-max-hops: ${CORE_GRAPH_HIDDEN_MAX_HOPS}
+      hidden-max-paths: ${CORE_GRAPH_HIDDEN_MAX_PATHS}
   paper:
     storage:
       region: ${AWS_REGION}

@@ -9,6 +9,18 @@ spring:
     locations: classpath:db/migration
 
 core:
+  ai:
+    base-url: http://127.0.0.1:65535
+    service-token: test-only-core-ai-service-token
+    connect-timeout-millis: 500
+    read-timeout-millis: 1000
+  messaging:
+    enabled: false
+  graph:
+    research:
+      result-retention: 24h
+      hidden-max-hops: 4
+      hidden-max-paths: 20
   paper:
     storage:
       region: us-east-1

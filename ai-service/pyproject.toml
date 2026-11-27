@@ -13,6 +13,7 @@ dependencies = [
     "docling-ibm-models==4.0.4",
     "docling-parse==7.24.2",
     "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
     "neo4j>=5.28,<7",
     "pydantic>=2.10,<3",
     "qwen-vl-utils==0.0.14",
@@ -26,7 +27,6 @@ scigraphrag-ai-worker = "scigraphrag.bootstrap.worker_main:main"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28,<1",
     "mypy>=1.15,<2",
     "pytest>=8.3,<10",
     "pytest-asyncio>=0.25,<2",

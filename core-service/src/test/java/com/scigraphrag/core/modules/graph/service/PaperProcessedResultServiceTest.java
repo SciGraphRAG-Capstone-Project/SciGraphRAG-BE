@@ -34,9 +34,24 @@ class PaperProcessedResultServiceTest {
     @Test
     void matchingRegisteredRunCommitsInboxAndProcessingLineage() throws Exception {
         assertThat(service.accept(fixture())).isTrue();
-        verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE paper_processing_runs")));
+        verify(em)
+                .createNativeQuery(
+                        argThat(
+                                sql ->
+                                        sql.contains("UPDATE paper_processing_runs")
+                                                && sql.contains(
+                                                        "status IN ('QUEUED', 'RUNNING')")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE inbox_events")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("INSERT INTO audit_events")));
+    }
+
+    @Test
+    void queuedRunCanCompleteBecauseTheContractHasNoStartedEvent() throws Exception {
+        when(query.getResultList())
+                .thenReturn(Collections.singletonList(new Object[] {"QUEUED", "a".repeat(64)}));
+
+        assertThat(service.accept(fixture())).isTrue();
+        verify(query).setParameter("status", "READY");
     }
 
     @Test
@@ -144,6 +159,28 @@ class PaperProcessedResultServiceTest {
         rejectBeforeClaim(
                 "projects/40000000-0000-4000-8000-000000000005/papers/",
                 "projects/40000000-0000-4000-8000-000000000009/papers/");
+    }
+
+    @Test
+    void unexpectedEnvelopeFieldIsRejected() throws Exception {
+        rejectBeforeClaim("\"schemaVersion\": 1", "\"schemaVersion\": 1, \"unexpected\": true");
+    }
+
+    @Test
+    void unexpectedDataFieldIsRejected() throws Exception {
+        rejectBeforeClaim(
+                "\"conversionStatus\": \"success\"",
+                "\"conversionStatus\": \"success\", \"unexpected\": true");
+    }
+
+    @Test
+    void unexpectedArtifactFieldIsRejected() throws Exception {
+        rejectBeforeClaim("\"sizeBytes\": 100", "\"sizeBytes\": 100, \"unexpected\": true");
+    }
+
+    @Test
+    void nonCanonicalArtifactFilenameIsRejected() throws Exception {
+        rejectBeforeClaim("parse-artifact.json", "parse.json");
     }
 
     private void rejectBeforeClaim(String original, String replacement) throws Exception {

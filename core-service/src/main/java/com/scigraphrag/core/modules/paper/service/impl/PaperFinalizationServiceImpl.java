@@ -104,7 +104,9 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
                                     requestHash,
                                     size),
                             checkpoint);
-            if (!paperId.equals(result)) storage.delete(finalKey);
+            if (!paperId.equals(result) && !commit.referencesObject(input.projectId(), finalKey)) {
+                storage.delete(finalKey);
+            }
             return result;
         } catch (Exception failure) {
             if (finalWritten) storage.delete(finalKey);

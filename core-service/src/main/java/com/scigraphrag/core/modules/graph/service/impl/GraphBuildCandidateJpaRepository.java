@@ -2,6 +2,7 @@ package com.scigraphrag.core.modules.graph.service.impl;
 
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -66,6 +67,48 @@ public class GraphBuildCandidateJpaRepository {
                                 .setParameter("releaseId", releaseId)
                                 .getSingleResult();
         return count.longValue() == 1;
+    }
+
+    public UUID publishedRelease(UUID projectId) {
+        var rows =
+                em.createNativeQuery(
+                                "SELECT r.id FROM projects p JOIN domain_ontology_releases r "
+                                        + "ON r.research_domain_id=p.research_domain_id "
+                                        + "WHERE p.id=:projectId AND r.status='PUBLISHED' "
+                                        + "ORDER BY r.published_at DESC NULLS LAST, r.created_at DESC LIMIT 1")
+                        .setParameter("projectId", projectId)
+                        .getResultList();
+        return rows.isEmpty() ? null : (UUID) rows.getFirst();
+    }
+
+    public com.scigraphrag.core.modules.graph.service.CreateGraphBuildService.Job job(
+            UUID projectId, UUID jobId, UUID buildId) {
+        Object[] row =
+                (Object[])
+                        em.createNativeQuery(
+                                        "SELECT id, project_id, requested_by_member_id, job_type, "
+                                                + "correlation_id, status, failure_code, created_at, completed_at "
+                                                + "FROM ai_jobs WHERE project_id=:projectId AND id=:jobId")
+                                .setParameter("projectId", projectId)
+                                .setParameter("jobId", jobId)
+                                .getSingleResult();
+        return new com.scigraphrag.core.modules.graph.service.CreateGraphBuildService.Job(
+                (UUID) row[0],
+                (UUID) row[1],
+                (UUID) row[2],
+                (String) row[3],
+                "GRAPH_BUILD",
+                buildId.toString(),
+                (UUID) row[4],
+                (String) row[5],
+                (String) row[6],
+                toInstant(row[7]),
+                null,
+                row[8] == null ? null : toInstant(row[8]));
+    }
+
+    private static Instant toInstant(Object value) {
+        return value instanceof Instant instant ? instant : ((OffsetDateTime) value).toInstant();
     }
 
     public void insertJob(

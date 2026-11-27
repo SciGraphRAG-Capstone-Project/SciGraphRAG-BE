@@ -1,0 +1,162 @@
+package com.scigraphrag.core.modules.graph.service;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.scigraphrag.core.common.api.ErrorCode;
+import com.scigraphrag.core.common.exception.ApiException;
+import com.scigraphrag.core.integration.ai.client.AiGraphClient;
+import com.scigraphrag.core.integration.ai.dto.AiGraphDtos.*;
+import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
+import com.scigraphrag.core.modules.graph.dto.request.GraphQueryRequest;
+import java.util.HashSet;
+import java.util.List;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class GraphDiscoveryService {
+    private final GraphAccessService access;
+    private final AiGraphClient client;
+
+    public JsonNode query(
+            UUID actorId, UUID projectId, UUID correlationId, GraphQueryRequest request) {
+        var scope = access.require(actorId, projectId, ProjectPermissionCode.GRAPH_VIEW, false);
+        if (hasDuplicates(request.entityIds())
+                || hasDuplicates(request.entityTypes())
+                || hasDuplicates(request.relationTypes())) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Graph query filters must contain unique values");
+        }
+        try {
+            Envelope response =
+                    client.query(
+                            new com.scigraphrag.core.integration.ai.dto.AiGraphDtos
+                                    .GraphQueryRequest(
+                                    correlationId,
+                                    projectId,
+                                    actorId,
+                                    scope.memberId(),
+                                    scope.buildId(),
+                                    request.queryType().name(),
+                                    request.text(),
+                                    nullToEmpty(request.entityIds()),
+                                    nullToEmpty(request.entityTypes()),
+                                    nullToEmpty(request.relationTypes()),
+                                    request.maxDepth() == null ? 2 : request.maxDepth(),
+                                    request.maxNodes() == null ? 100 : request.maxNodes()));
+            return validate(response, scope.buildId(), null, "nodes", "edges", "truncated");
+        } catch (RuntimeException failure) {
+            throw AiGraphCallSupport.map(failure);
+        }
+    }
+
+    public JsonNode evidence(
+            UUID actorId, UUID projectId, UUID correlationId, String targetType, UUID targetId) {
+        var scope =
+                access.require(
+                        actorId, projectId, ProjectPermissionCode.GRAPH_EVIDENCE_VIEW, false);
+        try {
+            Envelope response =
+                    client.evidence(
+                            new EvidenceRequest(
+                                    correlationId,
+                                    projectId,
+                                    actorId,
+                                    scope.memberId(),
+                                    scope.buildId(),
+                                    targetType,
+                                    targetId));
+            JsonNode data =
+                    validate(
+                            response,
+                            scope.buildId(),
+                            targetId,
+                            "targetType",
+                            "evidence",
+                            "assertions");
+            if (!targetType.equals(data.path("targetType").asText())) throw invalid();
+            return data;
+        } catch (RuntimeException failure) {
+            throw AiGraphCallSupport.map(failure);
+        }
+    }
+
+    public JsonNode assertions(
+            UUID actorId,
+            UUID projectId,
+            UUID correlationId,
+            String status,
+            String query,
+            int page,
+            int size) {
+        var scope = access.require(actorId, projectId, ProjectPermissionCode.GRAPH_REVIEW, false);
+        try {
+            Envelope response =
+                    client.assertions(
+                            new AssertionSearchRequest(
+                                    correlationId,
+                                    projectId,
+                                    actorId,
+                                    scope.memberId(),
+                                    scope.buildId(),
+                                    status,
+                                    query,
+                                    page,
+                                    size));
+            JsonNode data = requireData(response);
+            if (!data.path("items").isArray() || !data.path("page").isObject()) throw invalid();
+            return data;
+        } catch (RuntimeException failure) {
+            if (failure instanceof ApiException api) throw api;
+            throw AiGraphCallSupport.map(failure);
+        }
+    }
+
+    private static JsonNode validate(
+            Envelope response,
+            UUID buildId,
+            UUID targetId,
+            String requiredOne,
+            String requiredTwo,
+            String requiredThree) {
+        JsonNode data = requireData(response);
+        if (!buildId.toString().equals(data.path("buildId").asText())
+                || !data.has(requiredOne)
+                || !data.has(requiredTwo)
+                || !data.has(requiredThree)
+                || (targetId != null
+                        && !targetId.toString().equals(data.path("targetId").asText()))) {
+            throw invalid();
+        }
+        return data;
+    }
+
+    static JsonNode requireData(Envelope response) {
+        if (response == null
+                || response.code() != 200
+                || response.data() == null
+                || !response.data().isObject()) {
+            throw invalid();
+        }
+        return response.data();
+    }
+
+    private static ApiException invalid() {
+        return new ApiException(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                ErrorCode.AI_SERVICE_UNAVAILABLE,
+                "AI graph response is incompatible with the active build");
+    }
+
+    private static <T> List<T> nullToEmpty(List<T> value) {
+        return value == null ? List.of() : List.copyOf(value);
+    }
+
+    private static <T> boolean hasDuplicates(List<T> values) {
+        return values != null && new HashSet<>(values).size() != values.size();
+    }
+}

@@ -96,6 +96,10 @@ public class GraphBuildManifestService {
 
     public record Manifest(String objectKey, String sha256, int sizeBytes) {}
 
+    public void delete(Manifest manifest) {
+        if (manifest != null) storage.delete(manifest.objectKey());
+    }
+
     private static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));

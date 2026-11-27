@@ -160,6 +160,21 @@ class PaperFinalizationIT {
                 .isEqualTo(1);
         assertThat(
                         jdbc.queryForObject(
+                                "SELECT count(*) FROM paper_processing_runs WHERE project_id = ? AND paper_id = ?",
+                                Integer.class,
+                                project,
+                                paperId))
+                .isEqualTo(1);
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT count(*) FROM outbox_events WHERE aggregate_id IN "
+                                        + "(SELECT id FROM paper_processing_runs WHERE project_id = ? AND paper_id = ?)",
+                                Integer.class,
+                                project,
+                                paperId))
+                .isEqualTo(1);
+        assertThat(
+                        jdbc.queryForObject(
                                 "SELECT DISTINCT access_level FROM paper_sources WHERE paper_id = ?",
                                 String.class,
                                 paperId))

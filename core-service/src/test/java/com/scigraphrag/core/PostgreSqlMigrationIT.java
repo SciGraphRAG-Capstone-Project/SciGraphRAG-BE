@@ -73,7 +73,7 @@ class PostgreSqlMigrationIT {
                           AND table_name IN (
                               'corpora', 'corpus_papers', 'corpus_snapshot_papers',
                               'corpus_snapshots', 'credit_ledger', 'credit_wallets',
-                              'curation_actions', 'entitlement_features',
+                              'entitlement_features',
                               'graph_exports', 'paper_inclusion_decisions',
                               'paper_processing_versions', 'paper_validation_runs',
                               'payment_transactions', 'plan_features', 'plans',
@@ -110,6 +110,7 @@ class PostgreSqlMigrationIT {
                         "domain_ontology_releases",
                         "email_verification_otps",
                         "graph_builds",
+                        "curation_actions",
                         "inbox_events",
                         "outbox_events",
                         "paper_ingestion_batch_items",
@@ -129,11 +130,13 @@ class PostgreSqlMigrationIT {
                         "project_role_permissions",
                         "projects",
                         "research_domains",
+                        "research_findings",
+                        "research_result_snapshots",
                         "users");
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611251500");
+        assertThat(flywayRow.get("version")).isEqualTo("202611271200");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 

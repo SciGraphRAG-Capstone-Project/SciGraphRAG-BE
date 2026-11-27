@@ -5,6 +5,7 @@ import com.scigraphrag.core.modules.paper.entity.PaperEntity;
 import com.scigraphrag.core.modules.paper.repository.PaperJpaRepository;
 import com.scigraphrag.core.modules.paper.service.PaperCommitService;
 import com.scigraphrag.core.modules.paper.service.PaperIngestionCheckpoint;
+import com.scigraphrag.core.modules.paper.service.PaperProcessingCommandService;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.time.Clock;
 import java.util.LinkedHashMap;
@@ -20,6 +21,7 @@ public class PaperCommitServiceImpl implements PaperCommitService {
     private final ProjectService projects;
     private final PaperJpaRepository papers;
     private final AuditService audit;
+    private final PaperProcessingCommandService processing;
     private final Clock clock;
 
     @Override
@@ -89,8 +91,9 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                 existing == null
                         ? prepared.finalKey()
                         : papers.findExistingSourceKey(input.projectId(), finalPaperId);
-        if (sourceObjectKey == null)
+        if (sourceObjectKey == null) {
             throw new IllegalStateException("Existing Paper source missing");
+        }
         papers.insertSource(
                 prepared.sourceId(),
                 input.projectId(),
@@ -119,6 +122,16 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                     prepared.sourceId(),
                     memberId);
         }
+        if (existing == null) {
+            processing.schedule(
+                    input.projectId(),
+                    finalPaperId,
+                    prepared.sourceId(),
+                    sourceObjectKey,
+                    prepared.hash(),
+                    prepared.size(),
+                    prepared.runId());
+        }
         audit.record(
                 input.actorUserId(),
                 memberId,
@@ -128,6 +141,12 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                 finalPaperId,
                 null);
         return finalPaperId;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean referencesObject(UUID projectId, String objectKey) {
+        return papers.isFinalObjectReferenced(projectId, objectKey);
     }
 
     private static Map<String, String> metadataSnapshot(

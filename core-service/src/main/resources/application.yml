@@ -1,6 +1,13 @@
 spring:
   application:
     name: scigraphrag-core-service
+  rabbitmq:
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
   servlet:
     multipart:
       max-file-size: 50MB
@@ -38,7 +45,41 @@ springdoc:
     enabled: false
 
 core:
+  ai:
+    base-url: ${CORE_AI_API_BASE_URL:http://ai-api:8000}
+    service-token: ${CORE_AI_SERVICE_TOKEN:}
+    connect-timeout-millis: ${CORE_AI_CONNECT_TIMEOUT_MILLIS:2000}
+    read-timeout-millis: ${CORE_AI_READ_TIMEOUT_MILLIS:30000}
+  messaging:
+    enabled: ${CORE_MESSAGING_ENABLED:true}
+    outbox-poll-delay: ${CORE_OUTBOX_POLL_DELAY:1s}
+    publisher-confirm-timeout: ${CORE_PUBLISHER_CONFIRM_TIMEOUT:5s}
+  graph:
+    research:
+      result-retention: ${CORE_GRAPH_RESULT_RETENTION:24h}
+      hidden-max-hops: ${CORE_GRAPH_HIDDEN_MAX_HOPS:}
+      hidden-max-paths: ${CORE_GRAPH_HIDDEN_MAX_PATHS:}
+    pipeline:
+      default-config-id: ${CORE_GRAPH_PIPELINE_CONFIG_ID:}
+      llm-provider: ${CORE_GRAPH_LLM_PROVIDER:}
+      llm-model: ${CORE_GRAPH_LLM_MODEL:}
+      llm-revision: ${CORE_GRAPH_LLM_REVISION:}
+      embedding-provider: ${CORE_GRAPH_EMBEDDING_PROVIDER:}
+      embedding-model: ${CORE_GRAPH_EMBEDDING_MODEL:}
+      embedding-revision: ${CORE_GRAPH_EMBEDDING_REVISION:}
+      embedding-dimensions: ${CORE_GRAPH_EMBEDDING_DIMENSIONS:}
+      embedding-normalized: ${CORE_GRAPH_EMBEDDING_NORMALIZED:}
+      embedding-metric: ${CORE_GRAPH_EMBEDDING_METRIC:}
+      embedding-pooling: ${CORE_GRAPH_EMBEDDING_POOLING:}
+      embedding-max-input-tokens: ${CORE_GRAPH_EMBEDDING_MAX_INPUT_TOKENS:}
   paper:
+    processing:
+      configuration-id: ${CORE_PAPER_PROCESSING_CONFIG_ID:docling-v1}
+      max-file-size-bytes: ${CORE_PAPER_PROCESSING_MAX_FILE_SIZE_BYTES:52428800}
+      max-pages: ${CORE_PAPER_PROCESSING_MAX_PAGES:500}
+      timeout-seconds: ${CORE_PAPER_PROCESSING_TIMEOUT_SECONDS:300}
+      chunk-max-characters: ${CORE_PAPER_CHUNK_MAX_CHARACTERS:4000}
+      source-language: ${CORE_PAPER_SOURCE_LANGUAGE:und}
     semantic-scholar:
       base-url: ${CORE_PAPER_SEMANTIC_SCHOLAR_BASE_URL:https://api.semanticscholar.org}
       api-key: ${CORE_PAPER_SEMANTIC_SCHOLAR_API_KEY:}
