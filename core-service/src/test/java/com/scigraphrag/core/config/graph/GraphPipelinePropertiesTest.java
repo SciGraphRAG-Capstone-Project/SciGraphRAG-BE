@@ -14,6 +14,8 @@ class GraphPipelinePropertiesTest {
                         "llm-api",
                         "llm-model",
                         "2026-11-26",
+                        "low",
+                        2048,
                         "embedding-api",
                         "bge-model",
                         "2026-11-26",
@@ -27,6 +29,8 @@ class GraphPipelinePropertiesTest {
         assertThat(properties.resolveConfigId("research-v1")).isEqualTo("research-v1");
         assertThat(properties.pins())
                 .containsEntry("llm.provider", "llm-api")
+                .containsEntry("llm.reasoningEffort", "low")
+                .containsEntry("llm.maxOutputTokens", "2048")
                 .containsEntry("embedding.model", "bge-model")
                 .containsEntry("embedding.dimensions", "768")
                 .containsEntry("embedding.normalized", "true")
@@ -45,6 +49,8 @@ class GraphPipelinePropertiesTest {
                         "llm-api",
                         "llm-model",
                         "",
+                        "low",
+                        2048,
                         "embed",
                         "bge",
                         "v1",
@@ -64,6 +70,8 @@ class GraphPipelinePropertiesTest {
                         "llm-api",
                         "llm-model",
                         "v1",
+                        "low",
+                        2048,
                         "embed",
                         "bge",
                         "v1",
@@ -84,6 +92,8 @@ class GraphPipelinePropertiesTest {
                         "llm-api",
                         "llm-model",
                         "v1",
+                        "low",
+                        2048,
                         "embed",
                         "bge",
                         "v1",

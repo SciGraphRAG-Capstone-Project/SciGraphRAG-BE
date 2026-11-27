@@ -10,6 +10,8 @@ public record GraphPipelineProperties(
         String llmProvider,
         String llmModel,
         String llmRevision,
+        String llmReasoningEffort,
+        Integer llmMaxOutputTokens,
         String embeddingProvider,
         String embeddingModel,
         String embeddingRevision,
@@ -31,6 +33,8 @@ public record GraphPipelineProperties(
         values.put("llm.provider", llmProvider);
         values.put("llm.model", llmModel);
         values.put("llm.revision", llmRevision);
+        values.put("llm.reasoningEffort", llmReasoningEffort);
+        values.put("llm.maxOutputTokens", number(llmMaxOutputTokens));
         values.put("embedding.provider", embeddingProvider);
         values.put("embedding.model", embeddingModel);
         values.put("embedding.revision", embeddingRevision);

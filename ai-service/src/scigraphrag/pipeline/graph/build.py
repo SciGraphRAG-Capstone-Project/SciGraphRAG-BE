@@ -288,8 +288,22 @@ class GraphExtractor:
     def _validate_artifact(
         manifest: GraphBuildManifest, paper: BuildPaperInput, artifact: JsonObject
     ) -> None:
-        if artifact.get("artifactSha256") != paper.processing.chunkSha256:
-            raise ValueError("chunk artifact self-hash differs from manifest")
+        self_hash = artifact.get("artifactSha256")
+        if not isinstance(self_hash, str):
+            raise ValueError("chunk artifact self-hash is missing")
+        semantic_payload = {
+            field: value for field, value in artifact.items() if field != "artifactSha256"
+        }
+        semantic_hash = sha256(
+            json.dumps(
+                semantic_payload,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            ).encode("utf-8")
+        ).hexdigest()
+        if self_hash != semantic_hash:
+            raise ValueError("chunk artifact self-hash is invalid")
         lineage = artifact.get("lineage")
         if not isinstance(lineage, dict):
             raise ValueError("chunk artifact lineage is missing")

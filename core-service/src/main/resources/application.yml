@@ -64,6 +64,8 @@ core:
       llm-provider: ${CORE_GRAPH_LLM_PROVIDER:}
       llm-model: ${CORE_GRAPH_LLM_MODEL:}
       llm-revision: ${CORE_GRAPH_LLM_REVISION:}
+      llm-reasoning-effort: ${CORE_GRAPH_LLM_REASONING_EFFORT:}
+      llm-max-output-tokens: ${CORE_GRAPH_LLM_MAX_OUTPUT_TOKENS:}
       embedding-provider: ${CORE_GRAPH_EMBEDDING_PROVIDER:}
       embedding-model: ${CORE_GRAPH_EMBEDDING_MODEL:}
       embedding-revision: ${CORE_GRAPH_EMBEDDING_REVISION:}

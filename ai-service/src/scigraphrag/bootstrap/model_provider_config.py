@@ -13,6 +13,7 @@ class ModelEndpointSettings:
     api_key: str
     model: str
     revision: str
+    reasoning_effort: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +37,7 @@ class ModelProviderSettings:
             api_key=_required("AI_LLM_API_KEY"),
             model=_required_one("AI_LLM_MODEL", "CORE_GRAPH_LLM_MODEL"),
             revision=_required_one("AI_LLM_REVISION", "CORE_GRAPH_LLM_REVISION"),
+            reasoning_effort=_reasoning_effort(),
         )
         embedding = ModelEndpointSettings(
             provider=_required_one("AI_EMBEDDING_PROVIDER", "CORE_GRAPH_EMBEDDING_PROVIDER"),
@@ -156,4 +158,13 @@ def _bounded_float(name: str, *, default: float, minimum: float, maximum: float)
         raise RuntimeError(f"{name} must be a number") from error
     if not minimum <= value <= maximum:
         raise RuntimeError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _reasoning_effort() -> str | None:
+    value = _required_one("AI_LLM_REASONING_EFFORT", "CORE_GRAPH_LLM_REASONING_EFFORT").lower()
+    if value == "none":
+        return None
+    if value not in {"low", "medium", "xhigh"}:
+        raise RuntimeError("AI_LLM_REASONING_EFFORT must be none, low, medium, or xhigh")
     return value

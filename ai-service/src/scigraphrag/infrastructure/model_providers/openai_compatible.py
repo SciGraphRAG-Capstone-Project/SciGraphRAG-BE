@@ -35,23 +35,25 @@ class OpenAICompatibleLlmProvider:
     def generate_structured(
         self, request: StructuredGenerationRequest
     ) -> StructuredGenerationResult:
+        body: JsonObject = {
+            "model": self._settings.model,
+            "messages": [
+                {"role": message.role, "content": message.content} for message in request.messages
+            ],
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": request.json_schema,
+            },
+            "max_completion_tokens": request.max_output_tokens,
+            "temperature": request.temperature,
+            "stream": False,
+        }
+        if self._settings.reasoning_effort is not None:
+            body["reasoning_effort"] = self._settings.reasoning_effort
         response = _post(
             self._client,
             "/chat/completions",
-            {
-                "model": self._settings.model,
-                "messages": [
-                    {"role": message.role, "content": message.content}
-                    for message in request.messages
-                ],
-                "response_format": {
-                    "type": "json_schema",
-                    "json_schema": request.json_schema,
-                },
-                "max_tokens": request.max_output_tokens,
-                "temperature": request.temperature,
-                "stream": False,
-            },
+            body,
         )
         content = _chat_content(response)
         try:

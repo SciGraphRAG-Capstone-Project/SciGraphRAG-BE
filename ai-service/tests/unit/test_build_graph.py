@@ -35,6 +35,8 @@ def _pins() -> dict[str, str]:
         "llm.provider": "test",
         "llm.model": "qwen",
         "llm.revision": "1",
+        "llm.reasoningEffort": "none",
+        "llm.maxOutputTokens": "1000",
         "embedding.provider": "test",
         "embedding.model": "bge",
         "embedding.revision": "1",

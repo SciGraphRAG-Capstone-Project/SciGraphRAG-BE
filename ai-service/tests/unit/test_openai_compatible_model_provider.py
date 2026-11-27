@@ -23,6 +23,7 @@ def _settings(model: str) -> ModelEndpointSettings:
         api_key="secret",
         model=model,
         revision="provider-managed-2026-11-26",
+        reasoning_effort="low",
     )
 
 
@@ -34,6 +35,9 @@ def test_generates_schema_constrained_json_without_leaking_provider_shape() -> N
         body = json.loads(request.content)
         assert body["model"] == "@cf/qwen/qwen3.8-27b"
         assert body["response_format"]["type"] == "json_schema"
+        assert body["reasoning_effort"] == "low"
+        assert body["max_completion_tokens"] == 100
+        assert "max_tokens" not in body
         return httpx.Response(
             200,
             json={

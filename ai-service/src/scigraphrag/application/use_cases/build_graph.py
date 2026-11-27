@@ -77,6 +77,8 @@ class BuildGraph:
             "llm.provider": self._models.llm.provider,
             "llm.model": self._models.llm.model,
             "llm.revision": self._models.llm.revision,
+            "llm.reasoningEffort": self._models.llm.reasoning_effort or "none",
+            "llm.maxOutputTokens": str(self._models.llm_max_output_tokens),
             "embedding.provider": self._models.embedding.provider,
             "embedding.model": self._models.embedding.model,
             "embedding.revision": self._models.embedding.revision,

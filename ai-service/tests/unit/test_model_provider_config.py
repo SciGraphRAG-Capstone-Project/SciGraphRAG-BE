@@ -10,6 +10,7 @@ def model_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         "CORE_GRAPH_LLM_PROVIDER": "cloudflare-workers-ai",
         "CORE_GRAPH_LLM_MODEL": "@cf/qwen/qwen3.8-27b",
         "CORE_GRAPH_LLM_REVISION": "provider-managed-2026-11-26",
+        "CORE_GRAPH_LLM_REASONING_EFFORT": "low",
         "CORE_GRAPH_EMBEDDING_PROVIDER": "cloudflare-workers-ai",
         "CORE_GRAPH_EMBEDDING_MODEL": "@cf/baai/bge-base-en-v1.5",
         "CORE_GRAPH_EMBEDDING_REVISION": "provider-managed-2026-11-26",
@@ -35,6 +36,7 @@ def test_loads_replaceable_provider_settings_from_shared_manifest_pins(
 
     assert settings.pipeline_config_id == "research-v1-cloudflare-2026-11"
     assert settings.llm.model == "@cf/qwen/qwen3.8-27b"
+    assert settings.llm.reasoning_effort == "low"
     assert settings.embedding.model == "@cf/baai/bge-base-en-v1.5"
     assert settings.embedding_dimensions == 768
     assert settings.embedding_normalized is True
@@ -83,4 +85,14 @@ def test_rejects_incompatible_embedding_metric(
     monkeypatch.setenv("CORE_GRAPH_EMBEDDING_METRIC", "euclidean")
 
     with pytest.raises(RuntimeError, match="must be cosine"):
+        ModelProviderSettings.from_environment()
+
+
+@pytest.mark.unit
+def test_rejects_invalid_reasoning_effort(
+    model_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CORE_GRAPH_LLM_REASONING_EFFORT", "extreme")
+
+    with pytest.raises(RuntimeError, match="AI_LLM_REASONING_EFFORT"):
         ModelProviderSettings.from_environment()

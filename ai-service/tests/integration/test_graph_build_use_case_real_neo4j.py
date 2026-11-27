@@ -103,6 +103,8 @@ def test_verified_build_use_case_creates_retrieval_ready_real_neo4j_index() -> N
         "llm.provider": "test",
         "llm.model": "qwen-test",
         "llm.revision": "1",
+        "llm.reasoningEffort": "none",
+        "llm.maxOutputTokens": "1000",
         "embedding.provider": "test",
         "embedding.model": "bge-test",
         "embedding.revision": "1",

@@ -58,6 +58,8 @@ CORE_GRAPH_PIPELINE_CONFIG_ID=research-v1-cloudflare-2026-11
 CORE_GRAPH_LLM_PROVIDER=cloudflare-workers-ai
 CORE_GRAPH_LLM_MODEL=@cf/qwen/qwen3.8-27b
 CORE_GRAPH_LLM_REVISION=provider-managed-2026-11-26
+CORE_GRAPH_LLM_REASONING_EFFORT=low
+CORE_GRAPH_LLM_MAX_OUTPUT_TOKENS=2048
 CORE_GRAPH_EMBEDDING_PROVIDER=cloudflare-workers-ai
 CORE_GRAPH_EMBEDDING_MODEL=@cf/baai/bge-base-en-v1.5
 CORE_GRAPH_EMBEDDING_REVISION=provider-managed-2026-11-26
@@ -82,8 +84,7 @@ AI_LLM_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
 AI_LLM_API_KEY=<CLOUDFLARE_WORKERS_AI_TOKEN>
 AI_EMBEDDING_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
 AI_EMBEDDING_API_KEY=<CLOUDFLARE_WORKERS_AI_TOKEN>
-AI_MODEL_REQUEST_TIMEOUT_SECONDS=60
-AI_LLM_MAX_OUTPUT_TOKENS=4096
+AI_MODEL_REQUEST_TIMEOUT_SECONDS=180
 ```
 
 Do not add quotes around ordinary values. Do not put the token in `.env.example`, command history,

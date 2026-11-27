@@ -1,3 +1,5 @@
+import json
+from hashlib import sha256
 from typing import Any
 from uuid import UUID
 
@@ -114,8 +116,7 @@ def _manifest() -> GraphBuildManifest:
 
 
 def _artifact() -> dict[str, Any]:
-    return {
-        "artifactSha256": HASH,
+    artifact: dict[str, Any] = {
         "lineage": {
             "projectId": str(PROJECT_ID),
             "paperId": str(PAPER_ID),
@@ -132,6 +133,20 @@ def _artifact() -> dict[str, Any]:
             }
         ],
     }
+    _rehash_artifact(artifact)
+    return artifact
+
+
+def _rehash_artifact(artifact: dict[str, Any]) -> None:
+    payload = {field: value for field, value in artifact.items() if field != "artifactSha256"}
+    artifact["artifactSha256"] = sha256(
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 @pytest.mark.unit
@@ -178,8 +193,20 @@ def test_rejects_model_evidence_not_present_in_immutable_chunk() -> None:
 def test_rejects_cross_project_chunk_lineage() -> None:
     artifact = _artifact()
     artifact["lineage"]["projectId"] = "10000000-0000-4000-8000-000000000099"
+    _rehash_artifact(artifact)
 
     with pytest.raises(ValueError, match="lineage differs"):
+        GraphExtractor(FakeLlm(), FakeEmbeddings(), llm_max_output_tokens=1000).build(
+            _manifest(), "d" * 64, (artifact,)
+        )
+
+
+@pytest.mark.unit
+def test_rejects_invalid_chunk_artifact_self_hash() -> None:
+    artifact = _artifact()
+    artifact["chunks"][0]["text"] = "Tampered content."
+
+    with pytest.raises(ValueError, match="self-hash is invalid"):
         GraphExtractor(FakeLlm(), FakeEmbeddings(), llm_max_output_tokens=1000).build(
             _manifest(), "d" * 64, (artifact,)
         )
