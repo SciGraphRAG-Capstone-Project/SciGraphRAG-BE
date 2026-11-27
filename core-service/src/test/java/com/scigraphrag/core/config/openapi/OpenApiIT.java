@@ -99,7 +99,16 @@ class OpenApiIT {
                         "/api/v1/admin/research-domains/{domainId}/ontology/{releaseVersion}/publish",
                         "/api/v1/admin/research-domains/{domainId}/ontology/{releaseVersion}/status",
                         "/api/v1/projects/{projectId}/ownership-transfers",
-                        "/api/v1/ownership-transfers/{transferId}/accept");
+                        "/api/v1/ownership-transfers/{transferId}/accept",
+                        "/api/v1/projects/{projectId}/graph/query",
+                        "/api/v1/projects/{projectId}/graph/entities/{entityId}/evidence",
+                        "/api/v1/projects/{projectId}/graph/relations/{relationId}/evidence",
+                        "/api/v1/projects/{projectId}/graph/qa",
+                        "/api/v1/projects/{projectId}/graph/hidden-paths",
+                        "/api/v1/projects/{projectId}/graph/assertions",
+                        "/api/v1/projects/{projectId}/graph/curation-actions",
+                        "/api/v1/projects/{projectId}/findings",
+                        "/api/v1/projects/{projectId}/findings/{findingId}");
         assertThat(swaggerUi.statusCode()).isEqualTo(200);
         assertThat(swaggerUi.body()).containsIgnoringCase("swagger");
     }

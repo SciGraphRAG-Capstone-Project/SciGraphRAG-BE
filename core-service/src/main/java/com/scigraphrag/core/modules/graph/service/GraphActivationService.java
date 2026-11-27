@@ -2,47 +2,99 @@ package com.scigraphrag.core.modules.graph.service;
 
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
+import jakarta.persistence.EntityManager;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+/** Applies a verified worker outcome inside the Core business transaction. */
 @Service
 @RequiredArgsConstructor
 public class GraphActivationService {
-
-    private final JdbcTemplate jdbcTemplate;
+    private final EntityManager em;
 
     @Transactional
-    public int activateReadyBuild(UUID buildId, UUID projectId) {
-        jdbcTemplate.queryForList(
-                "SELECT pg_advisory_xact_lock(hashtextextended(?::text, 0))", projectId);
-        Integer ready =
-                jdbcTemplate.queryForObject(
-                        "SELECT count(*) FROM (SELECT id FROM graph_builds WHERE id = ? AND project_id = ? AND status = 'READY' FOR UPDATE) candidate",
-                        Integer.class,
-                        buildId,
-                        projectId);
-        if (ready == null || ready != 1) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT, ErrorCode.BUILD_NOT_READY, "Graph build is not ready");
+    public boolean applyResult(
+            UUID projectId, UUID buildId, UUID jobId, String manifestHash, GateResult gates) {
+        // Serialize candidate/active transitions for this Project.
+        em.createNativeQuery("SELECT id FROM projects WHERE id = :projectId FOR UPDATE")
+                .setParameter("projectId", projectId)
+                .getSingleResult();
+        var rows =
+                em.createNativeQuery(
+                                "SELECT status, manifest_hash, ai_job_id FROM graph_builds "
+                                        + "WHERE id = :buildId AND project_id = :projectId FOR UPDATE")
+                        .setParameter("buildId", buildId)
+                        .setParameter("projectId", projectId)
+                        .getResultList();
+        if (rows.size() != 1) {
+            throw conflict(ErrorCode.BUILD_VERSION_CONFLICT, "Build does not belong to Project");
         }
-        jdbcTemplate.update(
-                "UPDATE graph_builds SET active = false WHERE project_id = ? AND active = true",
-                projectId);
-        int activated =
-                jdbcTemplate.update(
-                        "UPDATE graph_builds SET active = true, activated_at = now() WHERE id = ? AND project_id = ? AND status = 'READY' AND active = false",
-                        buildId,
-                        projectId);
-        if (activated != 1) {
-            throw new ApiException(
-                    HttpStatus.CONFLICT,
-                    ErrorCode.BUILD_VERSION_CONFLICT,
-                    "Graph activation conflicted");
+        Object[] row = (Object[]) rows.getFirst();
+        if (!jobId.equals(row[2]) || !manifestHash.equals(row[1])) {
+            throw conflict(ErrorCode.BUILD_VERSION_CONFLICT, "Build result lineage mismatch");
         }
-        return activated;
+        if ("ACTIVE".equals(row[0])) {
+            return true;
+        }
+        if (!"VALIDATING".equals(row[0])) {
+            throw conflict(ErrorCode.BUILD_NOT_READY, "Candidate is not validating");
+        }
+        if (gates == null || !gates.allPassed()) {
+            em.createNativeQuery(
+                            "UPDATE graph_builds SET status = 'FAILED', completed_at = now() "
+                                    + "WHERE id = :buildId AND project_id = :projectId")
+                    .setParameter("buildId", buildId)
+                    .setParameter("projectId", projectId)
+                    .executeUpdate();
+            em.createNativeQuery(
+                            "UPDATE ai_jobs SET status = 'FAILED', updated_at = now(), completed_at = now() "
+                                    + "WHERE id = :jobId AND project_id = :projectId")
+                    .setParameter("jobId", jobId)
+                    .setParameter("projectId", projectId)
+                    .executeUpdate();
+            return false;
+        }
+        em.createNativeQuery(
+                        "UPDATE graph_builds SET active = false WHERE project_id = :projectId AND active")
+                .setParameter("projectId", projectId)
+                .executeUpdate();
+        int updated =
+                em.createNativeQuery(
+                                "UPDATE graph_builds SET active = true, status = 'ACTIVE', "
+                                        + "activated_at = now(), completed_at = now() "
+                                        + "WHERE id = :buildId AND project_id = :projectId AND status = 'VALIDATING'")
+                        .setParameter("buildId", buildId)
+                        .setParameter("projectId", projectId)
+                        .executeUpdate();
+        if (updated != 1) {
+            throw conflict(ErrorCode.BUILD_VERSION_CONFLICT, "Graph activation conflicted");
+        }
+        em.createNativeQuery(
+                        "UPDATE ai_jobs SET status = 'SUCCEEDED', updated_at = now(), completed_at = now() "
+                                + "WHERE id = :jobId AND project_id = :projectId")
+                .setParameter("jobId", jobId)
+                .setParameter("projectId", projectId)
+                .executeUpdate();
+        return true;
+    }
+
+    public record GateResult(
+            boolean artifactGatePassed,
+            boolean scientificGatePassed,
+            boolean integrityGatePassed,
+            boolean retrievalReadinessGatePassed) {
+        public boolean allPassed() {
+            return artifactGatePassed
+                    && scientificGatePassed
+                    && integrityGatePassed
+                    && retrievalReadinessGatePassed;
+        }
+    }
+
+    private static ApiException conflict(ErrorCode code, String message) {
+        return new ApiException(HttpStatus.CONFLICT, code, message);
     }
 }

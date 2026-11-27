@@ -1,0 +1,35 @@
+{
+  "messageId": "21000000-0000-0000-0000-000000000001",
+  "messageType": "REPROCESS_PAPER",
+  "schemaVersion": 1,
+  "occurredAt": "2026-11-20T00:02:00Z",
+  "producer": "core-platform-service",
+  "correlationId": "21000000-0000-0000-0000-000000000002",
+  "causationId": "20000000-0000-0000-0000-000000000001",
+  "aggregateId": "21000000-0000-0000-0000-000000000003",
+  "idempotencyKey": "reprocess:21000000-0000-0000-0000-000000000003",
+  "data": {
+    "projectId": "20000000-0000-0000-0000-000000000003",
+    "jobId": "21000000-0000-0000-0000-000000000004",
+    "paperId": "20000000-0000-0000-0000-000000000005",
+    "sourceId": "20000000-0000-0000-0000-000000000006",
+    "processingRunId": "21000000-0000-0000-0000-000000000003",
+    "configurationId": "docling-v1-reprocess",
+    "sourceObject": {
+      "key": "projects/20000000-0000-0000-0000-000000000003/papers/20000000-0000-0000-0000-000000000005/sources/20000000-0000-0000-0000-000000000006/source.pdf",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "contentType": "application/pdf",
+      "sizeBytes": 128
+    },
+    "parseLimits": {
+      "maxFileSizeBytes": 1000000,
+      "maxPages": 100,
+      "timeoutSeconds": 180
+    },
+    "chunking": {
+      "maxCharacters": 4000,
+      "sourceLanguage": "en"
+    },
+    "previousProcessingRunId": "20000000-0000-0000-0000-000000000007"
+  }
+}

@@ -26,12 +26,17 @@ async def run_worker(settings: WorkerSettings) -> None:
     )
     try:
         await asyncio.to_thread(store.ensure_schema)
-        artifacts = S3ArtifactStore(
-            bucket=settings.s3_bucket,
+        sources = S3ArtifactStore(
+            bucket=settings.source_s3_bucket,
             endpoint_url=settings.s3_endpoint_url,
             region_name=settings.aws_region,
         )
-        use_case = ProcessPaper(DoclingPdfParser(), artifacts)
+        artifacts = S3ArtifactStore(
+            bucket=settings.artifact_s3_bucket,
+            endpoint_url=settings.s3_endpoint_url,
+            region_name=settings.aws_region,
+        )
+        use_case = ProcessPaper(DoclingPdfParser(), sources, artifacts)
         connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         async with connection:
             channel = await connection.channel(publisher_confirms=True)
@@ -40,7 +45,7 @@ async def run_worker(settings: WorkerSettings) -> None:
             consumer = PaperProcessingConsumer(
                 store,
                 use_case,
-                RabbitRetryPublisher(topology.retry_exchange, topology.dead_letter_exchange),
+                RabbitRetryPublisher(topology.retry_exchange),
             )
             await topology.process_queue.consume(consumer, no_ack=False)
             publisher = OutboxPublisher(store, topology.event_exchange)

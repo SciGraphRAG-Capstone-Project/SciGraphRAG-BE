@@ -44,6 +44,88 @@ uv sync --locked
 that the lockfile is stale, do not regenerate it implicitly; confirm that the dependency change is
 intentional and belongs to the current task.
 
+## Research-v1 hosted model setup
+
+Research-v1 keeps scientific pipeline code independent from the hosted vendor. The application
+ports are implemented by an OpenAI-compatible HTTPS adapter; Core pins the immutable build
+configuration, while AI API/Worker receive credentials only from local environment or deployment
+secrets. Never commit a real token.
+
+The approved research-v1 values are:
+
+```dotenv
+CORE_GRAPH_PIPELINE_CONFIG_ID=research-v1-cloudflare-2026-11
+CORE_GRAPH_LLM_PROVIDER=cloudflare-workers-ai
+CORE_GRAPH_LLM_MODEL=@cf/qwen/qwen3.8-27b
+CORE_GRAPH_LLM_REVISION=provider-managed-2026-11-26
+CORE_GRAPH_EMBEDDING_PROVIDER=cloudflare-workers-ai
+CORE_GRAPH_EMBEDDING_MODEL=@cf/baai/bge-base-en-v1.5
+CORE_GRAPH_EMBEDDING_REVISION=provider-managed-2026-11-26
+CORE_GRAPH_EMBEDDING_DIMENSIONS=768
+CORE_GRAPH_EMBEDDING_NORMALIZED=true
+CORE_GRAPH_EMBEDDING_METRIC=cosine
+CORE_GRAPH_EMBEDDING_POOLING=cls
+CORE_GRAPH_EMBEDDING_MAX_INPUT_TOKENS=512
+```
+
+Create Cloudflare credentials from **Workers AI -> Use REST API -> Create a Workers AI API
+Token**. Copy the Account ID shown on the same page. Restrict the token to the intended account and
+Workers AI permissions. Cloudflare shows the token secret only when it is created, so store it in
+the local ignored `.env` or a deployment secret manager.
+
+Replace the Account ID in both endpoint URLs and add separate variables for the two replaceable
+ports. The same token may be supplied to both variables for research-v1, but keeping two variable
+names allows later providers to use separate credentials without code changes:
+
+```dotenv
+AI_LLM_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
+AI_LLM_API_KEY=<CLOUDFLARE_WORKERS_AI_TOKEN>
+AI_EMBEDDING_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
+AI_EMBEDDING_API_KEY=<CLOUDFLARE_WORKERS_AI_TOKEN>
+AI_MODEL_REQUEST_TIMEOUT_SECONDS=60
+AI_LLM_MAX_OUTPUT_TOKENS=4096
+```
+
+Do not add quotes around ordinary values. Do not put the token in `.env.example`, command history,
+screenshots, fixtures, RabbitMQ payloads, graph manifests, or logs. A future provider/model change
+must use a new `CORE_GRAPH_PIPELINE_CONFIG_ID`; embedding changes require a new compatible vector
+index and full re-embedding instead of mixing vectors with an existing build.
+
+The deterministic unit suite never contacts Cloudflare or consumes quota:
+
+```powershell
+uv run python -m pytest tests/unit/test_model_provider_config.py `
+  tests/unit/test_openai_compatible_model_provider.py --no-cov -vv
+```
+
+External smoke tests are intentionally separate from ordinary CI and must use an approved sandbox
+credential. Do not mark the production model gate complete from mocked tests alone.
+
+PowerShell and pytest do not load the ignored root `.env` automatically. From `ai-service`, load it
+into the current PowerShell process without printing secret values, then run the opt-in live
+compatibility smoke explicitly:
+
+```powershell
+Get-Content ..\.env | ForEach-Object {
+  if ($_ -match '^\s*#' -or $_ -notmatch '=') { return }
+  $name, $value = $_ -split '=', 2
+  [Environment]::SetEnvironmentVariable(
+    $name.Trim(),
+    $value.Trim().Trim('"').Trim("'"),
+    'Process'
+  )
+}
+
+$env:AI_PROVIDER_EXTERNAL = "1"
+uv run python -m pytest tests/external/test_cloudflare_model_provider.py --no-cov -vv
+Remove-Item Env:AI_PROVIDER_EXTERNAL
+```
+
+The smoke sends one minimal structured-generation request and one minimal embedding request. It
+therefore consumes provider quota and must never run in ordinary CI. A pass confirms HTTP/auth,
+structured JSON compatibility, model availability, and the pinned 768-dimensional embedding
+contract; it does not by itself complete the end-to-end build/index gate.
+
 ## Local quality gate
 
 ```powershell
@@ -93,7 +175,9 @@ uv run scigraphrag-ai-worker
 The Worker validates all required `AI_*` settings at startup, declares the process/retry/DLQ/event
 topology, and then runs until interrupted. It never opens an HTTP listener. Commands are accepted
 only as versioned neutral JSON; PDFs cross the broker only as S3 object references with SHA-256,
-content type, and size.
+content type, and size. `AI_SOURCE_S3_BUCKET` is the read-only source bucket populated by Core,
+while `AI_ARTIFACT_S3_BUCKET` is the AI-owned destination for parse and chunk artifacts. Production
+credentials should grant only the corresponding source-read and artifact-write permissions.
 
 AI-201 uses retry delays of 10 seconds, 60 seconds, and 5 minutes before the domain DLQ. It writes
 Inbox, TaskExecution, and result Outbox state to Neo4j before acknowledging a command. Result

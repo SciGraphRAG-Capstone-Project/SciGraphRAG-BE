@@ -16,7 +16,7 @@
     "processingRunId": "20000000-0000-0000-0000-000000000007",
     "configurationId": "docling-v1",
     "sourceObject": {
-      "key": "projects/p/papers/x/source.pdf",
+      "key": "projects/20000000-0000-0000-0000-000000000003/papers/20000000-0000-0000-0000-000000000005/sources/20000000-0000-0000-0000-000000000006/source.pdf",
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "contentType": "application/pdf",
       "sizeBytes": 128

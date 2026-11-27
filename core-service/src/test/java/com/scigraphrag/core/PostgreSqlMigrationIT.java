@@ -71,9 +71,9 @@ class PostgreSqlMigrationIT {
                         FROM information_schema.tables
                         WHERE table_schema = 'public'
                           AND table_name IN (
-                              'ai_jobs', 'corpora', 'corpus_papers', 'corpus_snapshot_papers',
+                              'corpora', 'corpus_papers', 'corpus_snapshot_papers',
                               'corpus_snapshots', 'credit_ledger', 'credit_wallets',
-                              'curation_actions', 'entitlement_features', 'graph_builds',
+                              'entitlement_features',
                               'graph_exports', 'paper_inclusion_decisions',
                               'paper_processing_versions', 'paper_validation_runs',
                               'payment_transactions', 'plan_features', 'plans',
@@ -100,6 +100,7 @@ class PostgreSqlMigrationIT {
         assertThat(excludedLegacyTableCount).isZero();
         assertThat(currentCoreTables)
                 .containsExactlyInAnyOrder(
+                        "ai_jobs",
                         "audit_events",
                         "admin_idempotency_records",
                         "auth_identities",
@@ -108,12 +109,15 @@ class PostgreSqlMigrationIT {
                         "domain_relation_types",
                         "domain_ontology_releases",
                         "email_verification_otps",
+                        "graph_builds",
+                        "curation_actions",
                         "inbox_events",
                         "outbox_events",
                         "paper_ingestion_batch_items",
                         "paper_ingestion_batches",
                         "paper_ingestion_object_intents",
                         "paper_ingestion_runs",
+                        "paper_processing_runs",
                         "paper_sources",
                         "papers",
                         "ownership_recovery_cases",
@@ -126,11 +130,13 @@ class PostgreSqlMigrationIT {
                         "project_role_permissions",
                         "projects",
                         "research_domains",
+                        "research_findings",
+                        "research_result_snapshots",
                         "users");
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611251300");
+        assertThat(flywayRow.get("version")).isEqualTo("202611271200");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 

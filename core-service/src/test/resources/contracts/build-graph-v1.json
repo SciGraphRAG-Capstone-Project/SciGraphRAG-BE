@@ -1,0 +1,21 @@
+{
+  "messageId": "10000000-0000-4000-8000-000000000001",
+  "messageType": "BUILD_GRAPH",
+  "schemaVersion": 1,
+  "occurredAt": "2026-11-25T00:00:00Z",
+  "producer": "core-platform-service",
+  "correlationId": "10000000-0000-4000-8000-000000000002",
+  "causationId": null,
+  "aggregateId": "10000000-0000-4000-8000-000000000003",
+  "idempotencyKey": "project-build-request-1",
+  "data": {
+    "projectId": "10000000-0000-4000-8000-000000000004",
+    "jobId": "10000000-0000-4000-8000-000000000005",
+    "buildId": "10000000-0000-4000-8000-000000000003",
+    "paperManifestId": "10000000-0000-4000-8000-000000000006",
+    "ontologyReleaseId": "10000000-0000-4000-8000-000000000007",
+    "requestedByMemberId": "10000000-0000-4000-8000-000000000008",
+    "manifestObjectKey": "manifests/10000000-0000-4000-8000-000000000003.json",
+    "manifestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}
