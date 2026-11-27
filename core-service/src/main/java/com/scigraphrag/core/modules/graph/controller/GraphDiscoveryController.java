@@ -1,6 +1,7 @@
 package com.scigraphrag.core.modules.graph.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scigraphrag.core.common.api.ApiResponse;
 import com.scigraphrag.core.common.web.CorrelationIdFilter;
 import com.scigraphrag.core.common.web.CurrentUserId;
@@ -33,9 +34,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class GraphDiscoveryController {
     private final GraphDiscoveryService discovery;
     private final ResearchResultService research;
+    private final ObjectMapper objectMapper;
 
     @PostMapping("/api/v1/projects/{projectId}/graph/query")
-    public ApiResponse<JsonNode> query(
+    public ApiResponse<Object> query(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
@@ -43,11 +45,11 @@ public class GraphDiscoveryController {
         return ApiResponse.of(
                 200,
                 "Project graph queried",
-                discovery.query(actorId, projectId, correlationId, request));
+                publicData(discovery.query(actorId, projectId, correlationId, request)));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/graph/entities/{entityId}/evidence")
-    public ApiResponse<JsonNode> entityEvidence(
+    public ApiResponse<Object> entityEvidence(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
@@ -55,11 +57,12 @@ public class GraphDiscoveryController {
         return ApiResponse.of(
                 200,
                 "Entity evidence retrieved",
-                discovery.evidence(actorId, projectId, correlationId, "ENTITY", entityId));
+                publicData(
+                        discovery.evidence(actorId, projectId, correlationId, "ENTITY", entityId)));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/graph/relations/{relationId}/evidence")
-    public ApiResponse<JsonNode> relationEvidence(
+    public ApiResponse<Object> relationEvidence(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
@@ -67,11 +70,13 @@ public class GraphDiscoveryController {
         return ApiResponse.of(
                 200,
                 "Relation evidence retrieved",
-                discovery.evidence(actorId, projectId, correlationId, "RELATION", relationId));
+                publicData(
+                        discovery.evidence(
+                                actorId, projectId, correlationId, "RELATION", relationId)));
     }
 
     @PostMapping("/api/v1/projects/{projectId}/graph/qa")
-    public ApiResponse<JsonNode> ask(
+    public ApiResponse<Object> ask(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
@@ -81,11 +86,11 @@ public class GraphDiscoveryController {
         return ApiResponse.of(
                 200,
                 "Graph question completed",
-                research.ask(actorId, projectId, correlationId, key, request));
+                publicData(research.ask(actorId, projectId, correlationId, key, request)));
     }
 
     @PostMapping("/api/v1/projects/{projectId}/graph/hidden-paths")
-    public ApiResponse<JsonNode> hiddenPaths(
+    public ApiResponse<Object> hiddenPaths(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
@@ -95,11 +100,11 @@ public class GraphDiscoveryController {
         return ApiResponse.of(
                 200,
                 "Hidden paths discovered",
-                research.hiddenPaths(actorId, projectId, correlationId, key, request));
+                publicData(research.hiddenPaths(actorId, projectId, correlationId, key, request)));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/graph/assertions")
-    public ApiResponse<JsonNode> assertions(
+    public ApiResponse<Object> assertions(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
@@ -110,6 +115,12 @@ public class GraphDiscoveryController {
         return ApiResponse.of(
                 200,
                 "Graph assertions retrieved",
-                discovery.assertions(actorId, projectId, correlationId, status, query, page, size));
+                publicData(
+                        discovery.assertions(
+                                actorId, projectId, correlationId, status, query, page, size)));
+    }
+
+    private Object publicData(JsonNode data) {
+        return objectMapper.convertValue(data, Object.class);
     }
 }

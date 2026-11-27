@@ -1,8 +1,11 @@
 package com.scigraphrag.core.integration.ai.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import feign.Request;
 import feign.RequestInterceptor;
+import feign.codec.Decoder;
 import feign.codec.ErrorDecoder;
+import feign.jackson.JacksonDecoder;
 import java.util.concurrent.TimeUnit;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -29,5 +32,10 @@ public class AiApiFeignConfiguration {
     @Bean
     ErrorDecoder aiApiErrorDecoder() {
         return (methodKey, response) -> new AiApiClientException(response.status(), methodKey);
+    }
+
+    @Bean
+    Decoder aiApiDecoder() {
+        return new JacksonDecoder(new ObjectMapper());
     }
 }
