@@ -1,9 +1,11 @@
+import logging
 from typing import Any, cast
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from scigraphrag.application.ports.outbound.model_provider import PermanentModelProviderError
 from scigraphrag.bootstrap.api_main import create_app
 
 PROJECT_ID = "10000000-0000-4000-8000-000000000001"
@@ -68,6 +70,11 @@ class FakeGraphResearch:
         }
 
 
+class FailingGraphResearch(FakeGraphResearch):
+    def qa(self, request: Any) -> dict[str, Any]:
+        raise PermanentModelProviderError("model provider rejected request with HTTP 400")
+
+
 def _client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("AI_CORE_SERVICE_TOKEN", "contract-only-service-token")
     app = create_app()
@@ -108,6 +115,31 @@ def test_core_graph_request_and_envelope_are_compatible(monkeypatch: pytest.Monk
         "message": "Graph query completed",
         "data": {"buildId": BUILD_ID, "nodes": [], "edges": [], "truncated": False},
     }
+
+
+@pytest.mark.contract
+def test_model_provider_failure_is_safely_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = _client(monkeypatch)
+    cast(FastAPI, client.app).state.graph_research = FailingGraphResearch()
+
+    with caplog.at_level(logging.WARNING, logger="scigraphrag.bootstrap.graph_routes"):
+        response = client.post(
+            "/internal/v1/graph/qa",
+            headers={"X-Service-Token": "contract-only-service-token"},
+            json={
+                **_scope(),
+                "resultId": "10000000-0000-4000-8000-000000000006",
+                "idempotencyKey": "qa-provider-failure",
+                "question": "What is known?",
+            },
+        )
+
+    assert response.status_code == 503
+    assert response.json()["message"] == "Model provider is unavailable"
+    assert "PermanentModelProviderError" in caplog.text
+    assert "HTTP 400" in caplog.text
 
 
 @pytest.mark.contract

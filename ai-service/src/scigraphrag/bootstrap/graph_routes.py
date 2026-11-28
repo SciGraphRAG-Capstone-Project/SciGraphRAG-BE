@@ -1,5 +1,6 @@
 """Private Core-to-AI graph HTTP routes."""
 
+import logging
 import os
 import secrets
 from datetime import UTC, datetime
@@ -29,6 +30,8 @@ from scigraphrag.application.ports.outbound.graph_repository import (
 from scigraphrag.application.ports.outbound.model_provider import ModelProviderError
 from scigraphrag.application.use_cases.graph_research import GraphResearch, TraversalBudgetError
 from scigraphrag.bootstrap.graph_api_config import create_graph_research
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/internal/v1/graph", tags=["Internal AI"])
 service_token = APIKeyHeader(name="X-Service-Token", auto_error=False)
@@ -113,6 +116,12 @@ def validate_finding(
 
 
 def graph_error_response(request: Request, error: Exception) -> JSONResponse:
+    if isinstance(error, ModelProviderError):
+        logger.warning(
+            "Graph model provider request failed: %s: %s",
+            type(error).__name__,
+            error,
+        )
     status, code, message = _translate(error)
     correlation = request.headers.get("X-Correlation-ID")
     try:

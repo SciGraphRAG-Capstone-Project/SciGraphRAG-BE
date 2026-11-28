@@ -6,10 +6,10 @@ from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 @pytest.fixture
 def model_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     values = {
-        "CORE_GRAPH_PIPELINE_CONFIG_ID": "research-v1-cloudflare-2026-11",
+        "CORE_GRAPH_PIPELINE_CONFIG_ID": "research-v1-cloudflare-llama33-2026-11",
         "CORE_GRAPH_LLM_PROVIDER": "cloudflare-workers-ai",
-        "CORE_GRAPH_LLM_MODEL": "@cf/qwen/qwen3.8-27b",
-        "CORE_GRAPH_LLM_REVISION": "provider-managed-2026-11-26",
+        "CORE_GRAPH_LLM_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "CORE_GRAPH_LLM_REVISION": "provider-managed-2026-11-28",
         "CORE_GRAPH_LLM_REASONING_EFFORT": "low",
         "CORE_GRAPH_EMBEDDING_PROVIDER": "cloudflare-workers-ai",
         "CORE_GRAPH_EMBEDDING_MODEL": "@cf/baai/bge-base-en-v1.5",
@@ -34,8 +34,8 @@ def test_loads_replaceable_provider_settings_from_shared_manifest_pins(
 ) -> None:
     settings = ModelProviderSettings.from_environment()
 
-    assert settings.pipeline_config_id == "research-v1-cloudflare-2026-11"
-    assert settings.llm.model == "@cf/qwen/qwen3.8-27b"
+    assert settings.pipeline_config_id == "research-v1-cloudflare-llama33-2026-11"
+    assert settings.llm.model == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     assert settings.llm.reasoning_effort == "low"
     assert settings.embedding.model == "@cf/baai/bge-base-en-v1.5"
     assert settings.embedding_dimensions == 768

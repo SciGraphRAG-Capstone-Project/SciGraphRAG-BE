@@ -42,7 +42,7 @@ class OpenAICompatibleLlmProvider:
             ],
             "response_format": {
                 "type": "json_schema",
-                "json_schema": request.json_schema,
+                "json_schema": _provider_json_schema(self._settings.provider, request.json_schema),
             },
             "max_completion_tokens": request.max_output_tokens,
             "temperature": request.temperature,
@@ -153,6 +153,14 @@ def _json_object(value: Any, label: str) -> JsonObject:
     if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
         raise PermanentModelProviderError(f"{label} must be a JSON object")
     return value
+
+
+def _provider_json_schema(provider: str, schema: JsonObject) -> JsonObject:
+    if provider == "cloudflare-workers-ai":
+        inner = schema.get("schema")
+        if isinstance(inner, dict) and all(isinstance(key, str) for key in inner):
+            return inner
+    return schema
 
 
 def _chat_content(response: JsonObject) -> str:

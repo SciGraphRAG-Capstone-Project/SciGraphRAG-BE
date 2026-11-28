@@ -33,15 +33,19 @@ def test_generates_schema_constrained_json_without_leaking_provider_shape() -> N
         assert request.url.path.endswith("/chat/completions")
         assert request.headers["Authorization"] == "Bearer secret"
         body = json.loads(request.content)
-        assert body["model"] == "@cf/qwen/qwen3.8-27b"
+        assert body["model"] == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
         assert body["response_format"]["type"] == "json_schema"
+        assert body["response_format"]["json_schema"] == {
+            "type": "object",
+            "properties": {"mentions": {"type": "array"}},
+        }
         assert body["reasoning_effort"] == "low"
         assert body["max_completion_tokens"] == 100
         assert "max_tokens" not in body
         return httpx.Response(
             200,
             json={
-                "model": "@cf/qwen/qwen3.8-27b",
+                "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                 "choices": [{"message": {"content": '{"mentions": []}'}}],
             },
         )
@@ -52,19 +56,28 @@ def test_generates_schema_constrained_json_without_leaking_provider_shape() -> N
         headers={"Authorization": "Bearer secret"},
     )
     provider = OpenAICompatibleLlmProvider(
-        _settings("@cf/qwen/qwen3.8-27b"), timeout_seconds=10, client=client
+        _settings("@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
+        timeout_seconds=10,
+        client=client,
     )
 
     result = provider.generate_structured(
         StructuredGenerationRequest(
             messages=(ChatMessage(role="user", content="extract"),),
-            json_schema={"type": "object"},
+            json_schema={
+                "name": "mention_extraction",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {"mentions": {"type": "array"}},
+                },
+            },
             max_output_tokens=100,
         )
     )
 
     assert result.value == {"mentions": []}
-    assert result.response_model == "@cf/qwen/qwen3.8-27b"
+    assert result.response_model == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 
 @pytest.mark.unit
