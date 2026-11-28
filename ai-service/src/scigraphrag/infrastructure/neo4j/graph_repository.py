@@ -352,8 +352,12 @@ class Neo4jGraphRepository(GraphRepository):
                     **self._scope(project_id, build_id),
                 )
             )
-        if len(records) != 1:
+        if not records:
             return None
+        if len(records) != 1:
+            raise GraphValidationError(
+                "active build has inconsistent Triple Context embedding signatures"
+            )
         return str(records[0]["model"]), int(records[0]["dimension"])
 
     def _resolve_root(
@@ -468,7 +472,15 @@ class Neo4jGraphRepository(GraphRepository):
                 "hasMore": False,
             }
         compatibility = self._embedding_compatibility(request.projectId, request.buildId)
-        if compatibility is None or compatibility != (embedding_model, len(query_vector)):
+        if compatibility is None:
+            return {
+                "resultId": str(request.resultId),
+                "buildId": str(request.buildId),
+                "outcome": "NO_GROUNDED_PATH",
+                "paths": [],
+                "hasMore": False,
+            }
+        if compatibility != (embedding_model, len(query_vector)):
             raise GraphValidationError("query/document embedding compatibility preflight failed")
         depth = request.maxHops
         cypher = f"""

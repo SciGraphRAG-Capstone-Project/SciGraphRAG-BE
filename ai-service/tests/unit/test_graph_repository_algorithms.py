@@ -1,11 +1,54 @@
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID
+
 import pytest
 
+from scigraphrag.application.dto.graph_api import HiddenPathRequest
 from scigraphrag.application.ports.outbound.graph_repository import GraphValidationError
 from scigraphrag.infrastructure.neo4j.graph_repository import (
+    Neo4jGraphRepository,
     _decode_cursor,
     _jaro_winkler,
     _normalized_name,
 )
+
+
+class _Result:
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self._rows = rows
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        return iter(self._rows)
+
+    def single(self, *, strict: bool = False) -> dict[str, Any]:
+        assert strict
+        return self._rows[0]
+
+
+class _Session:
+    def __init__(self, compatibility_rows: list[dict[str, Any]]) -> None:
+        self.calls = 0
+        self.compatibility_rows = compatibility_rows
+
+    def __enter__(self) -> "_Session":
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        return None
+
+    def run(self, _query: str, **_params: Any) -> _Result:
+        self.calls += 1
+        return _Result([{"found": 1}]) if self.calls == 1 else _Result(self.compatibility_rows)
+
+
+class _Driver:
+    def __init__(self, compatibility_rows: list[dict[str, Any]] | None = None) -> None:
+        self.session_instance = _Session(compatibility_rows or [])
+
+    def session(self, *, database: str) -> _Session:
+        assert database == "neo4j"
+        return self.session_instance
 
 
 @pytest.mark.unit
@@ -25,3 +68,71 @@ def test_hidden_path_cursor_is_versioned_and_fail_closed() -> None:
     for unsupported in ("20", "v2:20", "v1:-1", "v1:value"):
         with pytest.raises(GraphValidationError, match="unsupported hidden-path cursor"):
             _decode_cursor(unsupported)
+
+
+@pytest.mark.unit
+def test_hidden_path_without_eligible_embeddings_is_truthful_empty_result() -> None:
+    project_id = UUID("10000000-0000-4000-8000-000000000001")
+    build_id = UUID("10000000-0000-4000-8000-000000000002")
+    request = HiddenPathRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000003"),
+        resultId=UUID("10000000-0000-4000-8000-000000000004"),
+        idempotencyKey="hidden-no-eligible-claims",
+        projectId=project_id,
+        requestedByUserId=UUID("10000000-0000-4000-8000-000000000005"),
+        requestedByMemberId=UUID("10000000-0000-4000-8000-000000000006"),
+        buildId=build_id,
+        sourceEntityId=UUID("10000000-0000-4000-8000-000000000007"),
+        targetEntityId=UUID("10000000-0000-4000-8000-000000000008"),
+        maxHops=4,
+        maxPaths=20,
+    )
+    repository = Neo4jGraphRepository(_Driver())  # type: ignore[arg-type]
+
+    result = repository.hidden_paths(
+        request,
+        (0.0,) * 768,
+        "@cf/baai/bge-base-en-v1.5",
+        candidate_budget=100,
+    )
+
+    assert result == {
+        "resultId": str(request.resultId),
+        "buildId": str(build_id),
+        "outcome": "NO_GROUNDED_PATH",
+        "paths": [],
+        "hasMore": False,
+    }
+
+
+@pytest.mark.unit
+def test_hidden_path_with_inconsistent_embedding_signatures_fails_closed() -> None:
+    request = HiddenPathRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000003"),
+        resultId=UUID("10000000-0000-4000-8000-000000000004"),
+        idempotencyKey="hidden-inconsistent-embeddings",
+        projectId=UUID("10000000-0000-4000-8000-000000000001"),
+        requestedByUserId=UUID("10000000-0000-4000-8000-000000000005"),
+        requestedByMemberId=UUID("10000000-0000-4000-8000-000000000006"),
+        buildId=UUID("10000000-0000-4000-8000-000000000002"),
+        sourceEntityId=UUID("10000000-0000-4000-8000-000000000007"),
+        targetEntityId=UUID("10000000-0000-4000-8000-000000000008"),
+        maxHops=4,
+        maxPaths=20,
+    )
+    repository = Neo4jGraphRepository(  # type: ignore[arg-type]
+        _Driver(
+            [
+                {"model": "bge-a", "dimension": 768},
+                {"model": "bge-b", "dimension": 768},
+            ]
+        )
+    )
+
+    with pytest.raises(GraphValidationError, match="inconsistent Triple Context"):
+        repository.hidden_paths(
+            request,
+            (0.0,) * 768,
+            "bge-a",
+            candidate_budget=100,
+        )
