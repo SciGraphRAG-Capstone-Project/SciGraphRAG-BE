@@ -1,4 +1,6 @@
+import json
 import os
+from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
@@ -97,8 +99,33 @@ def test_verified_build_use_case_creates_retrieval_ready_real_neo4j_index() -> N
         pytest.skip("set AI_GRAPH_INTEGRATION=1 for real Neo4j graph integration")
     project_id, build_id, paper_id, source_id, run_id = (uuid4() for _ in range(5))
     member_id, ontology_id, job_id = (uuid4() for _ in range(3))
-    chunk_hash = "a" * 64
     manifest_hash = "b" * 64
+    artifact = {
+        "lineage": {
+            "projectId": str(project_id),
+            "paperId": str(paper_id),
+            "sourceId": str(source_id),
+            "processingRunId": str(run_id),
+        },
+        "chunks": [
+            {
+                "chunkId": "chunk-1",
+                "text": "Aspirin reduces fever.",
+                "startOffset": 100,
+                "pageNumbers": [2],
+                "sectionPath": ["Results"],
+            }
+        ],
+    }
+    chunk_hash = sha256(
+        json.dumps(
+            artifact,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    artifact["artifactSha256"] = chunk_hash
     pins = {
         "llm.provider": "test",
         "llm.model": "qwen-test",
@@ -138,24 +165,6 @@ def test_verified_build_use_case_creates_retrieval_ready_real_neo4j_index() -> N
                     "chunkObjectKey": "chunk.json",
                     "chunkSha256": chunk_hash,
                 },
-            }
-        ],
-    }
-    artifact = {
-        "artifactSha256": chunk_hash,
-        "lineage": {
-            "projectId": str(project_id),
-            "paperId": str(paper_id),
-            "sourceId": str(source_id),
-            "processingRunId": str(run_id),
-        },
-        "chunks": [
-            {
-                "chunkId": "chunk-1",
-                "text": "Aspirin reduces fever.",
-                "startOffset": 100,
-                "pageNumbers": [2],
-                "sectionPath": ["Results"],
             }
         ],
     }

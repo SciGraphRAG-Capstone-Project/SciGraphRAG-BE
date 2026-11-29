@@ -255,6 +255,27 @@ def test_qa_uses_deterministic_retrieved_citations_not_model_supplied_ids() -> N
 
 
 @pytest.mark.unit
+def test_qa_fails_closed_when_retrieved_evidence_has_no_valid_identity() -> None:
+    invalid_context = {
+        "claimId": CLAIM_ID,
+        "evidence": [
+            {
+                "id": "",
+                "paperId": "10000000-0000-4000-8000-000000000008",
+                "sourceLocation": {"page": 2},
+                "text": "Aspirin reduces fever.",
+            }
+        ],
+    }
+
+    result = _service(FakeRepository((invalid_context,)), FakeEmbeddings(), FakeLlm([])).qa(_qa())
+
+    assert result["outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert result["citations"] == []
+    assert result["retrievalSummary"]["failureCode"] == "NO_CITABLE_EVIDENCE"
+
+
+@pytest.mark.unit
 def test_qa_returns_truthful_insufficient_evidence_without_llm_generation() -> None:
     result = _service(FakeRepository(()), FakeEmbeddings(), FakeLlm([])).qa(_qa())
 

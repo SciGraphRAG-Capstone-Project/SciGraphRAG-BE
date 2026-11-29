@@ -8,9 +8,12 @@ from scigraphrag.application.dto.graph_api import HiddenPathRequest
 from scigraphrag.application.ports.outbound.graph_repository import GraphValidationError
 from scigraphrag.infrastructure.neo4j.graph_repository import (
     Neo4jGraphRepository,
+    _assertion,
     _decode_cursor,
+    _graph_assertion,
     _jaro_winkler,
     _normalized_name,
+    _retrieval_context,
 )
 from scigraphrag.pipeline.retrieval.planning import CompiledStep, Direction
 
@@ -85,6 +88,124 @@ def test_root_name_normalization_and_jaro_winkler_are_deterministic() -> None:
     assert _jaro_winkler("", "aspirin") == 0.0
     assert _jaro_winkler("aspirin", "asprin") > 0.82
     assert _jaro_winkler("aspirin", "zinc") < 0.82
+
+
+@pytest.mark.unit
+def test_retrieval_context_normalizes_raw_neo4j_evidence_for_citations() -> None:
+    claim_id = "10000000-0000-4000-8000-000000000001"
+    evidence_id = "10000000-0000-4000-8000-000000000002"
+    paper_id = "10000000-0000-4000-8000-000000000003"
+    processing_id = "10000000-0000-4000-8000-000000000004"
+
+    result = _retrieval_context(
+        {
+            "claimId": claim_id,
+            "predicate": "REDUCES",
+            "evidence": [
+                {
+                    "evidenceId": evidence_id,
+                    "paperId": paper_id,
+                    "processingVersionId": processing_id,
+                    "page": 2,
+                    "section": "Results",
+                    "startOffset": 10,
+                    "endOffset": 42,
+                    "text": "Aspirin reduces fever.",
+                    "checksum": "a" * 64,
+                }
+            ],
+        }
+    )
+
+    assert result is not None
+    assert result["evidence"] == [
+        {
+            "id": evidence_id,
+            "paperId": paper_id,
+            "processingVersionId": processing_id,
+            "sourceLocation": {
+                "page": 2,
+                "section": "Results",
+                "startOffset": 10,
+                "endOffset": 42,
+            },
+            "text": "Aspirin reduces fever.",
+            "checksum": "a" * 64,
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_retrieval_context_rejects_missing_or_invalid_evidence_identity() -> None:
+    assert _retrieval_context({"claimId": "not-a-uuid", "evidence": []}) is None
+    assert (
+        _retrieval_context(
+            {
+                "claimId": "10000000-0000-4000-8000-000000000001",
+                "evidence": [{"evidenceId": ""}],
+            }
+        )
+        is None
+    )
+
+
+@pytest.mark.unit
+def test_worklist_and_evidence_assertions_use_their_distinct_contracts() -> None:
+    raw = {
+        "claimId": "10000000-0000-4000-8000-000000000001",
+        "buildId": "10000000-0000-4000-8000-000000000002",
+        "subjectEntityId": "10000000-0000-4000-8000-000000000003",
+        "predicate": "REDUCES",
+        "objectEntityId": "10000000-0000-4000-8000-000000000004",
+        "quality": 0.8,
+        "status": "ACCEPTED",
+        "valid": True,
+        "active": True,
+        "qualifiersJson": '{"population":"adults"}',
+        "evidence": [
+            {
+                "evidenceId": "10000000-0000-4000-8000-000000000005",
+                "paperId": "10000000-0000-4000-8000-000000000006",
+                "processingVersionId": "10000000-0000-4000-8000-000000000007",
+                "page": 2,
+                "text": "Aspirin reduces fever.",
+                "checksum": "b" * 64,
+            }
+        ],
+    }
+
+    worklist = _graph_assertion(raw)
+    evidence_response = _assertion(raw)
+
+    assert set(worklist) == {
+        "assertionId",
+        "subjectEntityId",
+        "predicate",
+        "objectEntityId",
+        "status",
+        "valid",
+        "active",
+        "qualifiers",
+        "evidence",
+    }
+    assert worklist["assertionId"] == raw["claimId"]
+    assert worklist["predicate"] == "REDUCES"
+    assert worklist["qualifiers"] == {"population": "adults"}
+    assert set(evidence_response) == {
+        "id",
+        "buildId",
+        "subjectEntityId",
+        "relationType",
+        "objectEntityId",
+        "rankingScore",
+        "status",
+        "valid",
+        "active",
+        "qualifiers",
+        "evidence",
+    }
+    assert evidence_response["id"] == raw["claimId"]
+    assert evidence_response["relationType"] == "REDUCES"
 
 
 @pytest.mark.unit

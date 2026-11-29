@@ -217,6 +217,21 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert [item["claimId"] for item in plan_result.contexts] == [
             str(claim.claim_id) for claim in claims[:2]
         ]
+        assert plan_result.contexts[0]["evidence"] == [
+            {
+                "id": str(evidence[0].evidence_id),
+                "paperId": str(evidence[0].paper_id),
+                "processingVersionId": str(evidence[0].processing_version_id),
+                "sourceLocation": {
+                    "page": evidence[0].page,
+                    "section": evidence[0].section,
+                    "startOffset": evidence[0].start_offset,
+                    "endOffset": evidence[0].end_offset,
+                },
+                "text": evidence[0].text,
+                "checksum": evidence[0].checksum,
+            }
+        ]
 
         duplicate_root_id = uuid4()
         with driver.session(database=database) as session:
@@ -291,6 +306,21 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
             )
         )
         assert page["page"]["totalElements"] == 2
+        assert set(page["items"][0]) == {
+            "assertionId",
+            "subjectEntityId",
+            "predicate",
+            "objectEntityId",
+            "status",
+            "valid",
+            "active",
+            "qualifiers",
+            "evidence",
+        }
+        assert {item["assertionId"] for item in page["items"]} == {
+            str(claim.claim_id) for claim in claims[:2]
+        }
+        assert {item["predicate"] for item in page["items"]} == {"RELATES_TO"}
 
         accept = CurationRequest(
             correlationId=correlation_id,

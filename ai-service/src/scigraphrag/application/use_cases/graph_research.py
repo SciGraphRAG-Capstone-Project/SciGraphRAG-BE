@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
 from scigraphrag.application.dto.graph_api import (
     AssertionSearchRequest,
@@ -285,16 +286,29 @@ def _citation_index(contexts: tuple[JsonObject, ...]) -> dict[tuple[str, str], J
     allowed: dict[tuple[str, str], JsonObject] = {}
     for context in contexts:
         claim_id = str(context.get("claimId", ""))
+        try:
+            UUID(claim_id)
+        except ValueError:
+            continue
         evidence = context.get("evidence", [])
         if isinstance(evidence, list):
             for item in evidence:
                 if isinstance(item, dict):
                     evidence_id = str(item.get("id", ""))
+                    paper_id = str(item.get("paperId", ""))
+                    source_location = item.get("sourceLocation")
+                    try:
+                        UUID(evidence_id)
+                        UUID(paper_id)
+                    except ValueError:
+                        continue
+                    if not isinstance(source_location, dict):
+                        continue
                     allowed[(claim_id, evidence_id)] = {
                         "claimId": claim_id,
                         "evidenceUnitId": evidence_id,
-                        "paperId": str(item.get("paperId", "")),
-                        "sourceLocation": item.get("sourceLocation", {}),
+                        "paperId": paper_id,
+                        "sourceLocation": source_location,
                     }
     return allowed
 

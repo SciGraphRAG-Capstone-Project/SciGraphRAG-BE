@@ -533,14 +533,15 @@ class Neo4jGraphRepository(GraphRepository):
             RETURN claim{.*, evidence: evidence} AS context ORDER BY position
         """
         with self._driver.session(database=self._database) as session:
-            return tuple(
-                dict(record["context"])
+            contexts = (
+                _retrieval_context(dict(record["context"]))
                 for record in session.run(
                     cypher,
                     **self._scope(project_id, build_id),
                     claimIds=claim_ids,
                 )
             )
+            return tuple(context for context in contexts if context is not None)
 
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
         self._assert_scope(request.projectId, request.buildId)
@@ -734,7 +735,8 @@ class Neo4jGraphRepository(GraphRepository):
         }
         with self._driver.session(database=self._database) as session:
             items = [
-                _assertion(dict(record["assertion"])) for record in session.run(cypher, **params)
+                _graph_assertion(dict(record["assertion"]))
+                for record in session.run(cypher, **params)
             ]
             total = int(session.run(count_query, **params).single(strict=True)["total"])
         pages = (total + request.size - 1) // request.size
@@ -1071,18 +1073,59 @@ def _edge(value: dict[str, Any]) -> JsonObject:
 
 
 def _evidence(value: dict[str, Any]) -> JsonObject:
+    evidence_id = value.get("id") or value.get("evidenceId")
+    if evidence_id is None:
+        raise KeyError("evidenceId")
     location = value.get("sourceLocation") or {
         key: value[key]
         for key in ("page", "section", "paragraph", "startOffset", "endOffset")
         if value.get(key) is not None
     }
     return {
-        "id": value["evidenceId"],
+        "id": evidence_id,
         "paperId": value["paperId"],
         "processingVersionId": value["processingVersionId"],
         "sourceLocation": location,
         "text": value["text"],
         "checksum": value["checksum"],
+    }
+
+
+def _retrieval_context(value: dict[str, Any]) -> JsonObject | None:
+    try:
+        UUID(str(value["claimId"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+    raw_evidence = value.get("evidence")
+    if not isinstance(raw_evidence, list):
+        return None
+    evidence: list[JsonObject] = []
+    for item in raw_evidence:
+        if not isinstance(item, dict):
+            continue
+        try:
+            UUID(str(item["evidenceId"]))
+            UUID(str(item["paperId"]))
+            UUID(str(item["processingVersionId"]))
+            evidence.append(_evidence(item))
+        except (KeyError, TypeError, ValueError):
+            continue
+    if not evidence:
+        return None
+    return {**value, "evidence": evidence}
+
+
+def _graph_assertion(value: dict[str, Any]) -> JsonObject:
+    return {
+        "assertionId": value["claimId"],
+        "subjectEntityId": value["subjectEntityId"],
+        "predicate": value["predicate"],
+        "objectEntityId": value["objectEntityId"],
+        "status": value["status"],
+        "valid": bool(value["valid"]),
+        "active": bool(value["active"]),
+        "qualifiers": _json_properties(value.get("qualifiersJson")),
+        "evidence": [_evidence(item) for item in value.get("evidence", [])],
     }
 
 
