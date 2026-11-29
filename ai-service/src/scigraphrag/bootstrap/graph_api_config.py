@@ -23,6 +23,8 @@ class GraphApiSettings:
     traversal_max_paths: int
     traversal_method_id: str
     traversal_candidate_budget: int
+    qa_root_linking_method_id: str
+    qa_root_max_seeds: int
 
     @classmethod
     def from_environment(cls) -> "GraphApiSettings":
@@ -36,6 +38,11 @@ class GraphApiSettings:
             traversal_max_paths=_positive_int("AI_GRAPH_TRAVERSAL_MAX_PATHS"),
             traversal_method_id=_required("AI_GRAPH_TRAVERSAL_METHOD_ID"),
             traversal_candidate_budget=_positive_int("AI_GRAPH_TRAVERSAL_CANDIDATE_BUDGET"),
+            qa_root_linking_method_id=os.environ.get(
+                "AI_GRAPH_QA_ROOT_LINKING_METHOD_ID",
+                "research-v1-verified-name-v1",
+            ).strip(),
+            qa_root_max_seeds=_positive_int_with_default("AI_GRAPH_QA_ROOT_MAX_SEEDS", 1),
         )
 
 
@@ -57,6 +64,9 @@ def create_graph_research() -> tuple[GraphResearch, Neo4jGraphRepository]:
     llm = OpenAICompatibleLlmProvider(
         models.llm,
         timeout_seconds=models.request_timeout_seconds,
+        min_request_interval_seconds=models.llm_min_request_interval_seconds,
+        max_attempts=models.llm_request_max_attempts,
+        retry_base_seconds=models.llm_retry_base_seconds,
     )
     return (
         GraphResearch(
@@ -68,6 +78,8 @@ def create_graph_research() -> tuple[GraphResearch, Neo4jGraphRepository]:
             traversal_method_id=api.traversal_method_id,
             traversal_candidate_budget=api.traversal_candidate_budget,
             llm_max_output_tokens=models.llm_max_output_tokens,
+            qa_root_linking_method_id=api.qa_root_linking_method_id,
+            qa_root_max_seeds=api.qa_root_max_seeds,
         ),
         repository,
     )
@@ -82,6 +94,17 @@ def _required(name: str) -> str:
 
 def _positive_int(name: str) -> int:
     value = _required(name)
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise RuntimeError(f"Graph API configuration must be an integer: {name}") from error
+    if parsed < 1:
+        raise RuntimeError(f"Graph API configuration must be positive: {name}")
+    return parsed
+
+
+def _positive_int_with_default(name: str, default: int) -> int:
+    value = os.environ.get(name, str(default)).strip()
     try:
         parsed = int(value)
     except ValueError as error:

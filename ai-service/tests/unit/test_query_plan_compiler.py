@@ -4,6 +4,7 @@ from scigraphrag.pipeline.retrieval.planning import (
     Direction,
     QueryPlanError,
     compile_query_plan,
+    query_plan_schema,
 )
 
 
@@ -57,6 +58,20 @@ def test_compiler_accepts_continuous_registered_linear_plan() -> None:
     assert compiled.target_variable == "x2"
     assert [step.step_id for step in compiled.steps] == ["s1", "s2"]
     assert compiled.steps[1].direction is Direction.ANY
+
+
+@pytest.mark.unit
+def test_provider_schema_uses_open_direction_and_no_unregistered_filters() -> None:
+    schema = query_plan_schema()["schema"]
+    step = schema["properties"]["steps"]["items"]  # type: ignore[index]
+    properties = step["properties"]  # type: ignore[index]
+    constraints = properties["constraints"]["properties"]  # type: ignore[index]
+
+    assert properties["direction"] == {"type": "string", "const": "ANY"}
+    assert constraints["targetEntityTypes"]["maxItems"] == 0
+    assert constraints["polarity"] == {"type": "null"}
+    assert constraints["modality"] == {"type": "null"}
+    assert constraints["contextTerms"]["maxItems"] == 0
 
 
 @pytest.mark.unit

@@ -1,7 +1,11 @@
 """OpenAI-compatible HTTP adapter for replaceable hosted model providers."""
 
 import json
-from collections.abc import Mapping
+import logging
+import random
+import threading
+import time
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import httpx
@@ -16,6 +20,14 @@ from scigraphrag.application.ports.outbound.model_provider import (
 from scigraphrag.bootstrap.model_provider_config import ModelEndpointSettings
 from scigraphrag.pipeline.source.artifact import JsonObject
 
+LOGGER = logging.getLogger(__name__)
+
+
+class _RetryableModelProviderError(TransientModelProviderError):
+    def __init__(self, message: str, *, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
 
 class OpenAICompatibleLlmProvider:
     def __init__(
@@ -24,6 +36,11 @@ class OpenAICompatibleLlmProvider:
         *,
         timeout_seconds: float,
         client: httpx.Client | None = None,
+        min_request_interval_seconds: float = 0.0,
+        max_attempts: int = 1,
+        retry_base_seconds: float = 0.0,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._settings = settings
         self._client = client or httpx.Client(
@@ -31,6 +48,19 @@ class OpenAICompatibleLlmProvider:
             timeout=timeout_seconds,
             headers={"Authorization": f"Bearer {settings.api_key}"},
         )
+        if min_request_interval_seconds < 0:
+            raise ValueError("min_request_interval_seconds cannot be negative")
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be positive")
+        if retry_base_seconds < 0:
+            raise ValueError("retry_base_seconds cannot be negative")
+        self._min_request_interval_seconds = min_request_interval_seconds
+        self._max_attempts = max_attempts
+        self._retry_base_seconds = retry_base_seconds
+        self._sleep = sleep
+        self._clock = clock
+        self._request_lock = threading.Lock()
+        self._last_request_started: float | None = None
 
     def generate_structured(
         self, request: StructuredGenerationRequest
@@ -50,11 +80,7 @@ class OpenAICompatibleLlmProvider:
         }
         if self._settings.reasoning_effort is not None:
             body["reasoning_effort"] = self._settings.reasoning_effort
-        response = _post(
-            self._client,
-            "/chat/completions",
-            body,
-        )
+        response = self._post_with_retry("/chat/completions", body)
         content = _chat_content(response)
         try:
             parsed: Any = json.loads(content)
@@ -68,6 +94,45 @@ class OpenAICompatibleLlmProvider:
             raw_text=content,
             response_model=_response_model(response, self._settings.model),
         )
+
+    def _post_with_retry(self, path: str, body: JsonObject) -> JsonObject:
+        for attempt in range(1, self._max_attempts + 1):
+            self._wait_for_request_slot()
+            try:
+                return _post(self._client, path, body)
+            except TransientModelProviderError as error:
+                if attempt >= self._max_attempts:
+                    raise
+                retry_after = (
+                    error.retry_after_seconds
+                    if isinstance(error, _RetryableModelProviderError)
+                    else None
+                )
+                exponential = self._retry_base_seconds * (2 ** (attempt - 1))
+                jitter = (
+                    random.uniform(0.0, min(1.0, self._retry_base_seconds))
+                    if self._retry_base_seconds
+                    else 0.0
+                )
+                delay = max(retry_after or 0.0, exponential + jitter)
+                LOGGER.warning(
+                    "Retrying transient LLM provider failure attempt=%s/%s delay_seconds=%.2f",
+                    attempt + 1,
+                    self._max_attempts,
+                    delay,
+                )
+                self._sleep(delay)
+        raise AssertionError("unreachable provider retry loop")
+
+    def _wait_for_request_slot(self) -> None:
+        with self._request_lock:
+            now = self._clock()
+            if self._last_request_started is not None:
+                remaining = self._min_request_interval_seconds - (now - self._last_request_started)
+                if remaining > 0:
+                    self._sleep(remaining)
+                    now = self._clock()
+            self._last_request_started = now
 
 
 class OpenAICompatibleEmbeddingProvider:
@@ -135,8 +200,9 @@ def _post(client: httpx.Client, path: str, body: JsonObject) -> JsonObject:
     except (httpx.TimeoutException, httpx.NetworkError) as error:
         raise TransientModelProviderError("model provider request failed transiently") from error
     if response.status_code in {408, 409, 425, 429} or response.status_code >= 500:
-        raise TransientModelProviderError(
-            f"model provider returned retryable HTTP {response.status_code}"
+        raise _RetryableModelProviderError(
+            f"model provider returned retryable HTTP {response.status_code}",
+            retry_after_seconds=_retry_after_seconds(response),
         )
     if response.is_error:
         raise PermanentModelProviderError(
@@ -176,3 +242,14 @@ def _chat_content(response: JsonObject) -> str:
 def _response_model(response: JsonObject, requested_model: str) -> str:
     model = response.get("model")
     return model if isinstance(model, str) and model else requested_model
+
+
+def _retry_after_seconds(response: httpx.Response) -> float | None:
+    value = response.headers.get("Retry-After", "").strip()
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        return None
+    return max(0.0, seconds)

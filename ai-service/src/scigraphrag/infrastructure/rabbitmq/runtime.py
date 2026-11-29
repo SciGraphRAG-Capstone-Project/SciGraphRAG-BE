@@ -74,11 +74,19 @@ async def run_worker(settings: WorkerSettings) -> None:
         llm = OpenAICompatibleLlmProvider(
             models.llm,
             timeout_seconds=models.request_timeout_seconds,
+            min_request_interval_seconds=models.llm_min_request_interval_seconds,
+            max_attempts=models.llm_request_max_attempts,
+            retry_base_seconds=models.llm_retry_base_seconds,
         )
         graph_use_case = BuildGraph(
             sources,
             artifacts,
-            GraphExtractor(llm, embeddings, llm_max_output_tokens=models.llm_max_output_tokens),
+            GraphExtractor(
+                llm,
+                embeddings,
+                llm_max_output_tokens=models.llm_max_output_tokens,
+                checkpoint_store=artifacts,
+            ),
             importer,
             models,
         )

@@ -43,6 +43,9 @@ def test_loads_replaceable_provider_settings_from_shared_manifest_pins(
     assert settings.embedding_metric == "cosine"
     assert settings.embedding_pooling == "cls"
     assert settings.embedding_max_input_tokens == 512
+    assert settings.llm_min_request_interval_seconds == 5.0
+    assert settings.llm_request_max_attempts == 3
+    assert settings.llm_retry_base_seconds == 2.0
 
 
 @pytest.mark.unit
@@ -95,4 +98,14 @@ def test_rejects_invalid_reasoning_effort(
     monkeypatch.setenv("CORE_GRAPH_LLM_REASONING_EFFORT", "extreme")
 
     with pytest.raises(RuntimeError, match="AI_LLM_REASONING_EFFORT"):
+        ModelProviderSettings.from_environment()
+
+
+@pytest.mark.unit
+def test_rejects_invalid_llm_retry_attempt_limit(
+    model_environment: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AI_LLM_REQUEST_MAX_ATTEMPTS", "0")
+
+    with pytest.raises(RuntimeError, match="AI_LLM_REQUEST_MAX_ATTEMPTS"):
         ModelProviderSettings.from_environment()

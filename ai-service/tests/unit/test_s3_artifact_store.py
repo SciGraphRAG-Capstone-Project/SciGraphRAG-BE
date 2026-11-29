@@ -1,8 +1,10 @@
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError  # type: ignore[import-untyped]
 
 from scigraphrag.application.dto.processing_message import ObjectReference
 from scigraphrag.application.ports.outbound.artifact_store import ArtifactIntegrityError
@@ -10,16 +12,31 @@ from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3Artifa
 
 
 class FakeS3:
-    def __init__(self, body: bytes, content_type: str = "application/pdf") -> None:
+    def __init__(
+        self,
+        body: bytes,
+        content_type: str = "application/pdf",
+        metadata: dict[str, str] | None = None,
+    ) -> None:
         self.body = body
         self.content_type = content_type
+        self.metadata = metadata or {}
         self.put: dict[str, Any] | None = None
 
     def get_object(self, **kwargs: object) -> dict[str, object]:
-        return {"Body": BytesIO(self.body), "ContentType": self.content_type}
+        return {
+            "Body": BytesIO(self.body),
+            "ContentType": self.content_type,
+            "Metadata": self.metadata,
+        }
 
     def put_object(self, **kwargs: Any) -> None:
         self.put = kwargs
+
+
+class MissingS3(FakeS3):
+    def get_object(self, **kwargs: object) -> dict[str, object]:
+        raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
 
 
 def _store(client: FakeS3) -> S3ArtifactStore:
@@ -67,3 +84,17 @@ def test_put_json_returns_integrity_metadata() -> None:
     assert len(reference.sha256) == 64
     assert client.put is not None
     assert client.put["Metadata"] == {"sha256": reference.sha256}
+
+
+@pytest.mark.unit
+def test_reads_optional_json_only_when_metadata_checksum_matches() -> None:
+    body = b'{"value":"ok"}'
+    digest = sha256(body).hexdigest()
+    client = FakeS3(body, "application/json", {"sha256": digest})
+
+    assert _store(client).get_json_if_exists_verified("checkpoint.json") == {"value": "ok"}
+
+
+@pytest.mark.unit
+def test_optional_json_returns_none_when_checkpoint_does_not_exist() -> None:
+    assert _store(MissingS3(b"")).get_json_if_exists_verified("checkpoint.json") is None

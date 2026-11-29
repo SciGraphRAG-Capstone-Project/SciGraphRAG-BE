@@ -138,10 +138,18 @@ def query_plan_schema() -> JsonObject:
     constraints: dict[str, Any] = {
         "type": "object",
         "properties": {
-            "targetEntityTypes": {"type": "array", "items": {"type": "string"}},
-            "polarity": {"type": ["string", "null"]},
-            "modality": {"type": ["string", "null"]},
-            "contextTerms": {"type": "array", "items": {"type": "string"}},
+            "targetEntityTypes": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 0,
+            },
+            "polarity": {"type": "null"},
+            "modality": {"type": "null"},
+            "contextTerms": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 0,
+            },
         },
         "required": ["targetEntityTypes", "polarity", "modality", "contextTerms"],
         "additionalProperties": False,
@@ -173,7 +181,7 @@ def query_plan_schema() -> JsonObject:
                             },
                             "direction": {
                                 "type": "string",
-                                "enum": ["OUTGOING", "INCOMING", "ANY"],
+                                "const": "ANY",
                             },
                             "constraints": constraints,
                         },

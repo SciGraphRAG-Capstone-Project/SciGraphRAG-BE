@@ -22,6 +22,8 @@ class PlanRetrievalResult:
     root_entity_id: str | None
     candidate_path_count: int
     failure_code: str | None = None
+    root_candidate_count: int = 0
+    root_linking_method_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,8 @@ class GraphRepository(Protocol):
         embedding_model: str,
         evidence_limit: int,
         candidate_budget: int,
+        root_linking_method_id: str = "research-v1-verified-name-v1",
+        root_max_seeds: int = 1,
     ) -> PlanRetrievalResult: ...
 
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str: ...

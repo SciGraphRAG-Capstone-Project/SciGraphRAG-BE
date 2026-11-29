@@ -11,6 +11,10 @@ from scigraphrag.application.dto.graph_build_message import (
     BuildPaperInput,
     GraphBuildManifest,
 )
+from scigraphrag.application.ports.outbound.artifact_store import (
+    ArtifactIntegrityError,
+    CheckpointStore,
+)
 from scigraphrag.application.ports.outbound.model_provider import (
     ChatMessage,
     EmbeddingProvider,
@@ -72,6 +76,16 @@ class ClaimStageValidationError(ValueError):
     """A single model-produced Claim failed deterministic stage validation."""
 
 
+EXTRACTION_CHECKPOINT_SCHEMA_VERSION = 1
+EXTRACTION_PROMPT = (
+    "Extract only explicit scientific entities and source-grounded binary claims. "
+    "Evidence quotes must be exact substrings. Do not infer transitive relations. "
+    "Claim endpoints must be distinct entities; never emit a self-relation. Use "
+    "NEEDS_REVIEW when polarity, attribution, or endpoints are ambiguous. Judge every "
+    "claim with G/A/E/C values in [0,1]."
+)
+
+
 @dataclass(frozen=True, slots=True)
 class BuildGraphPackage:
     project_id: UUID
@@ -93,10 +107,12 @@ class GraphExtractor:
         embeddings: EmbeddingProvider,
         *,
         llm_max_output_tokens: int,
+        checkpoint_store: CheckpointStore | None = None,
     ) -> None:
         self._llm = llm
         self._embeddings = embeddings
         self._llm_max_output_tokens = llm_max_output_tokens
+        self._checkpoints = checkpoint_store
 
     def build(
         self,
@@ -115,7 +131,9 @@ class GraphExtractor:
         for paper, artifact in zip(manifest.papers, chunk_artifacts, strict=True):
             self._validate_artifact(manifest, paper, artifact)
             for chunk in _chunks(artifact):
-                extracted = self._extract_chunk(chunk)
+                extracted, pending_checkpoint = self._extract_chunk(
+                    manifest, paper, manifest_hash, chunk
+                )
                 local_entities: dict[str, GraphEntity] = {}
                 for item in _object_list(extracted, "entities"):
                     local_id = _required_text(item, "localId")
@@ -150,6 +168,9 @@ class GraphExtractor:
                     if claim.status == "ACCEPTED" and claim.valid and claim.active:
                         triple_claims.append(claim.claim_id)
                         triple_texts.append(triple)
+                if pending_checkpoint is not None and self._checkpoints is not None:
+                    checkpoint_object_key, checkpoint_value = pending_checkpoint
+                    self._checkpoints.put_json(checkpoint_object_key, checkpoint_value)
         vector_result = self._embeddings.embed(tuple(triple_texts)) if triple_texts else None
         embeddings = tuple(
             TripleEmbedding(
@@ -181,28 +202,41 @@ class GraphExtractor:
             rejected_claim_count=rejected_claim_count,
         )
 
-    def _extract_chunk(self, chunk: JsonObject) -> JsonObject:
+    def _extract_chunk(
+        self,
+        manifest: GraphBuildManifest,
+        paper: BuildPaperInput,
+        manifest_hash: str,
+        chunk: JsonObject,
+    ) -> tuple[JsonObject, tuple[str, JsonObject] | None]:
         text = _required_text(chunk, "text")
-        return self._llm.generate_structured(
+        checkpoint_key = _checkpoint_key(manifest, paper, chunk)
+        expected = _checkpoint_identity(manifest, paper, manifest_hash, chunk)
+        if self._checkpoints is not None:
+            loaded_checkpoint = self._checkpoints.get_json_if_exists_verified(checkpoint_key)
+            if loaded_checkpoint is not None:
+                return _checkpoint_result(loaded_checkpoint, expected), None
+        generation = self._llm.generate_structured(
             StructuredGenerationRequest(
                 messages=(
                     ChatMessage(
                         role="system",
-                        content=(
-                            "Extract only explicit scientific entities and source-grounded binary "
-                            "claims. Evidence quotes must be exact substrings. Do not infer "
-                            "transitive relations. Claim endpoints must be distinct entities; "
-                            "never emit a self-relation. Use NEEDS_REVIEW when polarity, "
-                            "attribution, or endpoints are "
-                            "ambiguous. Judge every claim with G/A/E/C values in [0,1]."
-                        ),
+                        content=EXTRACTION_PROMPT,
                     ),
                     ChatMessage(role="user", content=text),
                 ),
                 json_schema=_extraction_schema(),
                 max_output_tokens=self._llm_max_output_tokens,
             )
-        ).value
+        )
+        result_hash = _canonical_hash(generation.value)
+        new_checkpoint: JsonObject = {
+            **expected,
+            "responseModel": generation.response_model,
+            "resultSha256": result_hash,
+            "result": generation.value,
+        }
+        return generation.value, (checkpoint_key, new_checkpoint)
 
     def _claim(
         self,
@@ -337,6 +371,63 @@ def _chunks(artifact: JsonObject) -> tuple[JsonObject, ...]:
     if not isinstance(chunks, list):
         raise ValueError("chunk artifact chunks must be an array")
     return tuple(item for item in chunks if isinstance(item, dict))
+
+
+def _checkpoint_key(manifest: GraphBuildManifest, paper: BuildPaperInput, chunk: JsonObject) -> str:
+    chunk_id = _required_text(chunk, "chunkId")
+    safe_chunk_id = sha256(chunk_id.encode("utf-8")).hexdigest()
+    return (
+        f"projects/{manifest.projectId}/graph-builds/{manifest.buildId}/extractions/"
+        f"{paper.paperId}/{safe_chunk_id}.json"
+    )
+
+
+def _checkpoint_identity(
+    manifest: GraphBuildManifest,
+    paper: BuildPaperInput,
+    manifest_hash: str,
+    chunk: JsonObject,
+) -> JsonObject:
+    contract = {
+        "prompt": EXTRACTION_PROMPT,
+        "schema": _extraction_schema(),
+    }
+    return {
+        "schemaVersion": EXTRACTION_CHECKPOINT_SCHEMA_VERSION,
+        "projectId": str(manifest.projectId),
+        "buildId": str(manifest.buildId),
+        "paperId": str(paper.paperId),
+        "chunkId": _required_text(chunk, "chunkId"),
+        "chunkSha256": _canonical_hash(chunk),
+        "manifestSha256": manifest_hash,
+        "pipelineConfigId": manifest.pipelineConfigId,
+        "scientificConfig": dict(manifest.scientificConfig),
+        "extractionContractSha256": _canonical_hash(contract),
+    }
+
+
+def _checkpoint_result(checkpoint: JsonObject, expected: JsonObject) -> JsonObject:
+    for field, expected_value in expected.items():
+        if checkpoint.get(field) != expected_value:
+            raise ArtifactIntegrityError(f"graph extraction checkpoint identity differs at {field}")
+    result = checkpoint.get("result")
+    result_hash = checkpoint.get("resultSha256")
+    if not isinstance(result, dict) or any(not isinstance(key, str) for key in result):
+        raise ArtifactIntegrityError("graph extraction checkpoint result must be an object")
+    if not isinstance(result_hash, str) or _canonical_hash(result) != result_hash:
+        raise ArtifactIntegrityError("graph extraction checkpoint result checksum is invalid")
+    return result
+
+
+def _canonical_hash(value: object) -> str:
+    return sha256(
+        json.dumps(
+            value,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def _object_list(value: JsonObject, field: str) -> tuple[JsonObject, ...]:

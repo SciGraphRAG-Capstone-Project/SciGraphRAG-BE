@@ -28,6 +28,9 @@ class ModelProviderSettings:
     embedding_max_input_tokens: int
     request_timeout_seconds: float
     llm_max_output_tokens: int
+    llm_min_request_interval_seconds: float = 5.0
+    llm_request_max_attempts: int = 3
+    llm_retry_base_seconds: float = 2.0
 
     @classmethod
     def from_environment(cls) -> "ModelProviderSettings":
@@ -76,6 +79,21 @@ class ModelProviderSettings:
                 "AI_MODEL_REQUEST_TIMEOUT_SECONDS", default=60.0, minimum=1.0, maximum=300.0
             ),
             llm_max_output_tokens=_positive_int("AI_LLM_MAX_OUTPUT_TOKENS", default=4096),
+            llm_min_request_interval_seconds=_bounded_float(
+                "AI_LLM_MIN_REQUEST_INTERVAL_SECONDS",
+                default=5.0,
+                minimum=0.0,
+                maximum=60.0,
+            ),
+            llm_request_max_attempts=_bounded_int(
+                "AI_LLM_REQUEST_MAX_ATTEMPTS", default=3, minimum=1, maximum=10
+            ),
+            llm_retry_base_seconds=_bounded_float(
+                "AI_LLM_RETRY_BASE_SECONDS",
+                default=2.0,
+                minimum=0.0,
+                maximum=60.0,
+            ),
         )
 
 
@@ -156,6 +174,17 @@ def _bounded_float(name: str, *, default: float, minimum: float, maximum: float)
         value = float(raw)
     except ValueError as error:
         raise RuntimeError(f"{name} must be a number") from error
+    if not minimum <= value <= maximum:
+        raise RuntimeError(f"{name} must be between {minimum} and {maximum}")
+    return value
+
+
+def _bounded_int(name: str, *, default: int, minimum: int, maximum: int) -> int:
+    raw = os.environ.get(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise RuntimeError(f"{name} must be an integer") from error
     if not minimum <= value <= maximum:
         raise RuntimeError(f"{name} must be between {minimum} and {maximum}")
     return value

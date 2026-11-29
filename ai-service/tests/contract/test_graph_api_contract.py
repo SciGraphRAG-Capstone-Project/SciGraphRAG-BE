@@ -118,6 +118,22 @@ def test_core_graph_request_and_envelope_are_compatible(monkeypatch: pytest.Monk
 
 
 @pytest.mark.contract
+def test_blank_search_browses_the_bounded_active_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = _client(monkeypatch).post(
+        "/internal/v1/graph/query",
+        headers={"X-Service-Token": "contract-only-service-token"},
+        json={**_scope(), "queryType": "SEARCH", "text": "", "maxNodes": 100},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "code": 200,
+        "message": "Graph query completed",
+        "data": {"buildId": BUILD_ID, "nodes": [], "edges": [], "truncated": False},
+    }
+
+
+@pytest.mark.contract
 def test_model_provider_failure_is_safely_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

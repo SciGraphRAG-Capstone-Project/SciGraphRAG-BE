@@ -149,3 +149,43 @@ def test_classifies_retryable_provider_status(status: int) -> None:
 
     with pytest.raises(TransientModelProviderError, match=str(status)):
         provider.embed(("text",))
+
+
+@pytest.mark.unit
+def test_llm_retries_retryable_status_and_honors_retry_after() -> None:
+    attempts = 0
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "7"})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"mentions": []}'}}]},
+        )
+
+    provider = OpenAICompatibleLlmProvider(
+        _settings("test-model"),
+        timeout_seconds=10,
+        client=httpx.Client(
+            base_url="https://provider.test",
+            transport=httpx.MockTransport(handler),
+        ),
+        max_attempts=2,
+        retry_base_seconds=0,
+        sleep=sleeps.append,
+    )
+
+    result = provider.generate_structured(
+        StructuredGenerationRequest(
+            messages=(ChatMessage(role="user", content="extract"),),
+            json_schema={"type": "object"},
+            max_output_tokens=100,
+        )
+    )
+
+    assert result.value == {"mentions": []}
+    assert attempts == 2
+    assert sleeps == [7.0]

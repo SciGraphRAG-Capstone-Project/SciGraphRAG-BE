@@ -12,6 +12,7 @@ from scigraphrag.infrastructure.neo4j.graph_repository import (
     _jaro_winkler,
     _normalized_name,
 )
+from scigraphrag.pipeline.retrieval.planning import CompiledStep, Direction
 
 
 class _Result:
@@ -51,6 +52,32 @@ class _Driver:
         return self.session_instance
 
 
+class _RootSession:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def __enter__(self) -> "_RootSession":
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        return None
+
+    def run(self, _query: str, **_params: Any) -> _Result:
+        self.calls += 1
+        if self.calls == 1:
+            return _Result([{"id": "root-b"}, {"id": "root-a"}, {"id": "root-c"}])
+        return _Result([{"id": "root-c", "score": 0.95}, {"id": "root-a", "score": 0.80}])
+
+
+class _RootDriver:
+    def __init__(self) -> None:
+        self.session_instance = _RootSession()
+
+    def session(self, *, database: str) -> _RootSession:
+        assert database == "neo4j"
+        return self.session_instance
+
+
 @pytest.mark.unit
 def test_root_name_normalization_and_jaro_winkler_are_deterministic() -> None:
     assert _normalized_name("  Aspirin   Therapy ") == "aspirin therapy"
@@ -58,6 +85,72 @@ def test_root_name_normalization_and_jaro_winkler_are_deterministic() -> None:
     assert _jaro_winkler("", "aspirin") == 0.0
     assert _jaro_winkler("aspirin", "asprin") > 0.82
     assert _jaro_winkler("aspirin", "zinc") < 0.82
+
+
+@pytest.mark.unit
+def test_triple_first_root_linking_ranks_duplicate_exact_names_and_bounds_seeds() -> None:
+    repository = Neo4jGraphRepository(_RootDriver())  # type: ignore[arg-type]
+    step = CompiledStep(
+        step_id="s1",
+        from_variable="x0",
+        to_variable="x1",
+        semantic_search_text="knowledge graphs improve explanations",
+        candidate_predicates=("IMPROVES",),
+        direction=Direction.OUTGOING,
+        target_entity_types=(),
+        polarity=None,
+        modality=None,
+        context_terms=(),
+    )
+
+    roots, failure = repository._resolve_roots(
+        UUID("10000000-0000-4000-8000-000000000001"),
+        UUID("10000000-0000-4000-8000-000000000002"),
+        "Knowledge Graphs",
+        (0.1, 0.9),
+        step,
+        (0.2, 0.8),
+        "bge-test",
+        2,
+        "research-v2-triple-first-v1",
+        2,
+    )
+
+    assert failure is None
+    assert roots == ("root-c", "root-a")
+
+
+@pytest.mark.unit
+def test_legacy_root_linking_still_abstains_on_duplicate_exact_names() -> None:
+    repository = Neo4jGraphRepository(_RootDriver())  # type: ignore[arg-type]
+    step = CompiledStep(
+        step_id="s1",
+        from_variable="x0",
+        to_variable="x1",
+        semantic_search_text="knowledge graphs improve explanations",
+        candidate_predicates=("IMPROVES",),
+        direction=Direction.OUTGOING,
+        target_entity_types=(),
+        polarity=None,
+        modality=None,
+        context_terms=(),
+    )
+
+    roots, failure = repository._resolve_roots(
+        UUID("10000000-0000-4000-8000-000000000001"),
+        UUID("10000000-0000-4000-8000-000000000002"),
+        "Knowledge Graphs",
+        (0.1, 0.9),
+        step,
+        (0.2, 0.8),
+        "bge-test",
+        2,
+        "research-v1-verified-name-v1",
+        1,
+    )
+
+    assert roots == ()
+    assert failure == "AMBIGUOUS_SEED_ENTITY"
 
 
 @pytest.mark.unit

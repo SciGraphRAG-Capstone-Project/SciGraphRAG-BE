@@ -85,6 +85,9 @@ AI_LLM_API_KEY=<CLOUDFLARE_WORKERS_AI_TOKEN>
 AI_EMBEDDING_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/ai/v1
 AI_EMBEDDING_API_KEY=<CLOUDFLARE_WORKERS_AI_TOKEN>
 AI_MODEL_REQUEST_TIMEOUT_SECONDS=180
+AI_LLM_MIN_REQUEST_INTERVAL_SECONDS=5
+AI_LLM_REQUEST_MAX_ATTEMPTS=3
+AI_LLM_RETRY_BASE_SECONDS=2
 ```
 
 Do not add quotes around ordinary values. Do not put the token in `.env.example`, command history,
@@ -183,6 +186,19 @@ credentials should grant only the corresponding source-read and artifact-write p
 AI-201 uses retry delays of 10 seconds, 60 seconds, and 5 minutes before the domain DLQ. It writes
 Inbox, TaskExecution, and result Outbox state to Neo4j before acknowledging a command. Result
 events are published with broker confirmation from the durable Outbox.
+
+## Private graph API
+
+The AI API exposes only Core-to-AI endpoints under `/internal/v1/graph`: `query`, `evidence`,
+`qa`, `hidden-paths`, `assertions/search`, `curation-actions`, and `findings/validate`. Every graph
+request requires `X-Service-Token`; `/internal/health` is the only unauthenticated process health
+endpoint. These routes are not browser-facing public APIs.
+
+QA root linking is versioned independently from the build manifest. Set
+`AI_GRAPH_QA_ROOT_LINKING_METHOD_ID=research-v2-triple-first-v1` and
+`AI_GRAPH_QA_ROOT_MAX_SEEDS=2` to rank duplicate exact-name entities using eligible first-hop
+Triple Context embeddings before bounded traversal. Omitting these variables preserves the
+fail-closed `research-v1-verified-name-v1` behavior, which abstains on duplicate exact names.
 
 To run the disposable-infrastructure acceptance tests, start the dependency stack and set
 `AI201_INTEGRATION=1`, then run:

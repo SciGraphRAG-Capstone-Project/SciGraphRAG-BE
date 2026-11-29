@@ -6,9 +6,11 @@ from uuid import UUID
 import pytest
 
 from scigraphrag.application.dto.graph_build_message import GraphBuildManifest
+from scigraphrag.application.dto.processing_message import ObjectReference
 from scigraphrag.application.ports.outbound.model_provider import (
     EmbeddingResult,
     StructuredGenerationResult,
+    TransientModelProviderError,
 )
 from scigraphrag.pipeline.graph.build import GraphExtractor
 
@@ -78,6 +80,37 @@ class FakeEmbeddings:
         )
 
 
+class FakeCheckpointStore:
+    def __init__(self) -> None:
+        self.values: dict[str, dict[str, Any]] = {}
+
+    def put_json(self, key: str, value: dict[str, Any]) -> ObjectReference:
+        self.values[key] = value
+        return ObjectReference(
+            key=key,
+            sha256="f" * 64,
+            contentType="application/json",
+            sizeBytes=1,
+        )
+
+    def get_json_if_exists_verified(self, key: str) -> dict[str, Any] | None:
+        return self.values.get(key)
+
+
+class FailSecondChunkOnceLlm(FakeLlm):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+        self.failed = False
+
+    def generate_structured(self, request: Any) -> StructuredGenerationResult:
+        self.calls += 1
+        if self.calls == 2 and not self.failed:
+            self.failed = True
+            raise TransientModelProviderError("rate limited")
+        return super().generate_structured(request)
+
+
 def _manifest() -> GraphBuildManifest:
     return GraphBuildManifest.model_validate(
         {
@@ -144,6 +177,15 @@ def _artifact() -> dict[str, Any]:
     return artifact
 
 
+def _two_chunk_artifact() -> dict[str, Any]:
+    artifact = _artifact()
+    second = dict(artifact["chunks"][0])
+    second["chunkId"] = "chunk-2"
+    artifact["chunks"].append(second)
+    _rehash_artifact(artifact)
+    return artifact
+
+
 def _rehash_artifact(artifact: dict[str, Any]) -> None:
     payload = {field: value for field, value in artifact.items() if field != "artifactSha256"}
     artifact["artifactSha256"] = sha256(
@@ -171,6 +213,31 @@ def test_builds_deterministic_triple_context_and_complete_vectors() -> None:
     assert package.evidence[0].page == 2
     assert len(package.embeddings) == 1
     assert '"evidence":"Aspirin reduces fever."' in embeddings.inputs[0]
+
+
+@pytest.mark.unit
+def test_retry_resumes_from_first_missing_chunk_checkpoint() -> None:
+    llm = FailSecondChunkOnceLlm()
+    checkpoints = FakeCheckpointStore()
+    extractor = GraphExtractor(
+        llm,
+        FakeEmbeddings(),
+        llm_max_output_tokens=1000,
+        checkpoint_store=checkpoints,
+    )
+    artifact = _two_chunk_artifact()
+
+    with pytest.raises(TransientModelProviderError, match="rate limited"):
+        extractor.build(_manifest(), "d" * 64, (artifact,))
+
+    assert llm.calls == 2
+    assert len(checkpoints.values) == 1
+
+    package = extractor.build(_manifest(), "d" * 64, (artifact,))
+
+    assert llm.calls == 3
+    assert len(checkpoints.values) == 2
+    assert len(package.claims) == 2
 
 
 @pytest.mark.unit

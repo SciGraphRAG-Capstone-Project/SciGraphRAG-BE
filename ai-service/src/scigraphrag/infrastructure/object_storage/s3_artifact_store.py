@@ -81,12 +81,35 @@ class S3ArtifactStore:
     def get_json_verified(self, key: str, expected_sha256: str) -> JsonObject:
         """Read immutable JSON and verify both bytes and object metadata when present."""
         response = self._client.get_object(Bucket=self._bucket, Key=key)
+        return self._decode_json_response(
+            response, expected_sha256=expected_sha256, require_metadata=False
+        )
+
+    def get_json_if_exists_verified(self, key: str) -> JsonObject | None:
+        """Read optional immutable JSON, verifying its bytes against stored metadata."""
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=key)
+        except ClientError as error:
+            code = str(error.response.get("Error", {}).get("Code", ""))
+            if code in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise
+        return self._decode_json_response(response, expected_sha256=None, require_metadata=True)
+
+    @staticmethod
+    def _decode_json_response(
+        response: dict[str, Any], *, expected_sha256: str | None, require_metadata: bool
+    ) -> JsonObject:
         if response.get("ContentType") != "application/json":
             raise ArtifactIntegrityError("JSON artifact has an unexpected content type")
         body = response["Body"].read()
         actual = sha256(body).hexdigest()
         metadata_hash = response.get("Metadata", {}).get("sha256")
-        if actual != expected_sha256 or (metadata_hash and metadata_hash != actual):
+        if (
+            (expected_sha256 is not None and actual != expected_sha256)
+            or (metadata_hash is not None and metadata_hash != actual)
+            or (require_metadata and metadata_hash is None)
+        ):
             raise ArtifactIntegrityError(
                 "JSON artifact checksum does not match immutable reference"
             )

@@ -59,6 +59,8 @@ class FakeRepository:
             "10000000-0000-4000-8000-000000000010",
             1 if self.contexts else 0,
             None if self.contexts else "NO_VALID_PATH",
+            2,
+            str(kwargs["root_linking_method_id"]),
         )
 
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
@@ -185,6 +187,8 @@ def _service(repository: FakeRepository, embeddings: FakeEmbeddings, llm: FakeLl
         traversal_method_id="research-v1-test",
         traversal_candidate_budget=50,
         llm_max_output_tokens=1000,
+        qa_root_linking_method_id="research-v2-triple-first-v1",
+        qa_root_max_seeds=2,
     )
 
 
@@ -213,6 +217,8 @@ def test_qa_is_grounded_in_retrieved_claims_and_embeds_query_once() -> None:
         "stepCount": 1,
         "rootEntityId": "10000000-0000-4000-8000-000000000010",
         "candidatePathCount": 1,
+        "rootCandidateCount": 2,
+        "rootLinkingMethodId": "research-v2-triple-first-v1",
     }
     assert embeddings.calls == 1
     assert embeddings.texts == ("aspirin", "aspirin reduces fever")
@@ -223,18 +229,29 @@ def test_qa_is_grounded_in_retrieved_claims_and_embeds_query_once() -> None:
         "embedding_model": "bge-test",
         "evidence_limit": 20,
         "candidate_budget": 50,
+        "root_linking_method_id": "research-v2-triple-first-v1",
+        "root_max_seeds": 2,
     }
 
 
 @pytest.mark.unit
-def test_qa_rejects_model_citation_outside_retrieved_context() -> None:
+def test_qa_uses_deterministic_retrieved_citations_not_model_supplied_ids() -> None:
     bad = {
         "claimId": CLAIM_ID,
         "evidenceUnitId": "10000000-0000-4000-8000-000000000099",
     }
 
-    with pytest.raises(ValueError, match="outside retrieved context"):
-        _service(FakeRepository((_context(),)), FakeEmbeddings(), FakeLlm([bad])).qa(_qa())
+    result = _service(FakeRepository((_context(),)), FakeEmbeddings(), FakeLlm([bad])).qa(_qa())
+
+    assert result["outcome"] == "ANSWERED"
+    assert result["citations"] == [
+        {
+            "claimId": CLAIM_ID,
+            "evidenceUnitId": EVIDENCE_ID,
+            "paperId": "10000000-0000-4000-8000-000000000008",
+            "sourceLocation": {"page": 2},
+        }
+    ]
 
 
 @pytest.mark.unit

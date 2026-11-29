@@ -1,8 +1,8 @@
 """Evidence-grounded graph research use cases."""
 
 import json
+import logging
 from datetime import UTC, datetime
-from typing import cast
 
 from scigraphrag.application.dto.graph_api import (
     AssertionSearchRequest,
@@ -31,6 +31,8 @@ from scigraphrag.pipeline.retrieval.planning import (
     query_plan_schema,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class TraversalBudgetError(ValueError):
     """A request exceeds the explicit versioned runtime safety bound."""
@@ -48,12 +50,20 @@ class GraphResearch:
         traversal_method_id: str,
         traversal_candidate_budget: int,
         llm_max_output_tokens: int,
+        qa_root_linking_method_id: str = "research-v1-verified-name-v1",
+        qa_root_max_seeds: int = 1,
     ) -> None:
         if (
             max_hops < 1
             or max_paths < 1
             or traversal_candidate_budget < 1
+            or qa_root_max_seeds < 1
             or not traversal_method_id.strip()
+            or qa_root_linking_method_id
+            not in {
+                "research-v1-verified-name-v1",
+                "research-v2-triple-first-v1",
+            }
         ):
             raise ValueError("explicit traversal safety configuration is required")
         self._repository = repository
@@ -64,6 +74,8 @@ class GraphResearch:
         self._traversal_method_id = traversal_method_id
         self._traversal_candidate_budget = traversal_candidate_budget
         self._llm_max_output_tokens = llm_max_output_tokens
+        self._qa_root_linking_method_id = qa_root_linking_method_id
+        self._qa_root_max_seeds = qa_root_max_seeds
 
     def query(self, request: GraphQueryRequest) -> JsonObject:
         return self._repository.query(request)
@@ -83,7 +95,10 @@ class GraphResearch:
                             "step is exactly one CLAIM_LINK hop. Use only the supplied predicate "
                             "registry. Do not repair ambiguity, invent predicates, or emit "
                             "PARALLEL_COMPARE/CONVERGING. The first step dependsOn is null; every "
-                            "later step depends on the immediately preceding step."
+                            "later step depends on the immediately preceding step. Claim storage "
+                            "orientation and optional constraint vocabularies are not supplied, so "
+                            "every step must use direction ANY, empty targetEntityTypes and "
+                            "contextTerms, and null polarity and modality."
                         ),
                     ),
                     ChatMessage(
@@ -120,15 +135,38 @@ class GraphResearch:
             embedding_model=embedding.response_model,
             evidence_limit=request.maxEvidenceItems,
             candidate_budget=self._traversal_candidate_budget,
+            root_linking_method_id=self._qa_root_linking_method_id,
+            root_max_seeds=self._qa_root_max_seeds,
         )
         contexts = retrieval.contexts
         if not contexts:
+            logger.info(
+                "QA plan produced no eligible path correlation_id=%s build_id=%s root=%r "
+                "steps=%s failure=%s",
+                request.correlationId,
+                request.buildId,
+                plan.root_mention,
+                [
+                    {
+                        "predicates": step.candidate_predicates,
+                        "direction": step.direction,
+                        "targetEntityTypes": step.target_entity_types,
+                        "polarity": step.polarity,
+                        "modality": step.modality,
+                        "contextTerms": step.context_terms,
+                    }
+                    for step in plan.steps
+                ],
+                retrieval.failure_code,
+            )
             return _insufficient(
                 request,
                 retrieval.failure_code or "NO_GROUNDED_PATH",
                 "No eligible evidence-grounded path satisfied the compiled query plan.",
                 root_entity_id=retrieval.root_entity_id,
                 candidate_path_count=retrieval.candidate_path_count,
+                root_candidate_count=retrieval.root_candidate_count,
+                root_linking_method_id=retrieval.root_linking_method_id,
             )
         grounded = json.dumps(contexts, ensure_ascii=False, separators=(",", ":"))
         generated = self._llm.generate_structured(
@@ -155,17 +193,17 @@ class GraphResearch:
         if outcome not in {"ANSWERED", "INSUFFICIENT_EVIDENCE"}:
             raise ValueError("LLM response has an unsupported QA outcome")
         allowed = _citation_index(contexts)
-        citations = generated.get("citations", [])
-        if not isinstance(citations, list) or any(
-            not isinstance(item, dict)
-            or (str(item.get("claimId")), str(item.get("evidenceUnitId"))) not in allowed
-            for item in citations
-        ):
-            raise ValueError("LLM response cites evidence outside retrieved context")
-        typed_citations = cast(list[JsonObject], citations)
-        grounded_citations = [
-            allowed[(str(item["claimId"]), str(item["evidenceUnitId"]))] for item in typed_citations
-        ]
+        grounded_citations = list(allowed.values()) if outcome == "ANSWERED" else []
+        if outcome == "ANSWERED" and not grounded_citations:
+            return _insufficient(
+                request,
+                "NO_CITABLE_EVIDENCE",
+                "Retrieved claims did not contain a citable evidence unit.",
+                root_entity_id=retrieval.root_entity_id,
+                candidate_path_count=retrieval.candidate_path_count,
+                root_candidate_count=retrieval.root_candidate_count,
+                root_linking_method_id=retrieval.root_linking_method_id,
+            )
         result: JsonObject = {
             "resultId": str(request.resultId),
             "buildId": str(request.buildId),
@@ -178,6 +216,8 @@ class GraphResearch:
                 "stepCount": len(plan.steps),
                 "rootEntityId": retrieval.root_entity_id,
                 "candidatePathCount": retrieval.candidate_path_count,
+                "rootCandidateCount": retrieval.root_candidate_count,
+                "rootLinkingMethodId": retrieval.root_linking_method_id,
             },
         }
         for field in (
@@ -279,20 +319,8 @@ def _qa_schema() -> JsonObject:
                 },
                 "qualifiers": {"type": "array", "items": {"type": "string"}},
                 "uncertainty": {"type": "string"},
-                "citations": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "claimId": {"type": "string"},
-                            "evidenceUnitId": {"type": "string"},
-                        },
-                        "required": ["claimId", "evidenceUnitId"],
-                        "additionalProperties": False,
-                    },
-                },
             },
-            "required": ["outcome", "citations"],
+            "required": ["outcome"],
             "additionalProperties": False,
         },
     }
@@ -305,6 +333,8 @@ def _insufficient(
     *,
     root_entity_id: str | None = None,
     candidate_path_count: int = 0,
+    root_candidate_count: int = 0,
+    root_linking_method_id: str | None = None,
 ) -> JsonObject:
     return {
         "resultId": str(request.resultId),
@@ -317,5 +347,7 @@ def _insufficient(
             "detail": detail,
             "rootEntityId": root_entity_id,
             "candidatePathCount": candidate_path_count,
+            "rootCandidateCount": root_candidate_count,
+            "rootLinkingMethodId": root_linking_method_id,
         },
     }

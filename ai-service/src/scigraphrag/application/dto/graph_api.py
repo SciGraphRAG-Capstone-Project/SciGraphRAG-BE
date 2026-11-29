@@ -60,8 +60,6 @@ class GraphQueryRequest(ScopedRequest):
 
     @model_validator(mode="after")
     def validate_query_shape(self) -> "GraphQueryRequest":
-        if self.queryType is GraphQueryType.SEARCH and not (self.text and self.text.strip()):
-            raise ValueError("SEARCH requires non-blank text")
         if self.queryType is not GraphQueryType.SEARCH and not self.entityIds:
             raise ValueError(f"{self.queryType} requires entityIds")
         if len(set(self.entityIds)) != len(self.entityIds):

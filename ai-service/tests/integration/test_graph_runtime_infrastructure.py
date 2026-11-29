@@ -153,40 +153,59 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         }
         assert len(result["edges"]) == 2
 
+        browse_result = repository.query(
+            GraphQueryRequest(
+                correlationId=correlation_id,
+                projectId=project_id,
+                requestedByUserId=user_id,
+                requestedByMemberId=member_id,
+                buildId=build_id,
+                queryType=GraphQueryType.SEARCH,
+                text="",
+                maxDepth=2,
+                maxNodes=10,
+            )
+        )
+        assert {item["id"] for item in browse_result["nodes"]} == {
+            str(entity.entity_id) for entity in entities
+        }
+        assert len(browse_result["edges"]) == 2
+
+        linear_plan = CompiledPlan(
+            root_mention="A",
+            root_variable="x0",
+            target_variable="x2",
+            steps=(
+                CompiledStep(
+                    "s1",
+                    "x0",
+                    "x1",
+                    "A relates to B",
+                    ("RELATES_TO",),
+                    Direction.OUTGOING,
+                    (),
+                    "POSITIVE",
+                    "ASSERTED",
+                    (),
+                ),
+                CompiledStep(
+                    "s2",
+                    "x1",
+                    "x2",
+                    "B relates to C",
+                    ("RELATES_TO",),
+                    Direction.OUTGOING,
+                    (),
+                    "POSITIVE",
+                    "ASSERTED",
+                    (),
+                ),
+            ),
+        )
         plan_result = repository.retrieve_linear_plan(
             project_id,
             build_id,
-            CompiledPlan(
-                root_mention="A",
-                root_variable="x0",
-                target_variable="x2",
-                steps=(
-                    CompiledStep(
-                        "s1",
-                        "x0",
-                        "x1",
-                        "A relates to B",
-                        ("RELATES_TO",),
-                        Direction.OUTGOING,
-                        (),
-                        "POSITIVE",
-                        "ASSERTED",
-                        (),
-                    ),
-                    CompiledStep(
-                        "s2",
-                        "x1",
-                        "x2",
-                        "B relates to C",
-                        ("RELATES_TO",),
-                        Direction.OUTGOING,
-                        (),
-                        "POSITIVE",
-                        "ASSERTED",
-                        (),
-                    ),
-                ),
-            ),
+            linear_plan,
             embeddings[0].vector,
             (embeddings[0].vector, embeddings[1].vector),
             embedding_model="bge-base-en-v1.5",
@@ -198,6 +217,32 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert [item["claimId"] for item in plan_result.contexts] == [
             str(claim.claim_id) for claim in claims[:2]
         ]
+
+        duplicate_root_id = uuid4()
+        with driver.session(database=database) as session:
+            session.run(
+                "CREATE (:Entity {projectId: $projectId, buildId: $buildId, "
+                "entityId: $entityId, canonicalName: 'A', aliases: [], "
+                "entityType: 'CONCEPT', active: true})",
+                projectId=str(project_id),
+                buildId=str(build_id),
+                entityId=str(duplicate_root_id),
+            ).consume()
+        triple_first = repository.retrieve_linear_plan(
+            project_id,
+            build_id,
+            linear_plan,
+            embeddings[0].vector,
+            (embeddings[0].vector, embeddings[1].vector),
+            embedding_model="bge-base-en-v1.5",
+            evidence_limit=10,
+            candidate_budget=20,
+            root_linking_method_id="research-v2-triple-first-v1",
+            root_max_seeds=2,
+        )
+        assert triple_first.failure_code is None
+        assert triple_first.root_candidate_count == 2
+        assert triple_first.root_entity_id == str(entities[0].entity_id)
 
         paths = repository.hidden_paths(
             HiddenPathRequest(

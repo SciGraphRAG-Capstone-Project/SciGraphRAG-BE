@@ -17,3 +17,9 @@ class SourceObjectStore(Protocol):
 
 class ArtifactStore(Protocol):
     def put_json(self, key: str, value: JsonObject) -> ObjectReference: ...
+
+
+class CheckpointStore(Protocol):
+    def put_json(self, key: str, value: JsonObject) -> ObjectReference: ...
+
+    def get_json_if_exists_verified(self, key: str) -> JsonObject | None: ...
