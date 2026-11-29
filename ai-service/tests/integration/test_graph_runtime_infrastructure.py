@@ -12,6 +12,7 @@ from scigraphrag.application.dto.graph_api import (
     EvidenceRequest,
     GraphQueryRequest,
     GraphQueryType,
+    HiddenPathOverviewRequest,
     HiddenPathRequest,
     TargetType,
 )
@@ -151,7 +152,23 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert {item["id"] for item in result["nodes"]} == {
             str(entity.entity_id) for entity in entities
         }
-        assert len(result["edges"]) == 2
+        assert len(result["edges"]) == 3
+        assert {item["status"] for item in result["edges"]} == {
+            "ACCEPTED",
+            "NEEDS_REVIEW",
+        }
+        mentions_by_entity = {item["id"]: item["paperMentions"] for item in result["nodes"]}
+        assert mentions_by_entity == {
+            str(entities[0].entity_id): sorted(
+                (str(evidence[0].paper_id), str(evidence[2].paper_id))
+            ),
+            str(entities[1].entity_id): sorted(
+                (str(evidence[0].paper_id), str(evidence[1].paper_id))
+            ),
+            str(entities[2].entity_id): sorted(
+                (str(evidence[1].paper_id), str(evidence[2].paper_id))
+            ),
+        }
 
         browse_result = repository.query(
             GraphQueryRequest(
@@ -169,7 +186,37 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert {item["id"] for item in browse_result["nodes"]} == {
             str(entity.entity_id) for entity in entities
         }
-        assert len(browse_result["edges"]) == 2
+        assert len(browse_result["edges"]) == 3
+        assert browse_result["truncated"] is False
+
+        bounded_request = GraphQueryRequest(
+            correlationId=correlation_id,
+            projectId=project_id,
+            requestedByUserId=user_id,
+            requestedByMemberId=member_id,
+            buildId=build_id,
+            queryType=GraphQueryType.SEARCH,
+            text="",
+            maxDepth=2,
+            maxNodes=2,
+        )
+        bounded_result = repository.query(bounded_request)
+        bounded_replay = repository.query(bounded_request)
+        expected_ids = [str(entities[0].entity_id), str(entities[1].entity_id)]
+        assert [item["id"] for item in bounded_result["nodes"]] == expected_ids
+        assert bounded_replay == bounded_result
+        assert bounded_result["truncated"] is True
+        assert [item["id"] for item in bounded_result["edges"]] == [str(claims[0].claim_id)]
+        selected_ids = {item["id"] for item in bounded_result["nodes"]}
+        assert all(
+            edge["sourceId"] in selected_ids and edge["targetId"] in selected_ids
+            for edge in bounded_result["edges"]
+        )
+
+        single_node_result = repository.query(bounded_request.model_copy(update={"maxNodes": 1}))
+        assert [item["id"] for item in single_node_result["nodes"]] == [str(entities[0].entity_id)]
+        assert single_node_result["edges"] == []
+        assert single_node_result["truncated"] is True
 
         linear_plan = CompiledPlan(
             root_mention="A",
@@ -279,6 +326,28 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         )
         assert paths["outcome"] == "PATHS_FOUND"
         assert len(paths["paths"][0]["hops"]) == 2
+
+        overview = repository.hidden_path_overview(
+            HiddenPathOverviewRequest(
+                correlationId=correlation_id,
+                resultId=uuid4(),
+                idempotencyKey="integration-hidden-overview",
+                projectId=project_id,
+                requestedByUserId=user_id,
+                requestedByMemberId=member_id,
+                buildId=build_id,
+                maxHops=3,
+                maxPaths=1,
+            ),
+            embeddings[0].vector,
+            "bge-base-en-v1.5",
+            candidate_budget=20,
+        )
+        assert overview["outcome"] == "PATHS_FOUND"
+        assert len(overview["paths"]) == 1
+        assert overview["paths"][0]["hops"]
+        assert overview["paths"][0]["hops"][0]["evidence"]
+        assert overview["paths"][0]["score"] == pytest.approx(paths["paths"][0]["score"])
 
         resolved = repository.evidence(
             EvidenceRequest(

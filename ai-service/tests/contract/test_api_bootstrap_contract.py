@@ -21,6 +21,7 @@ def test_creates_private_api_with_only_approved_internal_graph_routes() -> None:
         "/internal/v1/graph/evidence",
         "/internal/v1/graph/qa",
         "/internal/v1/graph/hidden-paths",
+        "/internal/v1/graph/hidden-paths/overview",
         "/internal/v1/graph/assertions/search",
         "/internal/v1/graph/curation-actions",
         "/internal/v1/graph/findings/validate",

@@ -15,6 +15,7 @@ from scigraphrag.application.dto.graph_api import (
     FindingValidityRequest,
     GraphQueryRequest,
     GraphQueryType,
+    HiddenPathOverviewRequest,
     HiddenPathRequest,
     JsonObject,
 )
@@ -66,13 +67,14 @@ class Neo4jGraphRepository(GraphRepository):
     def query(self, request: GraphQueryRequest) -> JsonObject:
         self._assert_scope(request.projectId, request.buildId)
         params: dict[str, Any] = self._scope(request.projectId, request.buildId)
+        probe_limit = request.maxNodes + 1
         params.update(
             {
                 "text": (request.text or "").strip().casefold(),
                 "entityIds": [str(value) for value in request.entityIds],
                 "entityTypes": list(request.entityTypes),
                 "relationTypes": list(request.relationTypes),
-                "maxNodes": request.maxNodes,
+                "probeLimit": probe_limit,
             }
         )
         if request.queryType is GraphQueryType.SEARCH:
@@ -83,39 +85,80 @@ class Neo4jGraphRepository(GraphRepository):
         else:
             seed = "e.entityId IN $entityIds"
         depth = request.maxDepth
-        cypher = f"""
+        node_cypher = f"""
             MATCH (e:Entity {{projectId: $projectId, buildId: $buildId}})
             WHERE coalesce(e.active, true) AND ({seed})
               AND (size($entityTypes) = 0 OR e.entityType IN $entityTypes)
-            WITH collect(DISTINCT e)[..$maxNodes] AS seeds
-            UNWIND seeds AS seed
+            WITH DISTINCT e,
+                 CASE
+                   WHEN $text <> '' AND toLower(e.canonicalName) = $text THEN 0
+                   WHEN $text <> '' AND any(alias IN coalesce(e.aliases, [])
+                        WHERE toLower(alias) = $text) THEN 1
+                   ELSE 2
+                 END AS seedRank
+            ORDER BY seedRank, toLower(e.canonicalName), e.entityId
+            WITH collect({{node: e, rank: seedRank}})[..$probeLimit] AS seeds
+            UNWIND seeds AS selectedSeed
+            WITH selectedSeed.node AS seed, selectedSeed.rank AS seedRank
             OPTIONAL MATCH path=(seed)-[links:CLAIM_LINK*0..{depth}]-(neighbor:Entity)
             WHERE all(link IN links WHERE link.projectId = $projectId AND link.buildId = $buildId
                       AND link.status = 'ACCEPTED' AND link.valid = true AND link.active = true
                       AND (size($relationTypes) = 0 OR link.predicate IN $relationTypes))
-            WITH collect(DISTINCT seed) + collect(DISTINCT neighbor) AS rawNodes,
-                 [path IN collect(DISTINCT path) WHERE path IS NOT NULL] AS paths
-            UNWIND rawNodes AS node
-            WITH collect(DISTINCT node)[..$maxNodes] AS nodes, paths
-            WITH nodes, [path IN paths | relationships(path)] AS relationLists
-            UNWIND CASE WHEN size(relationLists) = 0
-                   THEN [[]] ELSE relationLists END AS relationList
-            UNWIND CASE WHEN size(relationList) = 0 THEN [null] ELSE relationList END AS edge
-            RETURN [node IN nodes | node{{.entityId, .buildId, .entityType, .canonicalName,
-                   .aliases, .status}}] AS nodes,
-                   collect(DISTINCT CASE WHEN edge IS NULL THEN null ELSE edge{{.claimId,
-                   .buildId, .sourceEntityId, .targetEntityId, .predicate, .status, .valid,
-                   .active, .quality, .evidenceCount}} END) AS edges
+            WITH neighbor AS node, min(seedRank) AS seedRank, min(length(path)) AS hopDepth
+            ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
+            LIMIT $probeLimit
+            OPTIONAL MATCH (node)-[:SUBJECT_OF|OBJECT_OF]->(claim:Claim)
+                           -[:SUPPORTED_BY]->(evidence:Evidence)
+            WHERE claim.projectId = $projectId AND claim.buildId = $buildId
+              AND evidence.projectId = $projectId AND evidence.buildId = $buildId
+            WITH node, seedRank, hopDepth,
+                 [paperId IN collect(DISTINCT evidence.paperId)
+                  WHERE paperId IS NOT NULL] AS paperMentions
+            RETURN node{{.entityId, .buildId, .entityType, .canonicalName,
+                   .aliases, .status, paperMentions: paperMentions}} AS node
+            ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
         """
         with self._driver.session(database=self._database) as session:
-            record = session.run(cypher, **params).single()
-        nodes = [] if record is None else [_node(item) for item in record["nodes"] if item]
-        edges = [] if record is None else [_edge(item) for item in record["edges"] if item]
+            candidate_nodes = [
+                _node(dict(record["node"]))
+                for record in session.run(node_cypher, **params)
+                if record["node"]
+            ]
+            nodes = candidate_nodes[: request.maxNodes]
+            node_ids = [str(node["id"]) for node in nodes]
+            edge_cypher = """
+                MATCH (claim:Claim {projectId: $projectId, buildId: $buildId}),
+                      (source:Entity {projectId: $projectId, buildId: $buildId,
+                       entityId: claim.subjectEntityId}),
+                      (target:Entity {projectId: $projectId, buildId: $buildId,
+                       entityId: claim.objectEntityId})
+                WHERE source.entityId IN $nodeIds AND target.entityId IN $nodeIds
+                  AND claim.valid = true
+                  AND ((claim.status = 'ACCEPTED' AND claim.active = true)
+                       OR claim.status = 'NEEDS_REVIEW')
+                  AND (size($relationTypes) = 0 OR claim.predicate IN $relationTypes)
+                RETURN DISTINCT claim{.claimId, .buildId,
+                       sourceEntityId: claim.subjectEntityId,
+                       targetEntityId: claim.objectEntityId,
+                       .predicate, .status, .valid, .active, .quality,
+                       .evidenceCount} AS edge
+                ORDER BY edge.claimId
+            """
+            edges = [
+                _edge(dict(record["edge"]))
+                for record in session.run(
+                    edge_cypher,
+                    **self._scope(request.projectId, request.buildId),
+                    nodeIds=node_ids,
+                    relationTypes=list(request.relationTypes),
+                )
+                if record["edge"]
+            ]
         return {
             "buildId": str(request.buildId),
             "nodes": nodes,
             "edges": edges,
-            "truncated": len(nodes) >= request.maxNodes,
+            "truncated": len(candidate_nodes) > request.maxNodes,
         }
 
     def evidence(self, request: EvidenceRequest) -> JsonObject:
@@ -558,7 +601,7 @@ class Neo4jGraphRepository(GraphRepository):
             ).single()
         if record is None:
             raise GraphScopeNotFoundError("hidden-path endpoints do not exist in requested scope")
-        return f"scientific connection between {record['source']} and {record['target']}"
+        return "scientific connections across active graph"
 
     def hidden_paths(
         self,
@@ -625,6 +668,12 @@ class Neo4jGraphRepository(GraphRepository):
                            THEN coalesce(link.quality, 0.0) ELSE quality END) AS quality,
                    reduce(flow = 0.0, link IN links |
                       flow + coalesce(link.resourceFlow, 0.0)) AS resourceFlow
+            ORDER BY 0.25 * CASE WHEN resourceFlow <= 0.0 THEN 0.0
+                           ELSE resourceFlow / (1.0 + resourceFlow) END
+                   + 0.50 * reduce(total = 0.0, value IN semanticScores | total + value)
+                            / size(semanticScores)
+                   + 0.25 * quality DESC,
+                     size(claimIds) ASC, claimIds ASC, entityIds ASC
             LIMIT $candidateBudget
         """
         with self._driver.session(database=self._database) as session:
@@ -641,22 +690,11 @@ class Neo4jGraphRepository(GraphRepository):
                     candidateBudget=candidate_budget,
                 )
             ]
-        if not records:
-            ranked: list[tuple[float, str, dict[str, Any]]] = []
-        else:
-            flows = [float(record["resourceFlow"]) for record in records]
-            low, high = min(flows), max(flows)
-            ranked = []
-            for record in records:
-                flow = float(record["resourceFlow"])
-                flow_norm = 0.5 if high == low else (flow - low) / (high - low)
-                scores = [float(value) for value in record["semanticScores"]]
-                semantic = sum(scores) / len(scores)
-                quality = float(record["quality"])
-                final = 0.25 * flow_norm + 0.50 * semantic + 0.25 * quality
-                stable_id = "|".join(str(value) for value in record["claimIds"])
-                ranked.append((final, stable_id, record))
-            ranked.sort(key=lambda item: (-item[0], item[1]))
+        ranked = [
+            (_hidden_path_score(record), _hidden_path_stable_id(record), record)
+            for record in records
+        ]
+        ranked.sort(key=lambda item: (-item[0], item[1]))
         selected = ranked[skip : skip + request.maxPaths]
         has_more = len(ranked) > skip + request.maxPaths
         claim_ids = list(
@@ -692,6 +730,143 @@ class Neo4jGraphRepository(GraphRepository):
                     "rank": skip + index + 1,
                     "score": score,
                     "explanation": "Evidence-grounded candidate path; not proof of causality.",
+                    "hops": hops,
+                }
+            )
+        return {
+            "resultId": str(request.resultId),
+            "buildId": str(request.buildId),
+            "outcome": "PATHS_FOUND" if paths else "NO_GROUNDED_PATH",
+            "paths": paths,
+            "hasMore": has_more,
+            **({"nextCursor": f"v1:{skip + request.maxPaths}"} if has_more else {}),
+        }
+
+    def hidden_path_overview(
+        self,
+        request: HiddenPathOverviewRequest,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        *,
+        candidate_budget: int,
+    ) -> JsonObject:
+        self._assert_scope(request.projectId, request.buildId)
+        skip = _decode_cursor(request.cursor)
+        if request.maxHops < 2:
+            return {
+                "resultId": str(request.resultId),
+                "buildId": str(request.buildId),
+                "outcome": "NO_GROUNDED_PATH",
+                "paths": [],
+                "hasMore": False,
+            }
+        compatibility = self._embedding_compatibility(request.projectId, request.buildId)
+        if compatibility is None:
+            return {
+                "resultId": str(request.resultId),
+                "buildId": str(request.buildId),
+                "outcome": "NO_GROUNDED_PATH",
+                "paths": [],
+                "hasMore": False,
+            }
+        if compatibility != (embedding_model, len(query_vector)):
+            raise GraphValidationError("query/document embedding compatibility preflight failed")
+        depth = request.maxHops
+        cypher = f"""
+            MATCH path=(source:Entity {{projectId: $projectId, buildId: $buildId,
+                  active: true}})-[links:CLAIM_LINK*2..{depth}]-(target:Entity
+                  {{projectId: $projectId, buildId: $buildId, active: true}})
+            WHERE source.entityId < target.entityId
+              AND all(link IN links WHERE link.projectId = $projectId
+                  AND link.buildId = $buildId AND link.status = 'ACCEPTED'
+                  AND link.valid = true AND link.active = true
+                  AND coalesce(link.evidenceCount, 0) > 0)
+              AND all(node IN nodes(path) WHERE single(other IN nodes(path) WHERE other = node))
+            WITH path, links, nodes(path) AS pathNodes
+            UNWIND range(0, size(links)-1) AS position
+            WITH path, links, pathNodes, position, links[position] AS link
+            MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
+                  (claim:Claim {{projectId: $projectId, buildId: $buildId,
+                  claimId: link.claimId}})-[:SUPPORTED_BY]->(:Evidence)
+            WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
+              AND embedding.model = $embeddingModel
+              AND embedding.dimension = $embeddingDimension
+              AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
+              AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
+            WITH path, links, pathNodes, position, claim,
+                 (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
+                 AS semantic
+            ORDER BY position
+            WITH path, links, pathNodes, collect(semantic) AS semanticScores,
+                 collect(claim.claimId) AS claimIds
+            RETURN claimIds, semanticScores,
+                   [node IN pathNodes | node.entityId] AS entityIds,
+                   [link IN links | link.predicate] AS predicates,
+                   reduce(quality = 1.0, link IN links |
+                      CASE WHEN coalesce(link.quality, 0.0) < quality
+                           THEN coalesce(link.quality, 0.0) ELSE quality END) AS quality,
+                   reduce(flow = 0.0, link IN links |
+                      flow + coalesce(link.resourceFlow, 0.0)) AS resourceFlow
+            ORDER BY 0.25 * CASE WHEN resourceFlow <= 0.0 THEN 0.0
+                           ELSE resourceFlow / (1.0 + resourceFlow) END
+                   + 0.50 * reduce(total = 0.0, value IN semanticScores | total + value)
+                            / size(semanticScores)
+                   + 0.25 * quality DESC,
+                     size(claimIds) ASC, claimIds ASC, entityIds ASC
+            LIMIT $candidateBudget
+        """
+        with self._driver.session(database=self._database) as session:
+            records = [
+                dict(record)
+                for record in session.run(
+                    cypher,
+                    **self._scope(request.projectId, request.buildId),
+                    embeddingModel=embedding_model,
+                    embeddingDimension=len(query_vector),
+                    queryVector=list(query_vector),
+                    candidateBudget=candidate_budget,
+                )
+            ]
+        ranked = [
+            (_hidden_path_score(record), _hidden_path_stable_id(record), record)
+            for record in records
+        ]
+        ranked.sort(key=lambda item: (-item[0], item[1]))
+        selected = ranked[skip : skip + request.maxPaths]
+        has_more = len(ranked) > skip + request.maxPaths
+        claim_ids = list(
+            dict.fromkeys(
+                str(claim_id) for _, _, record in selected for claim_id in record["claimIds"]
+            )
+        )
+        contexts = {
+            str(context["claimId"]): context
+            for context in self._claim_contexts(request.projectId, request.buildId, claim_ids)
+        }
+        paths: list[JsonObject] = []
+        for index, (score, _, record) in enumerate(selected):
+            ids = [str(value) for value in record["claimIds"]]
+            entities = [str(value) for value in record["entityIds"]]
+            predicates = [str(value) for value in record["predicates"]]
+            hops: list[JsonObject] = []
+            for position, claim_id in enumerate(ids):
+                evidence = contexts.get(claim_id, {}).get("evidence", [])
+                hops.append(
+                    {
+                        "fromEntityId": entities[position],
+                        "relationType": predicates[position],
+                        "toEntityId": entities[position + 1],
+                        "assertionId": claim_id,
+                        "evidence": [
+                            _evidence(item) for item in evidence if isinstance(item, dict)
+                        ],
+                    }
+                )
+            paths.append(
+                {
+                    "rank": skip + index + 1,
+                    "score": score,
+                    "explanation": "Evidence-grounded overview candidate; not proof of causality.",
                     "hops": hops,
                 }
             )
@@ -1052,7 +1227,9 @@ def _node(value: dict[str, Any]) -> JsonObject:
         "label": value.get("canonicalName", ""),
         "aliases": value.get("aliases", []),
         "status": value.get("status", "ACTIVE"),
-        "paperMentions": value.get("paperMentions", []),
+        "paperMentions": sorted(
+            str(paper_id) for paper_id in value.get("paperMentions", []) if paper_id is not None
+        ),
         "properties": value.get("properties", {}),
     }
 
@@ -1160,6 +1337,20 @@ def _decode_cursor(cursor: str | None) -> int:
     if prefix != "v1" or separator != ":" or not value.isdigit():
         raise GraphValidationError("unsupported hidden-path cursor")
     return int(value)
+
+
+def _hidden_path_score(record: dict[str, Any]) -> float:
+    """Return a scope-independent score so overview and pair results are comparable."""
+    flow = max(float(record["resourceFlow"]), 0.0)
+    normalized_flow = flow / (1.0 + flow)
+    semantic_scores = [float(value) for value in record["semanticScores"]]
+    semantic = sum(semantic_scores) / len(semantic_scores)
+    quality = float(record["quality"])
+    return 0.25 * normalized_flow + 0.50 * semantic + 0.25 * quality
+
+
+def _hidden_path_stable_id(record: dict[str, Any]) -> str:
+    return "|".join(str(value) for value in record["claimIds"])
 
 
 def _json_properties(value: object) -> JsonObject:

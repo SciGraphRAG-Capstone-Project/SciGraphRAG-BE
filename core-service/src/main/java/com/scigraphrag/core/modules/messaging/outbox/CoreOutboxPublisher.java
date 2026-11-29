@@ -28,7 +28,7 @@ public class CoreOutboxPublisher {
         for (OutboxMessage item : claim()) {
             try {
                 publish(item);
-                markPublished(item.eventId());
+                markPublished(item);
             } catch (RuntimeException failure) {
                 markRetry(item.eventId());
             }
@@ -76,11 +76,27 @@ public class CoreOutboxPublisher {
     }
 
     @Transactional
-    void markPublished(UUID eventId) {
+    void markPublished(OutboxMessage item) {
         jdbc.update(
                 "UPDATE outbox_events SET status='PUBLISHED', published_at=now(), next_retry_at=NULL "
                         + "WHERE event_id=? AND status='PROCESSING'",
-                eventId);
+                item.eventId());
+        if ("PROCESS_PAPER".equals(item.eventType())
+                || "REPROCESS_PAPER".equals(item.eventType())) {
+            jdbc.update(
+                    "UPDATE paper_processing_runs r SET status='RUNNING' "
+                            + "FROM outbox_events o WHERE o.event_id=? "
+                            + "AND r.id=(o.payload_json->'data'->>'processingRunId')::uuid "
+                            + "AND r.status='QUEUED'",
+                    item.eventId());
+            jdbc.update(
+                    "UPDATE project_papers p SET status='PROCESSING' "
+                            + "FROM outbox_events o WHERE o.event_id=? AND p.linked=true "
+                            + "AND p.project_id=(o.payload_json->'data'->>'projectId')::uuid "
+                            + "AND p.paper_id=(o.payload_json->'data'->>'paperId')::uuid "
+                            + "AND p.status IN ('VALIDATING','READY','PARTIAL')",
+                    item.eventId());
+        }
     }
 
     @Transactional

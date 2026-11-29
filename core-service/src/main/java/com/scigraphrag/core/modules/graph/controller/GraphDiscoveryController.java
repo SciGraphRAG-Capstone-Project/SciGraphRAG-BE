@@ -7,6 +7,7 @@ import com.scigraphrag.core.common.web.CorrelationIdFilter;
 import com.scigraphrag.core.common.web.CurrentUserId;
 import com.scigraphrag.core.modules.graph.dto.request.GraphQaRequest;
 import com.scigraphrag.core.modules.graph.dto.request.GraphQueryRequest;
+import com.scigraphrag.core.modules.graph.dto.request.HiddenPathOverviewRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathRequest;
 import com.scigraphrag.core.modules.graph.service.GraphDiscoveryService;
 import com.scigraphrag.core.modules.graph.service.ResearchResultService;
@@ -101,6 +102,22 @@ public class GraphDiscoveryController {
                 200,
                 "Hidden paths discovered",
                 publicData(research.hiddenPaths(actorId, projectId, correlationId, key, request)));
+    }
+
+    @PostMapping("/api/v1/projects/{projectId}/graph/hidden-paths/overview")
+    public ApiResponse<Object> hiddenPathOverview(
+            @Parameter(hidden = true) @CurrentUserId UUID actorId,
+            @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
+            @PathVariable UUID projectId,
+            @RequestHeader("Idempotency-Key")
+                    @Size(min = 8, max = 128) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String key,
+            @Valid @RequestBody HiddenPathOverviewRequest request) {
+        return ApiResponse.of(
+                200,
+                "Hidden path overview retrieved",
+                publicData(
+                        research.hiddenPathOverview(
+                                actorId, projectId, correlationId, key, request)));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/graph/assertions")

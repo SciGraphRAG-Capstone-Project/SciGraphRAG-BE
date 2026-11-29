@@ -96,6 +96,14 @@ class HiddenPathRequest(ScopedRequest):
         return self
 
 
+class HiddenPathOverviewRequest(ScopedRequest):
+    resultId: UUID
+    idempotencyKey: IdempotencyKey
+    maxHops: Annotated[int, Field(ge=1)]
+    cursor: Annotated[str, StringConstraints(min_length=2, max_length=1000)] | None = None
+    maxPaths: Annotated[int, Field(ge=1)]
+
+
 class AssertionSearchRequest(ScopedRequest):
     status: AssertionStatus | None = None
     query: Annotated[str, StringConstraints(max_length=500)] | None = None

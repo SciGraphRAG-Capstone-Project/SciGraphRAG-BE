@@ -33,6 +33,7 @@ class PaperProcessingFailedResultServiceTest {
     void registeredRunIsFailedAndAudited() throws Exception {
         assertThat(service.accept(fixture())).isTrue();
         verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE paper_processing_runs")));
+        verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE project_papers")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE inbox_events")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("INSERT INTO audit_events")));
     }

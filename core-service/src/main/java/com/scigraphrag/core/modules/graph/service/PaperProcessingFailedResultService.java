@@ -121,6 +121,14 @@ public class PaperProcessingFailedResultService {
                             .executeUpdate();
             if (updated != 1) throw incompatible();
             em.createNativeQuery(
+                            "UPDATE project_papers SET status='FAILED' "
+                                    + "WHERE project_id=:projectId AND paper_id=:paperId "
+                                    + "AND source_id=:sourceId AND linked=true")
+                    .setParameter("projectId", projectId)
+                    .setParameter("paperId", paperId)
+                    .setParameter("sourceId", sourceId)
+                    .executeUpdate();
+            em.createNativeQuery(
                             "UPDATE inbox_events SET status='PROCESSED', processed_at=now() "
                                     + "WHERE message_id=:id")
                     .setParameter("id", messageId)

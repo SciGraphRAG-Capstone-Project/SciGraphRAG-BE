@@ -166,6 +166,15 @@ public class PaperProcessedResultService {
                             .executeUpdate();
             if (changed != 1) throw invalid();
             em.createNativeQuery(
+                            "UPDATE project_papers SET status = :status "
+                                    + "WHERE project_id = :projectId AND paper_id = :paperId "
+                                    + "AND source_id = :sourceId AND linked = true")
+                    .setParameter("status", status)
+                    .setParameter("projectId", projectId)
+                    .setParameter("paperId", paperId)
+                    .setParameter("sourceId", sourceId)
+                    .executeUpdate();
+            em.createNativeQuery(
                             "UPDATE inbox_events SET status = 'PROCESSED', processed_at = now() "
                                     + "WHERE message_id = :messageId")
                     .setParameter("messageId", messageId)

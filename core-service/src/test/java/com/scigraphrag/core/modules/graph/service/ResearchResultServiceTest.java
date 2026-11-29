@@ -17,6 +17,7 @@ import com.scigraphrag.core.integration.ai.client.AiGraphClient;
 import com.scigraphrag.core.integration.ai.dto.AiGraphDtos.Envelope;
 import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.graph.dto.request.GraphQaRequest;
+import com.scigraphrag.core.modules.graph.dto.request.HiddenPathOverviewRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathRequest;
 import com.scigraphrag.core.modules.graph.service.impl.ResearchResultJpaRepository;
 import java.time.Clock;
@@ -52,7 +53,7 @@ class ResearchResultServiceTest {
                         access,
                         repository,
                         client,
-                        new GraphResearchProperties(Duration.ofHours(24), 4, 20),
+                        new GraphResearchProperties(Duration.ofHours(24), 4, 20, 100),
                         mapper,
                         Clock.fixed(now, ZoneOffset.UTC));
     }
@@ -130,6 +131,28 @@ class ResearchResultServiceTest {
                                 assertThat(error.errorCode())
                                         .isEqualTo(ErrorCode.VALIDATION_ERROR));
         verify(client, never()).hiddenPaths(any());
+    }
+
+    @Test
+    void hiddenPathOverviewRejectsConfiguredBoundBeforeProviderCall() {
+        when(access.require(
+                        userId, projectId, ProjectPermissionCode.GRAPH_HIDDEN_PATH_DISCOVER, false))
+                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+
+        assertThatThrownBy(
+                        () ->
+                                service.hiddenPathOverview(
+                                        userId,
+                                        projectId,
+                                        correlationId,
+                                        "overview-key-001",
+                                        new HiddenPathOverviewRequest(5, null)))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        error ->
+                                assertThat(error.errorCode())
+                                        .isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(client, never()).hiddenPathOverview(any());
     }
 
     @Test

@@ -105,6 +105,7 @@ class OpenApiIT {
                         "/api/v1/projects/{projectId}/graph/relations/{relationId}/evidence",
                         "/api/v1/projects/{projectId}/graph/qa",
                         "/api/v1/projects/{projectId}/graph/hidden-paths",
+                        "/api/v1/projects/{projectId}/graph/hidden-paths/overview",
                         "/api/v1/projects/{projectId}/graph/assertions",
                         "/api/v1/projects/{projectId}/graph/curation-actions",
                         "/api/v1/projects/{projectId}/findings",

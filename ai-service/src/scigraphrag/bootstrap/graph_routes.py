@@ -18,6 +18,7 @@ from scigraphrag.application.dto.graph_api import (
     EvidenceRequest,
     FindingValidityRequest,
     GraphQueryRequest,
+    HiddenPathOverviewRequest,
     HiddenPathRequest,
     QaRequest,
     SuccessEnvelope,
@@ -82,6 +83,19 @@ def graph_qa(body: QaRequest, service: Service, _auth: Secured) -> SuccessEnvelo
 )
 def hidden_paths(body: HiddenPathRequest, service: Service, _auth: Secured) -> SuccessEnvelope:
     return SuccessEnvelope(message="Hidden paths evaluated", data=service.hidden_paths(body))
+
+
+@router.post(
+    "/hidden-paths/overview",
+    response_model=SuccessEnvelope,
+    operation_id="internalOverviewHiddenPaths",
+)
+def hidden_path_overview(
+    body: HiddenPathOverviewRequest, service: Service, _auth: Secured
+) -> SuccessEnvelope:
+    return SuccessEnvelope(
+        message="Hidden path overview evaluated", data=service.hidden_path_overview(body)
+    )
 
 
 @router.post(

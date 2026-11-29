@@ -21,6 +21,7 @@ core:
       result-retention: 24h
       hidden-max-hops: 4
       hidden-max-paths: 20
+      hidden-overview-max-paths: 100
   paper:
     storage:
       region: us-east-1

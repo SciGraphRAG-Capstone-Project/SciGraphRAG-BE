@@ -10,6 +10,7 @@ import com.scigraphrag.core.integration.ai.client.AiGraphClient;
 import com.scigraphrag.core.integration.ai.dto.AiGraphDtos.*;
 import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.graph.dto.request.GraphQaRequest;
+import com.scigraphrag.core.modules.graph.dto.request.HiddenPathOverviewRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathRequest;
 import com.scigraphrag.core.modules.graph.service.impl.ResearchResultJpaRepository;
 import java.nio.charset.StandardCharsets;
@@ -115,6 +116,51 @@ public class ResearchResultService {
                                         request.maxHops(),
                                         request.cursor(),
                                         properties.hiddenMaxPaths())),
+                "paths");
+    }
+
+    public JsonNode hiddenPathOverview(
+            UUID actorId,
+            UUID projectId,
+            UUID correlationId,
+            String idempotencyKey,
+            HiddenPathOverviewRequest request) {
+        var scope =
+                access.require(
+                        actorId,
+                        projectId,
+                        ProjectPermissionCode.GRAPH_HIDDEN_PATH_DISCOVER,
+                        false);
+        if (request.maxHops() > properties.hiddenMaxHops()) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Hidden path overview exceeds the configured traversal safety bound");
+        }
+        Map<String, Object> hashInput = new TreeMap<>();
+        hashInput.put("buildId", scope.buildId());
+        hashInput.put("maxHops", request.maxHops());
+        hashInput.put("cursor", request.cursor());
+        return execute(
+                scope,
+                correlationId,
+                idempotencyKey,
+                "HIDDEN_PATH",
+                hashInput,
+                resultId ->
+                        client.hiddenPathOverview(
+                                new com.scigraphrag.core.integration.ai.dto.AiGraphDtos
+                                        .HiddenPathOverviewRequest(
+                                        correlationId,
+                                        resultId,
+                                        idempotencyKey,
+                                        projectId,
+                                        actorId,
+                                        scope.memberId(),
+                                        scope.buildId(),
+                                        request.maxHops(),
+                                        request.cursor(),
+                                        properties.hiddenOverviewMaxPaths())),
                 "paths");
     }
 

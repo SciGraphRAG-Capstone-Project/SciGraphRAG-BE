@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.scigraphrag.core.common.api.ApiResponse;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.integration.ai.client.AiGraphClient;
@@ -20,12 +21,14 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith(MockitoExtension.class)
 class ResearchFindingServiceTest {
@@ -57,7 +60,7 @@ class ResearchFindingServiceTest {
     }
 
     @Test
-    void savesImmutableSnapshotFromAuthoritativeCompletedResult() {
+    void savesImmutableSnapshotFromAuthoritativeCompletedResult() throws Exception {
         when(access.require(userId, projectId, ProjectPermissionCode.FINDING_MANAGE, true))
                 .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
         when(results.completed(projectId, resultId, "SCIENTIFIC_QA")).thenReturn(completedResult());
@@ -90,7 +93,21 @@ class ResearchFindingServiceTest {
                                 "A saved answer"));
 
         assertThat(finding.findingId()).isEqualTo(findingId);
-        assertThat(finding.snapshot().path("outcome").asText()).isEqualTo("INSUFFICIENT_EVIDENCE");
+        assertThat(finding.snapshot())
+                .isInstanceOfSatisfying(
+                        Map.class,
+                        snapshot ->
+                                assertThat(snapshot.get("outcome"))
+                                        .isEqualTo("INSUFFICIENT_EVIDENCE"));
+
+        var publicMapper = JsonMapper.builder().build();
+        var publicJson =
+                publicMapper.readTree(
+                        publicMapper.writeValueAsBytes(
+                                ApiResponse.of(201, "Research Finding saved", finding)));
+        assertThat(publicJson.path("data").path("snapshot").path("outcome").stringValue())
+                .isEqualTo("INSUFFICIENT_EVIDENCE");
+        assertThat(publicJson.path("data").path("snapshot").has("containerNode")).isFalse();
     }
 
     @Test

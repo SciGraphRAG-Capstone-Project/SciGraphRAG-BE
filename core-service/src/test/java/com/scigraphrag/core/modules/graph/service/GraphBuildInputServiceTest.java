@@ -73,6 +73,39 @@ class GraphBuildInputServiceTest {
     }
 
     @Test
+    void partialProcessingWithUsableArtifactsIsBuildReady() {
+        owner();
+        var occurrence = mock(ProjectPaperEntity.class);
+        var paper = mock(PaperEntity.class);
+        var source = mock(PaperSourceEntity.class);
+        UUID occurrenceId = UUID.randomUUID();
+        UUID sourceId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        String hash = "a".repeat(64);
+        when(occurrence.isLinked()).thenReturn(true);
+        when(occurrence.getStatus()).thenReturn("PARTIAL");
+        when(occurrence.getId()).thenReturn(occurrenceId);
+        when(occurrence.getProjectId()).thenReturn(project);
+        when(occurrence.getPaperId()).thenReturn(paperId);
+        when(occurrence.getSourceId()).thenReturn(sourceId);
+        when(paper.getProjectId()).thenReturn(project);
+        when(paper.getContentSha256()).thenReturn(hash);
+        when(source.getProjectId()).thenReturn(project);
+        when(source.getPaperId()).thenReturn(paperId);
+        when(source.getId()).thenReturn(sourceId);
+        when(source.getIngestionRunId()).thenReturn(runId);
+        when(source.getFinalObjectKey()).thenReturn("papers/source.pdf");
+        when(source.getSha256()).thenReturn(hash);
+        when(papers.find(project, paperId)).thenReturn(new Object[] {occurrence, paper, source});
+        var processed =
+                new GraphProcessingInputRepository.ProcessingInput(
+                        UUID.randomUUID(), "config-1", "parse.json", hash, "chunks.json", hash);
+        when(processing.latest(project, paperId, sourceId, hash)).thenReturn(processed);
+
+        assertThat(service.prepare(actor, project, List.of(paperId))).hasSize(1);
+    }
+
+    @Test
     void nonOwnerCannotReadSelectedPaper() {
         access(ProjectRole.RESEARCHER);
         assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))

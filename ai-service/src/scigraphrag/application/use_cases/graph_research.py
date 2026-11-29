@@ -12,6 +12,7 @@ from scigraphrag.application.dto.graph_api import (
     EvidenceRequest,
     FindingValidityRequest,
     GraphQueryRequest,
+    HiddenPathOverviewRequest,
     HiddenPathRequest,
     JsonObject,
     QaRequest,
@@ -31,6 +32,8 @@ from scigraphrag.pipeline.retrieval.planning import (
     compile_query_plan,
     query_plan_schema,
 )
+
+HIDDEN_PATH_SEMANTIC_QUERY = "scientific connections across active graph"
 
 logger = logging.getLogger(__name__)
 
@@ -241,6 +244,23 @@ class GraphResearch:
         if len(embedded.vectors) != 1:
             raise ValueError("embedding provider returned an incomplete hidden-path vector")
         result = self._repository.hidden_paths(
+            request,
+            embedded.vectors[0],
+            embedded.response_model,
+            candidate_budget=self._traversal_candidate_budget,
+        )
+        result["methodId"] = self._traversal_method_id
+        return result
+
+    def hidden_path_overview(self, request: HiddenPathOverviewRequest) -> JsonObject:
+        if request.maxHops > self._max_hops or request.maxPaths > self._max_paths:
+            raise TraversalBudgetError("request exceeds configured traversal safety bound")
+        embedded = self._embeddings.embed((HIDDEN_PATH_SEMANTIC_QUERY,))
+        if len(embedded.vectors) != 1:
+            raise ValueError(
+                "embedding provider returned an incomplete hidden-path overview vector"
+            )
+        result = self._repository.hidden_path_overview(
             request,
             embedded.vectors[0],
             embedded.response_model,

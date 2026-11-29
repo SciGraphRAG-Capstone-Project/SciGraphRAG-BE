@@ -28,6 +28,7 @@ class AiGraphClientContractTest {
                                 "evidence", "/internal/v1/graph/evidence",
                                 "qa", "/internal/v1/graph/qa",
                                 "hiddenPaths", "/internal/v1/graph/hidden-paths",
+                                "hiddenPathOverview", "/internal/v1/graph/hidden-paths/overview",
                                 "assertions", "/internal/v1/graph/assertions/search",
                                 "curate", "/internal/v1/graph/curation-actions",
                                 "validateFinding", "/internal/v1/graph/findings/validate"));

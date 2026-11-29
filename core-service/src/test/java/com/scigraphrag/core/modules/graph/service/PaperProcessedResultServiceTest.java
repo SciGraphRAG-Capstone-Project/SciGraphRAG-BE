@@ -41,6 +41,12 @@ class PaperProcessedResultServiceTest {
                                         sql.contains("UPDATE paper_processing_runs")
                                                 && sql.contains(
                                                         "status IN ('QUEUED', 'RUNNING')")));
+        verify(em)
+                .createNativeQuery(
+                        argThat(
+                                sql ->
+                                        sql.contains("UPDATE project_papers")
+                                                && sql.contains("source_id = :sourceId")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE inbox_events")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("INSERT INTO audit_events")));
     }
@@ -51,7 +57,7 @@ class PaperProcessedResultServiceTest {
                 .thenReturn(Collections.singletonList(new Object[] {"QUEUED", "a".repeat(64)}));
 
         assertThat(service.accept(fixture())).isTrue();
-        verify(query).setParameter("status", "READY");
+        verify(query, times(2)).setParameter("status", "READY");
     }
 
     @Test
@@ -140,7 +146,7 @@ class PaperProcessedResultServiceTest {
                                 "\"conversionStatus\": \"partial_success\"")
                         .getBytes(StandardCharsets.UTF_8);
         assertThat(service.accept(body)).isTrue();
-        verify(query).setParameter("status", "PARTIAL");
+        verify(query, times(2)).setParameter("status", "PARTIAL");
     }
 
     @Test

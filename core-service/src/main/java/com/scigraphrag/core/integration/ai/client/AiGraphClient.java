@@ -23,6 +23,9 @@ public interface AiGraphClient {
     @PostMapping("/internal/v1/graph/hidden-paths")
     Envelope hiddenPaths(@RequestBody HiddenPathRequest request);
 
+    @PostMapping("/internal/v1/graph/hidden-paths/overview")
+    Envelope hiddenPathOverview(@RequestBody HiddenPathOverviewRequest request);
+
     @PostMapping("/internal/v1/graph/assertions/search")
     Envelope assertions(@RequestBody AssertionSearchRequest request);
 

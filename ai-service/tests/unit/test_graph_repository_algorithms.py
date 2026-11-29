@@ -11,6 +11,7 @@ from scigraphrag.infrastructure.neo4j.graph_repository import (
     _assertion,
     _decode_cursor,
     _graph_assertion,
+    _hidden_path_score,
     _jaro_winkler,
     _normalized_name,
     _retrieval_context,
@@ -282,6 +283,17 @@ def test_hidden_path_cursor_is_versioned_and_fail_closed() -> None:
     for unsupported in ("20", "v2:20", "v1:-1", "v1:value"):
         with pytest.raises(GraphValidationError, match="unsupported hidden-path cursor"):
             _decode_cursor(unsupported)
+
+
+@pytest.mark.unit
+def test_hidden_path_score_is_absolute_and_scope_independent() -> None:
+    record = {
+        "resourceFlow": 3.0,
+        "semanticScores": [0.8, 0.6],
+        "quality": 0.9,
+    }
+
+    assert _hidden_path_score(record) == pytest.approx(0.7625)
 
 
 @pytest.mark.unit

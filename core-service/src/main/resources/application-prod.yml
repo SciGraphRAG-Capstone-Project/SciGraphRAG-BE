@@ -44,6 +44,7 @@ core:
       result-retention: ${CORE_GRAPH_RESULT_RETENTION}
       hidden-max-hops: ${CORE_GRAPH_HIDDEN_MAX_HOPS}
       hidden-max-paths: ${CORE_GRAPH_HIDDEN_MAX_PATHS}
+      hidden-overview-max-paths: ${CORE_GRAPH_HIDDEN_OVERVIEW_MAX_PATHS}
   paper:
     storage:
       region: ${AWS_REGION}

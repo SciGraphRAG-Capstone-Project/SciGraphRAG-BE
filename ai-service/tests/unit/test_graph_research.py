@@ -6,6 +6,7 @@ import pytest
 from scigraphrag.application.dto.graph_api import (
     CurationActionType,
     CurationRequest,
+    HiddenPathOverviewRequest,
     HiddenPathRequest,
     QaRequest,
 )
@@ -64,9 +65,19 @@ class FakeRepository:
         )
 
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
-        return "scientific connection between aspirin and fever"
+        return "scientific connections across active graph"
 
     def hidden_paths(self, request: HiddenPathRequest, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {
+            "resultId": str(request.resultId),
+            "buildId": str(request.buildId),
+            "outcome": "NO_GROUNDED_PATH",
+            "paths": [],
+        }
+
+    def hidden_path_overview(
+        self, request: HiddenPathOverviewRequest, *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:
         return {
             "resultId": str(request.resultId),
             "buildId": str(request.buildId),
@@ -327,7 +338,32 @@ def test_hidden_path_uses_compatible_query_embedding_inside_runtime_bound() -> N
     result = service.hidden_paths(request)
 
     assert result["methodId"] == "research-v1-test"
-    assert embeddings.texts == ("scientific connection between aspirin and fever",)
+    assert embeddings.texts == ("scientific connections across active graph",)
+
+
+@pytest.mark.unit
+def test_hidden_path_overview_is_bounded_and_uses_a_shared_semantic_query() -> None:
+    repository = FakeRepository(())
+    embeddings = FakeEmbeddings()
+    service = _service(repository, embeddings, FakeLlm([]))
+    request = HiddenPathOverviewRequest(
+        correlationId=UUID("10000000-0000-4000-8000-000000000009"),
+        resultId=RESULT_ID,
+        idempotencyKey="hidden-overview-key",
+        projectId=PROJECT_ID,
+        requestedByUserId=USER_ID,
+        requestedByMemberId=MEMBER_ID,
+        buildId=BUILD_ID,
+        maxHops=3,
+        maxPaths=10,
+    )
+
+    result = service.hidden_path_overview(request)
+
+    assert result["methodId"] == "research-v1-test"
+    assert result["outcome"] == "NO_GROUNDED_PATH"
+    assert embeddings.calls == 1
+    assert embeddings.texts == ("scientific connections across active graph",)
 
 
 @pytest.mark.unit

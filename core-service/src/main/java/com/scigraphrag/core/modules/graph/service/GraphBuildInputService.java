@@ -74,7 +74,8 @@ public class GraphBuildInputService {
             var paper = (PaperEntity) row[1];
             var source = (PaperSourceEntity) row[2];
             if (!occurrence.isLinked()
-                    || !"READY".equals(occurrence.getStatus())
+                    || !("READY".equals(occurrence.getStatus())
+                            || "PARTIAL".equals(occurrence.getStatus()))
                     || !projectId.equals(occurrence.getProjectId())
                     || !projectId.equals(paper.getProjectId())
                     || !projectId.equals(source.getProjectId())

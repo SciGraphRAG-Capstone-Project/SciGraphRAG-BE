@@ -59,6 +59,7 @@ core:
       result-retention: ${CORE_GRAPH_RESULT_RETENTION:24h}
       hidden-max-hops: ${CORE_GRAPH_HIDDEN_MAX_HOPS:}
       hidden-max-paths: ${CORE_GRAPH_HIDDEN_MAX_PATHS:}
+      hidden-overview-max-paths: ${CORE_GRAPH_HIDDEN_OVERVIEW_MAX_PATHS:}
     pipeline:
       default-config-id: ${CORE_GRAPH_PIPELINE_CONFIG_ID:}
       llm-provider: ${CORE_GRAPH_LLM_PROVIDER:}

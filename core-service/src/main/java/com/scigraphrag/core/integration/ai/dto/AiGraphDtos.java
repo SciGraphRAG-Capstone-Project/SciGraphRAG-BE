@@ -58,6 +58,18 @@ public final class AiGraphDtos {
             String cursor,
             Integer maxPaths) {}
 
+    public record HiddenPathOverviewRequest(
+            UUID correlationId,
+            UUID resultId,
+            String idempotencyKey,
+            UUID projectId,
+            UUID requestedByUserId,
+            UUID requestedByMemberId,
+            UUID buildId,
+            Integer maxHops,
+            String cursor,
+            Integer maxPaths) {}
+
     public record AssertionSearchRequest(
             UUID correlationId,
             UUID projectId,

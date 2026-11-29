@@ -117,7 +117,7 @@ public interface PaperJpaRepository extends JpaRepository<PaperEntity, UUID> {
                     """
             INSERT INTO project_papers
               (id, project_id, paper_id, source_id, selected_by_member_id, linked, status, created_at)
-            VALUES (:id, :projectId, :paperId, :sourceId, :memberId, true, 'READY', now())
+            VALUES (:id, :projectId, :paperId, :sourceId, :memberId, true, 'VALIDATING', now())
             """,
             nativeQuery = true)
     void insertLibraryOccurrence(

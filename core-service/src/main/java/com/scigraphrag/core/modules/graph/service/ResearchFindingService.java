@@ -137,10 +137,14 @@ public class ResearchFindingService {
                 value.projectId(),
                 value.resultType(),
                 value.title(),
-                parse(value.snapshot()),
+                publicSnapshot(value.snapshot()),
                 value.currentValidity(),
                 value.validityCheckedAt(),
                 value.createdAt());
+    }
+
+    private Object publicSnapshot(String json) {
+        return mapper.convertValue(parse(json), Object.class);
     }
 
     private JsonNode parse(String json) {
@@ -193,7 +197,7 @@ public class ResearchFindingService {
             UUID projectId,
             String resultType,
             String title,
-            JsonNode snapshot,
+            Object snapshot,
             String currentValidity,
             Instant validityCheckedAt,
             Instant createdAt) {}

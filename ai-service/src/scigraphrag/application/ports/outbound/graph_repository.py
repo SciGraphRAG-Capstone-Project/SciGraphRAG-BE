@@ -10,6 +10,7 @@ from scigraphrag.application.dto.graph_api import (
     EvidenceRequest,
     FindingValidityRequest,
     GraphQueryRequest,
+    HiddenPathOverviewRequest,
     HiddenPathRequest,
     JsonObject,
 )
@@ -84,6 +85,15 @@ class GraphRepository(Protocol):
     def hidden_paths(
         self,
         request: HiddenPathRequest,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        *,
+        candidate_budget: int,
+    ) -> JsonObject: ...
+
+    def hidden_path_overview(
+        self,
+        request: HiddenPathOverviewRequest,
         query_vector: tuple[float, ...],
         embedding_model: str,
         *,

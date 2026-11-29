@@ -14,7 +14,8 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithGraphResearchWorkflows() throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithPaperProcessingStatusTracking()
+            throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -33,7 +34,9 @@ class FlywayMigrationInventoryTest {
                 .contains("V202611251300__project_paper_download_policy.sql")
                 .contains("V202611251400__create_project_graph_build_state.sql")
                 .contains("V202611251500__create_paper_processing_lineage.sql")
-                .endsWith("V202611271200__create_graph_research_workflows.sql");
+                .contains("V202611271200__create_graph_research_workflows.sql")
+                .contains("V202611291700__track_project_paper_processing_status.sql")
+                .endsWith("V202611291830__add_paper_processing_state.sql");
     }
 
     @Test

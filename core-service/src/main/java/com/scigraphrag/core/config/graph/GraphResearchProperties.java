@@ -12,4 +12,5 @@ import org.springframework.validation.annotation.Validated;
 public record GraphResearchProperties(
         @NotNull Duration resultRetention,
         @NotNull @Min(2) @Max(12) Integer hiddenMaxHops,
-        @NotNull @Min(1) @Max(100) Integer hiddenMaxPaths) {}
+        @NotNull @Min(1) @Max(100) Integer hiddenMaxPaths,
+        @NotNull @Min(1) @Max(100) Integer hiddenOverviewMaxPaths) {}

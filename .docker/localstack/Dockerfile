@@ -20,3 +20,13 @@ RUN apt-get update \
     && uv pip check --python /root/.local/share/uv/tools/awscli-local/bin/python \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+COPY s3_persistence.py /opt/scigraphrag/s3_persistence.py
+COPY persistent-entrypoint.sh /usr/local/bin/scigraphrag-persistent-entrypoint.sh
+COPY init/ready.d/10-restore-s3.sh /etc/localstack/init/ready.d/10-restore-s3.sh
+
+RUN chmod 0555 \
+        /usr/local/bin/scigraphrag-persistent-entrypoint.sh \
+        /etc/localstack/init/ready.d/10-restore-s3.sh
+
+ENTRYPOINT ["scigraphrag-persistent-entrypoint.sh"]

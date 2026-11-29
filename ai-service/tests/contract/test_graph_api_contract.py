@@ -46,6 +46,16 @@ class FakeGraphResearch:
             "methodId": "research-v1:test",
         }
 
+    def hidden_path_overview(self, request: Any) -> dict[str, Any]:
+        return {
+            "resultId": str(request.resultId),
+            "buildId": str(request.buildId),
+            "outcome": "NO_GROUNDED_PATH",
+            "paths": [],
+            "hasMore": False,
+            "methodId": "research-v1:test",
+        }
+
     def assertions(self, request: Any) -> dict[str, Any]:
         return {
             "items": [],
@@ -177,6 +187,26 @@ def test_hidden_path_rejects_unknown_and_invalid_fields(monkeypatch: pytest.Monk
     )
 
     assert response.status_code == 422
+
+
+@pytest.mark.contract
+def test_hidden_path_overview_contract_is_scoped_and_paginated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    response = _client(monkeypatch).post(
+        "/internal/v1/graph/hidden-paths/overview",
+        headers={"X-Service-Token": "contract-only-service-token"},
+        json={
+            **_scope(),
+            "resultId": "10000000-0000-4000-8000-000000000006",
+            "idempotencyKey": "hidden-overview-key",
+            "maxHops": 3,
+            "maxPaths": 20,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["hasMore"] is False
 
 
 @pytest.mark.contract
