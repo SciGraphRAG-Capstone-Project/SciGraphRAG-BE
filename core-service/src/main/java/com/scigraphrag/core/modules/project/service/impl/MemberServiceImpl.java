@@ -43,8 +43,9 @@ public class MemberServiceImpl implements MemberService {
     public MemberPage list(UUID actorUserId, UUID projectId, int page, int size) {
         requirePermission(actorUserId, projectId, ProjectPermissionCode.PROJECT_VIEW);
         Page<ProjectMemberEntity> result =
-                members.findAllByProjectId(
+                members.findAllByProjectIdAndStatus(
                         projectId,
+                        MemberStatus.ACTIVE,
                         PageRequest.of(
                                 page,
                                 Math.min(Math.max(size, 1), MAX_PAGE_SIZE),
@@ -117,6 +118,7 @@ public class MemberServiceImpl implements MemberService {
         ProjectMemberEntity target = requireMutableMember(projectId, memberId);
         permissions.clearOverrides(target.getId());
         target.remove(clock.instant());
+        members.saveAndFlush(target);
         audit.record(
                 actorUserId,
                 owner.getId(),
@@ -145,6 +147,7 @@ public class MemberServiceImpl implements MemberService {
         }
         permissions.clearOverrides(member.getId());
         member.leave(clock.instant());
+        members.saveAndFlush(member);
         audit.record(
                 actorUserId,
                 member.getId(),

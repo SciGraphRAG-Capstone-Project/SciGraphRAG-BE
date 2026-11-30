@@ -98,7 +98,7 @@ public class ProjectPermissionServiceImpl implements ProjectPermissionService {
                                                 memberId,
                                                 byCode.get(value.permissionCode()).getId(),
                                                 value.effect(),
-                                                value.reason().trim(),
+                                                value.reason() == null ? "" : value.reason().trim(),
                                                 grantedByMemberId,
                                                 now))
                         .toList());

@@ -421,6 +421,33 @@ class ProjectServiceTest {
         assertThat(service.listProjects(userId, 0, 20, ProjectStatus.DRAFT).items()).hasSize(1);
     }
 
+    @Test
+    void excludesRecycledAndPurgedProjectsFromTheDefaultListAndNeverListsPurgedProjects() {
+        UUID projectId = UUID.randomUUID();
+        ProjectEntity project = ProjectEntity.create(projectId, "Alpha", null, userId, now);
+        ProjectMemberEntity owner = owner(projectId);
+        when(members.findAllByUserIdAndStatus(userId, MemberStatus.ACTIVE))
+                .thenReturn(List.of(owner));
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, userId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(owner));
+        when(projects.findAllByIdInAndStatusIn(any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of(project)));
+
+        assertThat(service.listProjects(userId, 0, 20, null).items()).hasSize(1);
+        verify(projects)
+                .findAllByIdInAndStatusIn(
+                        any(),
+                        eq(
+                                List.of(
+                                        ProjectStatus.DRAFT,
+                                        ProjectStatus.ACTIVE,
+                                        ProjectStatus.ARCHIVED)),
+                        any());
+
+        assertThat(service.listProjects(userId, 0, 20, ProjectStatus.PURGED).items()).isEmpty();
+        verify(projects, never()).findAllByIdInAndStatus(any(), eq(ProjectStatus.PURGED), any());
+    }
+
     private ProjectMemberEntity owner(UUID projectId) {
         return ProjectMemberEntity.create(
                 UUID.randomUUID(), projectId, userId, ProjectRole.OWNER, now);

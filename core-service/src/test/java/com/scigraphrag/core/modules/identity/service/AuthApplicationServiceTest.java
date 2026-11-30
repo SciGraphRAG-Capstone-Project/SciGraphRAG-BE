@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import com.scigraphrag.core.common.api.ErrorCode;
+import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.audit.service.AuditService;
 import com.scigraphrag.core.modules.identity.entity.AuthIdentityEntity;
 import com.scigraphrag.core.modules.identity.entity.UserEntity;
@@ -31,6 +33,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 
 class AuthApplicationServiceTest {
     private UserJpaRepository users;
@@ -254,15 +257,44 @@ class AuthApplicationServiceTest {
     }
 
     @Test
-    void rejectsUnsafeGoogleLinkingAndGenericFailureBranches() {
+    void requiresLocalAuthenticationBeforeLinkingAValidGoogleIdentity() {
         when(googleIdentityVerifier.verify("unsafe-token"))
                 .thenReturn(
                         new GoogleIdentityVerifier.VerifiedGoogleIdentity("new", "a@example.com"));
         when(identities.findByProviderAndProviderSubject(AuthProvider.GOOGLE, "new"))
                 .thenReturn(Optional.empty());
         when(users.findByNormalizedEmail("a@example.com")).thenReturn(Optional.of(userEntity));
-        assertThatThrownBy(() -> service.google("unsafe-token")).hasMessage("Invalid credentials");
+        when(identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, "a@example.com"))
+                .thenReturn(
+                        Optional.of(
+                                new AuthIdentityEntity(
+                                        UUID.randomUUID(),
+                                        userEntity,
+                                        AuthProvider.LOCAL,
+                                        "a@example.com",
+                                        "hash",
+                                        now)));
+        assertThatThrownBy(() -> service.google("unsafe-token"))
+                .isInstanceOf(ApiException.class)
+                .extracting("status", "errorCode")
+                .containsExactly(HttpStatus.CONFLICT, ErrorCode.GOOGLE_LINK_REQUIRED);
+    }
 
+    @Test
+    void keepsNonLocalEmailCollisionsGeneric() {
+        when(googleIdentityVerifier.verify("unsafe-token"))
+                .thenReturn(
+                        new GoogleIdentityVerifier.VerifiedGoogleIdentity("new", "a@example.com"));
+        when(identities.findByProviderAndProviderSubject(AuthProvider.GOOGLE, "new"))
+                .thenReturn(Optional.empty());
+        when(users.findByNormalizedEmail("a@example.com")).thenReturn(Optional.of(userEntity));
+        when(identities.findByProviderAndProviderSubject(AuthProvider.LOCAL, "a@example.com"))
+                .thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.google("unsafe-token")).hasMessage("Invalid credentials");
+    }
+
+    @Test
+    void coversGenericCredentialFailureBranches() {
         when(otp.verify(any(), any(), any())).thenReturn(true);
         when(users.findByNormalizedEmail("missing@example.com")).thenReturn(Optional.empty());
         assertThatThrownBy(() -> service.confirm("missing@example.com", "123456"))

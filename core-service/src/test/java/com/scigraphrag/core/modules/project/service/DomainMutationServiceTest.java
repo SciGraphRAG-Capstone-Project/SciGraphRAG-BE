@@ -23,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 
 class DomainMutationServiceTest {
@@ -49,6 +50,100 @@ class DomainMutationServiceTest {
                     audit,
                     Clock.fixed(Instant.parse("2026-11-10T00:00:00Z"), ZoneOffset.UTC),
                     idempotency);
+
+    @Test
+    void importsTypesIntoDraftWithoutReplacingExistingDefinitions() {
+        var release = DomainOntologyReleaseEntity.draft(domainId, "v1", Instant.now());
+        var existing =
+                DomainEntityTypeEntity.create(
+                        domainId,
+                        "v1",
+                        "METHOD",
+                        "Method",
+                        null,
+                        DomainStatus.ACTIVE,
+                        Instant.now());
+        when(releases.lockByDomainAndVersion(domainId, "v1")).thenReturn(Optional.of(release));
+        when(domains.existsById(domainId)).thenReturn(true);
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v1"))
+                .thenReturn(Optional.of(release));
+        when(entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
+                .thenReturn(List.of(existing));
+        when(relationTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
+                .thenReturn(List.of());
+        when(idempotency.findByActorUserIdAndOperationAndIdempotencyKey(
+                        actor, "ONTOLOGY_TYPES_IMPORT", "import-key"))
+                .thenReturn(Optional.empty());
+
+        service.importTypes(
+                actor,
+                domainId,
+                "v1",
+                new DomainAdministrationService.ImportDraft(
+                        List.of(
+                                new DomainAdministrationService.ImportTypeDraft("Method", null),
+                                new DomainAdministrationService.ImportTypeDraft("Method", null)),
+                        List.of(new DomainAdministrationService.ImportTypeDraft("Uses", null))),
+                "import-key");
+
+        verify(entityTypes)
+                .saveAll(
+                        argThat(
+                                values -> {
+                                    var added =
+                                            StreamSupport.stream(values.spliterator(), false)
+                                                    .toList();
+                                    return added.size() == 2
+                                            && added.get(0).getCode().equals("METHOD_2")
+                                            && added.get(1).getCode().equals("METHOD_3");
+                                }));
+        verify(relationTypes)
+                .saveAll(
+                        argThat(
+                                values -> {
+                                    var added =
+                                            StreamSupport.stream(values.spliterator(), false)
+                                                    .toList();
+                                    return added.size() == 1
+                                            && added.getFirst().getCode().equals("USES");
+                                }));
+        verify(entityTypes, never()).deleteAllByResearchDomainIdAndReleaseVersion(any(), any());
+        verify(relationTypes, never()).deleteAllByResearchDomainIdAndReleaseVersion(any(), any());
+        verify(audit)
+                .record(
+                        actor,
+                        null,
+                        null,
+                        "ONTOLOGY_TYPES_IMPORTED",
+                        "ONTOLOGY_RELEASE",
+                        release.getId(),
+                        null);
+    }
+
+    @Test
+    void rejectsImportIntoPublishedRelease() {
+        var release = DomainOntologyReleaseEntity.draft(domainId, "v1", Instant.now());
+        release.publish(Instant.now());
+        when(releases.lockByDomainAndVersion(domainId, "v1")).thenReturn(Optional.of(release));
+        when(idempotency.findByActorUserIdAndOperationAndIdempotencyKey(
+                        actor, "ONTOLOGY_TYPES_IMPORT", "import-key"))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(
+                        () ->
+                                service.importTypes(
+                                        actor,
+                                        domainId,
+                                        "v1",
+                                        new DomainAdministrationService.ImportDraft(
+                                                List.of(
+                                                        new DomainAdministrationService
+                                                                .ImportTypeDraft("Method", null)),
+                                                List.of()),
+                                        "import-key"))
+                .hasMessageContaining("Only a draft");
+        verify(entityTypes, never()).saveAll(any());
+    }
 
     @Test
     void createsDomainAndReplaysSameIdempotencyKey() {
@@ -144,9 +239,14 @@ class DomainMutationServiceTest {
     @Test
     void publishesDraftAndRejectsMutationAfterPublishing() {
         when(domains.existsById(domainId)).thenReturn(true);
+        DomainOntologyReleaseEntity previous =
+                DomainOntologyReleaseEntity.draft(
+                        domainId, "v0", Instant.parse("2026-11-09T00:00:00Z"));
+        previous.publish(Instant.parse("2026-11-09T01:00:00Z"));
         DomainOntologyReleaseEntity release =
                 DomainOntologyReleaseEntity.draft(
                         domainId, "v1", Instant.parse("2026-11-10T00:00:00Z"));
+        when(releases.lockAllByDomain(domainId)).thenReturn(List.of(release, previous));
         when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v1"))
                 .thenReturn(Optional.of(release));
         when(entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
@@ -157,6 +257,16 @@ class DomainMutationServiceTest {
         service.publishRelease(actor, domainId, "v1");
 
         assertThat(release.getStatus()).isEqualTo(OntologyReleaseStatus.PUBLISHED);
+        assertThat(previous.getStatus()).isEqualTo(OntologyReleaseStatus.INACTIVE);
+        verify(audit)
+                .record(
+                        actor,
+                        null,
+                        null,
+                        "ONTOLOGY_RELEASE_STATUS_CHANGED",
+                        "ONTOLOGY_RELEASE",
+                        previous.getId(),
+                        "INACTIVE_AUTO_SUPERSEDED");
         verify(audit)
                 .record(
                         actor,
@@ -175,6 +285,30 @@ class DomainMutationServiceTest {
                                         new DomainAdministrationService.OntologyDraft(
                                                 "v1", List.of(), List.of())))
                 .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+    }
+
+    @Test
+    void reactivatingReleaseDeactivatesCurrentPublishedRelease() {
+        when(domains.existsById(domainId)).thenReturn(true);
+        DomainOntologyReleaseEntity current =
+                DomainOntologyReleaseEntity.draft(domainId, "v2", Instant.now());
+        current.publish(Instant.now());
+        DomainOntologyReleaseEntity selected =
+                DomainOntologyReleaseEntity.draft(domainId, "v1", Instant.now());
+        selected.publish(Instant.now());
+        selected.changeStatus(OntologyReleaseStatus.INACTIVE, Instant.now());
+        when(releases.lockAllByDomain(domainId)).thenReturn(List.of(current, selected));
+        when(releases.findByResearchDomainIdAndReleaseVersion(domainId, "v1"))
+                .thenReturn(Optional.of(selected));
+        when(entityTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
+                .thenReturn(List.of());
+        when(relationTypes.findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, "v1"))
+                .thenReturn(List.of());
+
+        service.changeReleaseStatus(actor, domainId, "v1", OntologyReleaseStatus.PUBLISHED);
+
+        assertThat(selected.getStatus()).isEqualTo(OntologyReleaseStatus.PUBLISHED);
+        assertThat(current.getStatus()).isEqualTo(OntologyReleaseStatus.INACTIVE);
     }
 
     @Test

@@ -127,4 +127,20 @@ class GoogleIdentityLinkingServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.DUPLICATE_RESOURCE);
     }
+
+    @Test
+    void rejectsASecondGoogleIdentityForTheSameAccount() {
+        when(verifier.verify("second-token"))
+                .thenReturn(
+                        new GoogleIdentityVerifier.VerifiedGoogleIdentity(
+                                "second-subject", "a@example.com"));
+        when(identities.findByProviderAndProviderSubject(AuthProvider.GOOGLE, "second-subject"))
+                .thenReturn(Optional.empty());
+        when(identities.existsByUserIdAndProvider(userId, AuthProvider.GOOGLE)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.link(userId, "second-token"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.DUPLICATE_RESOURCE);
+    }
 }

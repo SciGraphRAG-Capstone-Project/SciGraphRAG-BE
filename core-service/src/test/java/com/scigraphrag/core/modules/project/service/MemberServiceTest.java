@@ -134,6 +134,7 @@ class MemberServiceTest {
         assertThat(member.getStatus()).isEqualTo(MemberStatus.REMOVED);
         assertThat(member.getRemovedAt()).isEqualTo(now);
         verify(permissions).clearOverrides(member.getId());
+        verify(members).saveAndFlush(member);
         verify(members, never()).delete(any());
         verify(audit)
                 .record(
@@ -173,11 +174,11 @@ class MemberServiceTest {
     }
 
     @Test
-    void listsHistoricalMembersWithIdentityAndEffectivePermission() {
+    void listsOnlyActiveMembersWithIdentityAndEffectivePermission() {
         when(permissions.allows(
                         owner.getId(), ProjectRole.OWNER, ProjectPermissionCode.PROJECT_VIEW))
                 .thenReturn(true);
-        when(members.findAllByProjectId(eq(projectId), any()))
+        when(members.findAllByProjectIdAndStatus(eq(projectId), eq(MemberStatus.ACTIVE), any()))
                 .thenReturn(new PageImpl<>(List.of(owner, member)));
 
         MemberService.MemberPage result = service.list(ownerUserId, projectId, 0, 500);
@@ -218,6 +219,7 @@ class MemberServiceTest {
         assertThat(member.getStatus()).isEqualTo(MemberStatus.LEFT);
         assertThat(member.getRemovedAt()).isEqualTo(now);
         verify(permissions).clearOverrides(member.getId());
+        verify(members).saveAndFlush(member);
         verify(audit)
                 .record(
                         memberUserId,

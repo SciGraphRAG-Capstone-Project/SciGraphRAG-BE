@@ -52,4 +52,12 @@ public class ProjectOwnershipTransferEntity {
         status = OwnershipTransferStatus.ACCEPTED;
         acceptedAt = now;
     }
+
+    public void decline() {
+        status = OwnershipTransferStatus.DECLINED;
+    }
+
+    public void cancel() {
+        status = OwnershipTransferStatus.CANCELLED;
+    }
 }

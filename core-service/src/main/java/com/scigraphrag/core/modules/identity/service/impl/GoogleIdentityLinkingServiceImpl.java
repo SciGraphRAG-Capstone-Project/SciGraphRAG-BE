@@ -58,6 +58,12 @@ public class GoogleIdentityLinkingServiceImpl implements GoogleIdentityLinkingSe
                         ErrorCode.ACCESS_DENIED,
                         "Google identity email does not match the current account");
             }
+            if (identities.existsByUserIdAndProvider(userId, AuthProvider.GOOGLE)) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        ErrorCode.DUPLICATE_RESOURCE,
+                        "The current account is already linked to Google");
+            }
             identities.save(
                     new AuthIdentityEntity(
                             UUID.randomUUID(),

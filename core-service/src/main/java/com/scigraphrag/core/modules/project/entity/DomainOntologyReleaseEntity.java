@@ -66,6 +66,13 @@ public class DomainOntologyReleaseEntity {
         updatedAt = now;
     }
 
+    public void touch(Instant now) {
+        if (status != OntologyReleaseStatus.DRAFT) {
+            throw new IllegalStateException("Only a draft ontology release can be changed");
+        }
+        updatedAt = now.isAfter(updatedAt) ? now : updatedAt.plusMillis(1);
+    }
+
     public void changeStatus(OntologyReleaseStatus nextStatus, Instant now) {
         if (nextStatus == OntologyReleaseStatus.DRAFT && status != OntologyReleaseStatus.DRAFT) {
             throw new IllegalStateException("Published ontology releases cannot return to draft");

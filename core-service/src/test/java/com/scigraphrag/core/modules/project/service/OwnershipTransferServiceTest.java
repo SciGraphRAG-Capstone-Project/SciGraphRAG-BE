@@ -86,10 +86,91 @@ class OwnershipTransferServiceTest {
         assertThat(accepted.status()).isEqualTo(OwnershipTransferStatus.ACCEPTED);
         assertThat(owner.getRole()).isEqualTo(ProjectRole.RESEARCHER);
         assertThat(target.getRole()).isEqualTo(ProjectRole.OWNER);
+        verify(members).saveAndFlush(owner);
+        verify(members).saveAndFlush(target);
         verify(permissions).clearOverrides(owner.getId());
         verify(permissions).clearOverrides(target.getId());
+        verify(transfers).saveAndFlush(entity);
         assertThat(service.accept(targetUserId, created.id()).status())
                 .isEqualTo(OwnershipTransferStatus.ACCEPTED);
+    }
+
+    @Test
+    void recipientDeclinesWithoutChangingRolesAndRetryIsIdempotent() {
+        ProjectOwnershipTransferEntity entity =
+                ProjectOwnershipTransferEntity.create(
+                        UUID.randomUUID(), projectId, owner.getId(), target.getId(), now);
+        when(transfers.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
+
+        OwnershipTransferService.TransferView declined =
+                service.decline(targetUserId, entity.getId());
+
+        assertThat(declined.status()).isEqualTo(OwnershipTransferStatus.DECLINED);
+        assertThat(owner.getRole()).isEqualTo(ProjectRole.OWNER);
+        assertThat(target.getRole()).isEqualTo(ProjectRole.CURATOR);
+        verify(transfers).saveAndFlush(entity);
+        assertThat(service.decline(targetUserId, entity.getId()).status())
+                .isEqualTo(OwnershipTransferStatus.DECLINED);
+    }
+
+    @Test
+    void currentOwnerCancelsWithoutChangingRolesAndRetryIsIdempotent() {
+        ProjectOwnershipTransferEntity entity =
+                ProjectOwnershipTransferEntity.create(
+                        UUID.randomUUID(), projectId, owner.getId(), target.getId(), now);
+        when(transfers.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
+
+        OwnershipTransferService.TransferView cancelled =
+                service.cancel(ownerUserId, entity.getId());
+
+        assertThat(cancelled.status()).isEqualTo(OwnershipTransferStatus.CANCELLED);
+        assertThat(owner.getRole()).isEqualTo(ProjectRole.OWNER);
+        assertThat(target.getRole()).isEqualTo(ProjectRole.CURATOR);
+        verify(transfers).saveAndFlush(entity);
+        assertThat(service.cancel(ownerUserId, entity.getId()).status())
+                .isEqualTo(OwnershipTransferStatus.CANCELLED);
+    }
+
+    @Test
+    void preventsOwnerFromDecliningAndRecipientFromCancelling() {
+        ProjectOwnershipTransferEntity entity =
+                ProjectOwnershipTransferEntity.create(
+                        UUID.randomUUID(), projectId, owner.getId(), target.getId(), now);
+        when(transfers.findByIdForUpdate(entity.getId())).thenReturn(Optional.of(entity));
+
+        assertThatThrownBy(() -> service.decline(ownerUserId, entity.getId()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("target member");
+        assertThatThrownBy(() -> service.cancel(targetUserId, entity.getId()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("current Project Owner");
+    }
+
+    @Test
+    void exposesPendingTransferOnlyToCurrentOwnerOrTarget() {
+        ProjectOwnershipTransferEntity pending =
+                ProjectOwnershipTransferEntity.create(
+                        UUID.randomUUID(), projectId, owner.getId(), target.getId(), now);
+        when(transfers.findByProjectIdAndStatus(
+                        projectId, OwnershipTransferStatus.PENDING_ACCEPTANCE))
+                .thenReturn(Optional.of(pending));
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, ownerUserId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(owner));
+        when(members.findByProjectIdAndUserIdAndStatus(
+                        projectId, targetUserId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(target));
+
+        assertThat(service.pending(ownerUserId, projectId).id()).isEqualTo(pending.getId());
+        assertThat(service.pending(targetUserId, projectId).id()).isEqualTo(pending.getId());
+
+        UUID otherUserId = UUID.randomUUID();
+        ProjectMemberEntity other =
+                ProjectMemberEntity.create(
+                        UUID.randomUUID(), projectId, otherUserId, ProjectRole.RESEARCHER, now);
+        when(identities.isActive(otherUserId)).thenReturn(true);
+        when(members.findByProjectIdAndUserIdAndStatus(projectId, otherUserId, MemberStatus.ACTIVE))
+                .thenReturn(Optional.of(other));
+        assertThat(service.pending(otherUserId, projectId)).isNull();
     }
 
     @Test

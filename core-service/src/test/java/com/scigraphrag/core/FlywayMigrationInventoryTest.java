@@ -14,7 +14,7 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithGraphResearchWorkflows() throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithOwnershipTransferResolution() throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -33,7 +33,10 @@ class FlywayMigrationInventoryTest {
                 .contains("V202611251300__project_paper_download_policy.sql")
                 .contains("V202611251400__create_project_graph_build_state.sql")
                 .contains("V202611251500__create_paper_processing_lineage.sql")
-                .endsWith("V202611271200__create_graph_research_workflows.sql");
+                .contains("V202611271200__create_graph_research_workflows.sql")
+                .contains("V202611291000__enforce_single_published_ontology.sql")
+                .contains("V202611301000__allow_optional_permission_override_reason.sql")
+                .endsWith("V202611301100__allow_ownership_transfer_decline_and_cancel.sql");
     }
 
     @Test

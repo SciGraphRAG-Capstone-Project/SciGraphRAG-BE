@@ -15,8 +15,42 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class ProjectPermissionServiceTest {
+    @Test
+    void storesAnEmptyNoteWhenOverrideReasonIsMissing() {
+        PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);
+        ProjectRolePermissionJpaRepository defaults =
+                mock(ProjectRolePermissionJpaRepository.class);
+        ProjectMemberPermissionOverrideJpaRepository overrides =
+                mock(ProjectMemberPermissionOverrideJpaRepository.class);
+        ProjectPermissionService service =
+                new ProjectPermissionServiceImpl(permissions, defaults, overrides);
+        UUID permissionId = UUID.randomUUID();
+        PermissionEntity permission = permission(permissionId, "PAPER_VIEW");
+        when(permission.isActive()).thenReturn(true);
+        when(permission.isCustomizable()).thenReturn(true);
+        when(permissions.findAllByCodeInAndActiveTrue(any())).thenReturn(List.of(permission));
+
+        service.applyInitialOverrides(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                List.of(
+                        new ProjectPermissionService.OverrideDraft(
+                                "PAPER_VIEW", PermissionEffect.ALLOW, null)),
+                Instant.parse("2026-11-30T00:00:00Z"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Iterable<ProjectMemberPermissionOverrideEntity>> saved =
+                ArgumentCaptor.forClass(Iterable.class);
+        verify(overrides).saveAll(saved.capture());
+        assertThat(saved.getValue())
+                .singleElement()
+                .extracting(ProjectMemberPermissionOverrideEntity::getReason)
+                .isEqualTo("");
+    }
+
     @Test
     void acceptsMissingOverridesAsNoOp() {
         PermissionJpaRepository permissions = mock(PermissionJpaRepository.class);

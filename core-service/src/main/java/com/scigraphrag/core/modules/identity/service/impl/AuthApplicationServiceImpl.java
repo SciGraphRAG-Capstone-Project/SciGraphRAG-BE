@@ -126,7 +126,31 @@ public class AuthApplicationServiceImpl implements AuthApplicationService {
             user = existing.orElseThrow();
         } else {
             // Linking by email alone would let a new external subject take over an account.
-            if (users.findByNormalizedEmail(identity.normalizedEmail()).isPresent()) {
+            Optional<UserEntity> sameEmail =
+                    users.findByNormalizedEmail(identity.normalizedEmail());
+            if (sameEmail.isPresent()) {
+                UserEntity localAccount = sameEmail.orElseThrow();
+                boolean hasLocalCredential =
+                        identities
+                                .findByProviderAndProviderSubject(
+                                        AuthProvider.LOCAL, identity.normalizedEmail())
+                                .filter(
+                                        value ->
+                                                value.getUser()
+                                                        .getId()
+                                                        .equals(localAccount.getId()))
+                                .isPresent();
+                boolean hasAnotherGoogleIdentity =
+                        identities.existsByUserIdAndProvider(
+                                localAccount.getId(), AuthProvider.GOOGLE);
+                if (isActiveAccount(localAccount)
+                        && hasLocalCredential
+                        && !hasAnotherGoogleIdentity) {
+                    throw new ApiException(
+                            HttpStatus.CONFLICT,
+                            ErrorCode.GOOGLE_LINK_REQUIRED,
+                            "Sign in with your existing account to link Google");
+                }
                 throw authFailure();
             }
             Instant now = clock.instant();

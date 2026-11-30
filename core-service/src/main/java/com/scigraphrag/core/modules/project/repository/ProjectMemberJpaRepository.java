@@ -18,7 +18,8 @@ public interface ProjectMemberJpaRepository extends JpaRepository<ProjectMemberE
     Optional<ProjectMemberEntity> findByProjectIdAndUserIdAndStatus(
             UUID projectId, UUID userId, MemberStatus status);
 
-    Page<ProjectMemberEntity> findAllByProjectId(UUID projectId, Pageable pageable);
+    Page<ProjectMemberEntity> findAllByProjectIdAndStatus(
+            UUID projectId, MemberStatus status, Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query(

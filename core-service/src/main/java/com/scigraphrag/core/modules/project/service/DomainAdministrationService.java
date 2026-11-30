@@ -27,6 +27,13 @@ public interface DomainAdministrationService {
     DomainOntologyView updateDraftRelease(
             UUID actorUserId, UUID domainId, String releaseVersion, OntologyDraft draft);
 
+    DomainOntologyView importTypes(
+            UUID actorUserId,
+            UUID domainId,
+            String releaseVersion,
+            ImportDraft draft,
+            String idempotencyKey);
+
     DomainOntologyView publishRelease(UUID actorUserId, UUID domainId, String releaseVersion);
 
     DomainOntologyView changeReleaseStatus(
@@ -46,6 +53,10 @@ public interface DomainAdministrationService {
             String releaseVersion, List<TypeDraft> entityTypes, List<TypeDraft> relationTypes) {}
 
     record TypeDraft(String code, String name, String description) {}
+
+    record ImportDraft(List<ImportTypeDraft> entityTypes, List<ImportTypeDraft> relationTypes) {}
+
+    record ImportTypeDraft(String name, String description) {}
 
     record OntologyTypeView(
             UUID id, String code, String name, String description, DomainStatus status) {}
