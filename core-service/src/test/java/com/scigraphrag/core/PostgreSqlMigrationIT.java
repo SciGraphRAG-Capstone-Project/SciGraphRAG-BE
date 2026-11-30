@@ -138,7 +138,7 @@ class PostgreSqlMigrationIT {
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611301300");
+        assertThat(flywayRow.get("version")).isEqualTo("202611301600");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 

@@ -9,4 +9,4 @@ import jakarta.validation.constraints.Size;
 public record PermissionOverrideInput(
         @NotBlank @Pattern(regexp = "^[A-Z][A-Z0-9_]{2,63}$") String permissionCode,
         @NotNull PermissionEffect effect,
-        @NotBlank @Size(max = 500) String reason) {}
+        @Size(max = 500) String reason) {}

@@ -19,6 +19,15 @@ public class OwnershipTransferController {
     private final OwnershipTransferService service;
     private final ProjectMapper mapper;
 
+    @GetMapping("/api/v1/projects/{projectId}/ownership-transfers/pending")
+    public ApiResponse<OwnershipTransferResponse> pending(
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID projectId) {
+        return ApiResponse.of(
+                200,
+                "Pending ownership transfer retrieved",
+                mapper.toResponse(service.pending(userId, projectId)));
+    }
+
     @PostMapping("/api/v1/projects/{projectId}/ownership-transfers")
     public ResponseEntity<ApiResponse<OwnershipTransferResponse>> create(
             @Parameter(hidden = true) @CurrentUserId UUID userId,
@@ -37,5 +46,23 @@ public class OwnershipTransferController {
                 200,
                 "Ownership transfer accepted",
                 mapper.toResponse(service.accept(userId, transferId)));
+    }
+
+    @PostMapping("/api/v1/ownership-transfers/{transferId}/decline")
+    public ApiResponse<OwnershipTransferResponse> decline(
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID transferId) {
+        return ApiResponse.of(
+                200,
+                "Ownership transfer declined",
+                mapper.toResponse(service.decline(userId, transferId)));
+    }
+
+    @PostMapping("/api/v1/ownership-transfers/{transferId}/cancel")
+    public ApiResponse<OwnershipTransferResponse> cancel(
+            @Parameter(hidden = true) @CurrentUserId UUID userId, @PathVariable UUID transferId) {
+        return ApiResponse.of(
+                200,
+                "Ownership transfer cancelled",
+                mapper.toResponse(service.cancel(userId, transferId)));
     }
 }

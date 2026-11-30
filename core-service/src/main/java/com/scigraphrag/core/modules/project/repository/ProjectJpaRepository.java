@@ -18,6 +18,9 @@ import org.springframework.data.repository.query.Param;
 public interface ProjectJpaRepository extends JpaRepository<ProjectEntity, UUID> {
     Page<ProjectEntity> findAllByIdIn(Collection<UUID> ids, Pageable pageable);
 
+    Page<ProjectEntity> findAllByIdInAndStatusIn(
+            Collection<UUID> ids, Collection<ProjectStatus> statuses, Pageable pageable);
+
     Page<ProjectEntity> findAllByIdInAndStatus(
             Collection<UUID> ids, ProjectStatus status, Pageable pageable);
 

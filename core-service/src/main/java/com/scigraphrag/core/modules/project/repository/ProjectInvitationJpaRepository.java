@@ -35,6 +35,10 @@ public interface ProjectInvitationJpaRepository
     Optional<ProjectInvitationEntity> findByTokenHashForUpdate(
             @Param("tokenHash") String tokenHash);
 
+    @Query(
+            "select invitation from ProjectInvitationEntity invitation where invitation.invitationTokenHash = :tokenHash")
+    Optional<ProjectInvitationEntity> findByTokenHash(@Param("tokenHash") String tokenHash);
+
     @Modifying
     @Query(
             "update ProjectInvitationEntity invitation set invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.EXPIRED where invitation.projectId = :projectId and lower(invitation.inviteeEmailSnapshot) = lower(:email) and invitation.status = com.scigraphrag.core.modules.project.enums.InvitationStatus.PENDING and invitation.expiresAt <= :now")

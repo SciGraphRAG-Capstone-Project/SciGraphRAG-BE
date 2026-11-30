@@ -9,4 +9,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface AuthIdentityJpaRepository extends JpaRepository<AuthIdentityEntity, UUID> {
     Optional<AuthIdentityEntity> findByProviderAndProviderSubject(
             AuthProvider provider, String providerSubject);
+
+    boolean existsByUserIdAndProvider(UUID userId, AuthProvider provider);
 }

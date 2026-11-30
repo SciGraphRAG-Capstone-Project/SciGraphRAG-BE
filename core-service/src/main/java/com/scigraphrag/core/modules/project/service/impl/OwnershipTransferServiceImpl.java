@@ -80,6 +80,27 @@ public class OwnershipTransferServiceImpl implements OwnershipTransferService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public TransferView pending(UUID actorUserId, UUID projectId) {
+        requireActiveAccount(actorUserId);
+        ProjectMemberEntity member =
+                members.findByProjectIdAndUserIdAndStatus(
+                                projectId, actorUserId, MemberStatus.ACTIVE)
+                        .orElseThrow(() -> forbidden("Active Project membership is required"));
+        ProjectOwnershipTransferEntity transfer =
+                transfers
+                        .findByProjectIdAndStatus(
+                                projectId, OwnershipTransferStatus.PENDING_ACCEPTANCE)
+                        .orElse(null);
+        if (transfer == null
+                || (!transfer.getCurrentOwnerMemberId().equals(member.getId())
+                        && !transfer.getTargetMemberId().equals(member.getId()))) {
+            return null;
+        }
+        return view(transfer);
+    }
+
+    @Override
     @Transactional
     public TransferView accept(UUID actorUserId, UUID transferId) {
         requireActiveAccount(actorUserId);
@@ -112,10 +133,13 @@ public class OwnershipTransferServiceImpl implements OwnershipTransferService {
                         .orElseThrow(() -> invalidTransfer("Current ownership has changed"));
 
         owner.changeRole(ProjectRole.RESEARCHER);
+        members.saveAndFlush(owner);
         target.changeRole(ProjectRole.OWNER);
+        members.saveAndFlush(target);
         permissions.clearOverrides(owner.getId());
         permissions.clearOverrides(target.getId());
         transfer.accept(clock.instant());
+        transfers.saveAndFlush(transfer);
         audit.record(
                 actorUserId,
                 target.getId(),
@@ -125,6 +149,73 @@ public class OwnershipTransferServiceImpl implements OwnershipTransferService {
                 transfer.getId(),
                 null);
         return view(transfer);
+    }
+
+    @Override
+    @Transactional
+    public TransferView decline(UUID actorUserId, UUID transferId) {
+        requireActiveAccount(actorUserId);
+        ProjectOwnershipTransferEntity transfer = requireTransfer(transferId);
+        ProjectMemberEntity target =
+                members.findByIdAndProjectIdForUpdate(
+                                transfer.getTargetMemberId(), transfer.getProjectId())
+                        .orElseThrow(() -> invalidTransfer("Target membership is unavailable"));
+        if (!target.getUserId().equals(actorUserId)) {
+            throw forbidden("Only the target member can decline ownership transfer");
+        }
+        if (transfer.getStatus() == OwnershipTransferStatus.DECLINED) return view(transfer);
+        requirePending(transfer);
+        transfer.decline();
+        transfers.saveAndFlush(transfer);
+        audit.record(
+                actorUserId,
+                target.getId(),
+                transfer.getProjectId(),
+                "PROJECT_OWNERSHIP_TRANSFER_DECLINED",
+                "PROJECT_OWNERSHIP_TRANSFER",
+                transfer.getId(),
+                null);
+        return view(transfer);
+    }
+
+    @Override
+    @Transactional
+    public TransferView cancel(UUID actorUserId, UUID transferId) {
+        requireActiveAccount(actorUserId);
+        ProjectOwnershipTransferEntity transfer = requireTransfer(transferId);
+        ProjectMemberEntity owner =
+                members.findByIdAndProjectIdForUpdate(
+                                transfer.getCurrentOwnerMemberId(), transfer.getProjectId())
+                        .orElseThrow(
+                                () -> invalidTransfer("Current Owner membership is unavailable"));
+        if (!owner.getUserId().equals(actorUserId) || owner.getRole() != ProjectRole.OWNER) {
+            throw forbidden("Only the current Project Owner can cancel ownership transfer");
+        }
+        if (transfer.getStatus() == OwnershipTransferStatus.CANCELLED) return view(transfer);
+        requirePending(transfer);
+        transfer.cancel();
+        transfers.saveAndFlush(transfer);
+        audit.record(
+                actorUserId,
+                owner.getId(),
+                transfer.getProjectId(),
+                "PROJECT_OWNERSHIP_TRANSFER_CANCELLED",
+                "PROJECT_OWNERSHIP_TRANSFER",
+                transfer.getId(),
+                null);
+        return view(transfer);
+    }
+
+    private ProjectOwnershipTransferEntity requireTransfer(UUID transferId) {
+        return transfers
+                .findByIdForUpdate(transferId)
+                .orElseThrow(() -> notFound("Ownership transfer was not found"));
+    }
+
+    private void requirePending(ProjectOwnershipTransferEntity transfer) {
+        if (transfer.getStatus() != OwnershipTransferStatus.PENDING_ACCEPTANCE) {
+            throw invalidTransfer("Ownership transfer is no longer pending");
+        }
     }
 
     private void lockTransferableProject(UUID projectId) {

@@ -10,6 +10,8 @@ import java.util.UUID;
 public interface InvitationService {
     InvitationPage list(UUID actorUserId, UUID projectId, int page, int size);
 
+    InvitationPreview preview(UUID actorUserId, String rawToken);
+
     IssuedInvitation create(
             UUID actorUserId, UUID projectId, String idempotencyKey, InvitationDraft draft);
 
@@ -32,6 +34,13 @@ public interface InvitationService {
             List<OverrideDraft> requestedPermissionOverrides,
             Instant expiresAt,
             Instant createdAt) {}
+
+    record InvitationPreview(
+            UUID projectId,
+            String projectName,
+            ProjectRole role,
+            InvitationStatus status,
+            Instant expiresAt) {}
 
     record IssuedInvitation(InvitationView invitation, String rawToken) {}
 

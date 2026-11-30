@@ -65,6 +65,9 @@ public class ProjectServiceImpl implements ProjectService {
     @Transactional(readOnly = true)
     public ProjectPage listProjects(UUID userId, int page, int size, ProjectStatus status) {
         int boundedSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        if (status == ProjectStatus.PURGED) {
+            return new ProjectPage(List.of(), new PageView(page, boundedSize, 0, 0, true, true));
+        }
         List<UUID> projectIds =
                 members.findAllByUserIdAndStatus(userId, MemberStatus.ACTIVE).stream()
                         .map(ProjectMemberEntity::getProjectId)
@@ -74,7 +77,13 @@ public class ProjectServiceImpl implements ProjectService {
         }
         Page<ProjectEntity> result =
                 status == null
-                        ? projects.findAllByIdIn(projectIds, PageRequest.of(page, boundedSize))
+                        ? projects.findAllByIdInAndStatusIn(
+                                projectIds,
+                                List.of(
+                                        ProjectStatus.DRAFT,
+                                        ProjectStatus.ACTIVE,
+                                        ProjectStatus.ARCHIVED),
+                                PageRequest.of(page, boundedSize))
                         : projects.findAllByIdInAndStatus(
                                 projectIds, status, PageRequest.of(page, boundedSize));
         return new ProjectPage(

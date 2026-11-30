@@ -72,6 +72,11 @@ class InvitationServiceTest {
                         Optional.of(
                                 ProjectEntity.create(
                                         projectId, "Project", null, ownerUserId, now)));
+        when(projects.findById(projectId))
+                .thenReturn(
+                        Optional.of(
+                                ProjectEntity.create(
+                                        projectId, "Project", null, ownerUserId, now)));
         when(identities.findByNormalizedEmail("invitee@gmail.com"))
                 .thenReturn(
                         Optional.of(
@@ -228,6 +233,63 @@ class InvitationServiceTest {
         assertThat(service.accept(inviteeUserId, issued.rawToken()).id())
                 .isEqualTo(membership.id());
         verify(members, times(1)).save(any());
+    }
+
+    @Test
+    void previewsInvitationForMatchingActiveAccountWithoutMutatingIt() {
+        InvitationService.IssuedInvitation issued =
+                service.create(ownerUserId, projectId, "preview-key", draft());
+        ProjectInvitationEntity entity = invitation(issued, InvitationStatus.PENDING);
+        when(invitations.findByTokenHash(entity.getInvitationTokenHash()))
+                .thenReturn(Optional.of(entity));
+        clearInvocations(invitations, projects, identities);
+
+        InvitationService.InvitationPreview preview =
+                service.preview(inviteeUserId, issued.rawToken());
+
+        assertThat(preview.projectId()).isEqualTo(projectId);
+        assertThat(preview.projectName()).isEqualTo("Project");
+        assertThat(preview.role()).isEqualTo(ProjectRole.RESEARCHER);
+        assertThat(preview.status()).isEqualTo(InvitationStatus.PENDING);
+        assertThat(preview.expiresAt()).isEqualTo(issued.invitation().expiresAt());
+        assertThat(entity.getStatus()).isEqualTo(InvitationStatus.PENDING);
+        verify(invitations, never()).save(any());
+    }
+
+    @Test
+    void previewDerivesExpiredStatusAndRejectsAnotherAccount() {
+        String rawToken = "x".repeat(32);
+        ProjectInvitationEntity expired =
+                ProjectInvitationEntity.create(
+                        UUID.randomUUID(),
+                        projectId,
+                        inviteeUserId,
+                        owner.getId(),
+                        "invitee@gmail.com",
+                        ProjectRole.CURATOR,
+                        objectMapper.createArrayNode(),
+                        sha256(rawToken),
+                        now.minusSeconds(1),
+                        now.minus(Duration.ofDays(8)));
+        when(invitations.findByTokenHash(expired.getInvitationTokenHash()))
+                .thenReturn(Optional.of(expired));
+
+        assertThat(service.preview(inviteeUserId, rawToken).status())
+                .isEqualTo(InvitationStatus.EXPIRED);
+        assertThat(expired.getStatus()).isEqualTo(InvitationStatus.PENDING);
+
+        UUID wrongUserId = UUID.randomUUID();
+        when(identities.findById(wrongUserId))
+                .thenReturn(
+                        Optional.of(
+                                new IdentityDirectoryService.UserAccount(
+                                        wrongUserId,
+                                        "wrong@example.org",
+                                        "Wrong",
+                                        UserStatus.ACTIVE)));
+        when(identities.isActive(wrongUserId)).thenReturn(true);
+        assertThatThrownBy(() -> service.preview(wrongUserId, rawToken))
+                .hasMessageContaining("does not belong");
     }
 
     @Test

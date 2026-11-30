@@ -14,7 +14,7 @@ class FlywayMigrationInventoryTest {
     private static final Path MIGRATION_DIRECTORY = Path.of("src/main/resources/db/migration");
 
     @Test
-    void migrationInventoryKeepsHistoryAndEndsWithCurationApproval() throws IOException {
+    void migrationInventoryKeepsHistoryAndEndsWithOwnershipTransferResolution() throws IOException {
         List<String> migrations;
         try (var files = Files.list(MIGRATION_DIRECTORY)) {
             migrations = files.map(path -> path.getFileName().toString()).sorted().toList();
@@ -39,7 +39,10 @@ class FlywayMigrationInventoryTest {
                 .contains("V202611301000__create_llm_chat_sessions.sql")
                 .contains("V202611301100__save_individual_hidden_paths.sql")
                 .contains("V202611301200__add_curation_approval_workflow.sql")
-                .endsWith("V202611301300__add_processing_versions_and_manual_graph_activation.sql");
+                .contains("V202611301300__add_processing_versions_and_manual_graph_activation.sql")
+                .contains("V202611301400__enforce_single_published_ontology.sql")
+                .contains("V202611301500__allow_optional_permission_override_reason.sql")
+                .endsWith("V202611301600__allow_ownership_transfer_decline_and_cancel.sql");
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.scigraphrag.core.common.api.ApiResponse;
 import com.scigraphrag.core.common.web.CurrentUserId;
 import com.scigraphrag.core.modules.project.dto.request.CreateOntologyReleaseRequest;
 import com.scigraphrag.core.modules.project.dto.request.CreateResearchDomainRequest;
+import com.scigraphrag.core.modules.project.dto.request.ImportOntologyTypesRequest;
 import com.scigraphrag.core.modules.project.dto.request.UpdateDomainStatusRequest;
 import com.scigraphrag.core.modules.project.dto.request.UpdateOntologyStatusRequest;
 import com.scigraphrag.core.modules.project.dto.request.UpdateResearchDomainRequest;
@@ -136,6 +137,35 @@ public class AdminDomainController {
                                 domainId,
                                 releaseVersion,
                                 mapper.toOntologyDraft(request))));
+    }
+
+    @PostMapping("/{domainId}/ontology/{releaseVersion}/import")
+    public ApiResponse<DomainOntologyResponse> importTypes(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
+            @PathVariable UUID domainId,
+            @PathVariable String releaseVersion,
+            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @jakarta.validation.Valid @RequestBody ImportOntologyTypesRequest request) {
+        var draft =
+                new DomainAdministrationService.ImportDraft(
+                        request.entityTypes().stream()
+                                .map(
+                                        value ->
+                                                new DomainAdministrationService.ImportTypeDraft(
+                                                        value.name(), value.description()))
+                                .toList(),
+                        request.relationTypes().stream()
+                                .map(
+                                        value ->
+                                                new DomainAdministrationService.ImportTypeDraft(
+                                                        value.name(), value.description()))
+                                .toList());
+        return ApiResponse.of(
+                200,
+                "Ontology types imported",
+                mapper.toResponse(
+                        service.importTypes(
+                                actorUserId, domainId, releaseVersion, draft, idempotencyKey)));
     }
 
     @PostMapping("/{domainId}/ontology/{releaseVersion}/publish")

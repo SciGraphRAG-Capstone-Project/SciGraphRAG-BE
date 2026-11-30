@@ -65,6 +65,8 @@ public interface ProjectMapper {
 
     ProjectInvitationResponse toResponse(InvitationService.InvitationView source);
 
+    ProjectInvitationPreviewResponse toResponse(InvitationService.InvitationPreview source);
+
     InvitationPageResponse toResponse(InvitationService.InvitationPage source);
 
     ResearchDomainResponse toResponse(ProjectService.ResearchDomainView source);

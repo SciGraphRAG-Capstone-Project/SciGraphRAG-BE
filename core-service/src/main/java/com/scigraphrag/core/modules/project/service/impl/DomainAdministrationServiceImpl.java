@@ -20,6 +20,7 @@ import com.scigraphrag.core.modules.project.service.DomainAdministrationService;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -279,10 +280,138 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
 
     @Override
     @Transactional
+    public DomainOntologyView importTypes(
+            UUID actorUserId,
+            UUID domainId,
+            String releaseVersion,
+            ImportDraft draft,
+            String idempotencyKey) {
+        authorization.requireAdministrator(actorUserId);
+        if (draft == null || draft.entityTypes() == null || draft.relationTypes() == null) {
+            throw invalidImport("Both type lists are required");
+        }
+        int count = draft.entityTypes().size() + draft.relationTypes().size();
+        if (count < 1 || count > 500) {
+            throw invalidImport("Import must contain between 1 and 500 types");
+        }
+        for (ImportTypeDraft type : draft.entityTypes()) validateImportType(type);
+        for (ImportTypeDraft type : draft.relationTypes()) validateImportType(type);
+        String version = normalize(releaseVersion);
+        String requestHash = requestHash(domainId + ":" + version + ":" + draft);
+        AdminIdempotencyRecordEntity replay =
+                findReplay(actorUserId, "ONTOLOGY_TYPES_IMPORT", idempotencyKey, requestHash);
+        if (replay != null) return getOntology(actorUserId, domainId, version);
+        DomainOntologyReleaseEntity release =
+                releases.lockByDomainAndVersion(domainId, version)
+                        .orElseThrow(() -> notFound("Ontology release was not found"));
+        if (release.getStatus() != OntologyReleaseStatus.DRAFT) {
+            throw invalid("Only a draft ontology release can be imported into");
+        }
+        Set<String> entityCodes =
+                entityTypes
+                        .findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, version)
+                        .stream()
+                        .map(value -> value.getCode().toUpperCase(Locale.ROOT))
+                        .collect(Collectors.toCollection(HashSet::new));
+        Set<String> relationCodes =
+                relationTypes
+                        .findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(domainId, version)
+                        .stream()
+                        .map(value -> value.getCode().toUpperCase(Locale.ROOT))
+                        .collect(Collectors.toCollection(HashSet::new));
+        Instant now = clock.instant();
+        release.touch(now);
+        releases.saveAndFlush(release);
+        entityTypes.saveAll(
+                draft.entityTypes().stream()
+                        .map(
+                                value ->
+                                        DomainEntityTypeEntity.create(
+                                                domainId,
+                                                version,
+                                                nextTypeCode(value.name(), entityCodes),
+                                                value.name().trim(),
+                                                value.description(),
+                                                DomainStatus.ACTIVE,
+                                                now))
+                        .toList());
+        relationTypes.saveAll(
+                draft.relationTypes().stream()
+                        .map(
+                                value ->
+                                        DomainRelationTypeEntity.create(
+                                                domainId,
+                                                version,
+                                                nextTypeCode(value.name(), relationCodes),
+                                                value.name().trim(),
+                                                value.description(),
+                                                DomainStatus.ACTIVE,
+                                                now))
+                        .toList());
+        saveIdempotency(
+                actorUserId,
+                "ONTOLOGY_TYPES_IMPORT",
+                idempotencyKey,
+                requestHash,
+                release.getId(),
+                now);
+        audit.record(
+                actorUserId,
+                null,
+                null,
+                "ONTOLOGY_TYPES_IMPORTED",
+                "ONTOLOGY_RELEASE",
+                release.getId(),
+                null);
+        return getOntology(actorUserId, domainId, version);
+    }
+
+    private void validateImportType(ImportTypeDraft type) {
+        if (type == null
+                || type.name() == null
+                || type.name().isBlank()
+                || type.name().length() > 200
+                || (type.description() != null && type.description().length() > 2000)) {
+            throw invalidImport(
+                    "Each imported type needs a name of at most 200 characters and a description of at most 2000 characters");
+        }
+    }
+
+    private ApiException invalidImport(String message) {
+        return new ApiException(
+                HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR, message);
+    }
+
+    private String nextTypeCode(String name, Set<String> used) {
+        String base =
+                Normalizer.normalize(
+                                name.trim().replace('đ', 'd').replace('Đ', 'D'),
+                                Normalizer.Form.NFKD)
+                        .replaceAll("\\p{M}", "")
+                        .toUpperCase(Locale.ROOT)
+                        .replaceAll("[^A-Z0-9]+", "_")
+                        .replaceAll("^_+|_+$", "");
+        if (base.length() > 100) base = base.substring(0, 100).replaceAll("_+$", "");
+        if (base.isEmpty()) base = "TYPE";
+        String code = base;
+        for (int suffix = 2; used.contains(code); suffix++) {
+            String ending = "_" + suffix;
+            code =
+                    base.substring(0, Math.min(base.length(), 100 - ending.length()))
+                                    .replaceAll("_+$", "")
+                            + ending;
+        }
+        used.add(code);
+        return code;
+    }
+
+    @Override
+    @Transactional
     public DomainOntologyView publishRelease(
             UUID actorUserId, UUID domainId, String releaseVersion) {
         authorization.requireAdministrator(actorUserId);
-        DomainOntologyReleaseEntity release = findRelease(domainId, releaseVersion);
+        List<DomainOntologyReleaseEntity> locked = releases.lockAllByDomain(domainId);
+        DomainOntologyReleaseEntity release = findRelease(locked, releaseVersion);
         if (entityTypes
                         .findAllByResearchDomainIdAndReleaseVersionOrderByCodeAsc(
                                 domainId, release.getReleaseVersion())
@@ -293,7 +422,9 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
                         .isEmpty()) {
             throw invalid("An ontology release must contain at least one type");
         }
-        release.publish(clock.instant());
+        Instant now = clock.instant();
+        deactivatePublishedExcept(actorUserId, locked, release, now);
+        release.publish(now);
         audit.record(
                 actorUserId,
                 null,
@@ -310,8 +441,13 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
     public DomainOntologyView changeReleaseStatus(
             UUID actorUserId, UUID domainId, String releaseVersion, OntologyReleaseStatus status) {
         authorization.requireAdministrator(actorUserId);
-        DomainOntologyReleaseEntity release = findRelease(domainId, releaseVersion);
-        release.changeStatus(status, clock.instant());
+        List<DomainOntologyReleaseEntity> locked = releases.lockAllByDomain(domainId);
+        DomainOntologyReleaseEntity release = findRelease(locked, releaseVersion);
+        Instant now = clock.instant();
+        if (status == OntologyReleaseStatus.PUBLISHED) {
+            deactivatePublishedExcept(actorUserId, locked, release, now);
+        }
+        release.changeStatus(status, now);
         audit.record(
                 actorUserId,
                 null,
@@ -382,6 +518,37 @@ public class DomainAdministrationServiceImpl implements DomainAdministrationServ
     private DomainOntologyReleaseEntity findRelease(UUID domainId, String releaseVersion) {
         return releases.findByResearchDomainIdAndReleaseVersion(domainId, normalize(releaseVersion))
                 .orElseThrow(() -> notFound("Ontology release was not found"));
+    }
+
+    private DomainOntologyReleaseEntity findRelease(
+            List<DomainOntologyReleaseEntity> releases, String releaseVersion) {
+        String version = normalize(releaseVersion);
+        return releases.stream()
+                .filter(value -> value.getReleaseVersion().equals(version))
+                .findFirst()
+                .orElseThrow(() -> notFound("Ontology release was not found"));
+    }
+
+    private void deactivatePublishedExcept(
+            UUID actorUserId,
+            List<DomainOntologyReleaseEntity> releases,
+            DomainOntologyReleaseEntity selected,
+            Instant now) {
+        releases.stream()
+                .filter(value -> !value.getId().equals(selected.getId()))
+                .filter(value -> value.getStatus() == OntologyReleaseStatus.PUBLISHED)
+                .forEach(
+                        value -> {
+                            value.changeStatus(OntologyReleaseStatus.INACTIVE, now);
+                            audit.record(
+                                    actorUserId,
+                                    null,
+                                    null,
+                                    "ONTOLOGY_RELEASE_STATUS_CHANGED",
+                                    "ONTOLOGY_RELEASE",
+                                    value.getId(),
+                                    "INACTIVE_AUTO_SUPERSEDED");
+                        });
     }
 
     private void validateReleaseVersion(String version) {
