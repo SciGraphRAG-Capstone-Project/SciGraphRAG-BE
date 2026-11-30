@@ -78,7 +78,8 @@ public class GraphBuildQueryService {
 
     private Build map(Object[] row) {
         try {
-            JsonNode paperManifest = mapper.readTree(row[11].toString());
+            int manifestIndex = row.length - 1;
+            JsonNode paperManifest = mapper.readTree(row[manifestIndex].toString());
             if (!paperManifest.isArray() || paperManifest.isEmpty())
                 throw new IllegalStateException();
             var paperIds = new ArrayList<UUID>();
@@ -100,11 +101,12 @@ public class GraphBuildQueryService {
                     ((Number) row[3]).intValue(),
                     (String) row[4],
                     (String) row[5],
-                    (String) row[6],
+                    "ACTIVE".equals(row[6]) && !((Boolean) row[8]) ? "SUPERSEDED" : (String) row[6],
                     quality,
                     (Boolean) row[8],
                     row[9] == null ? null : toInstant(row[9]),
-                    toInstant(row[10]));
+                    toInstant(row[10]),
+                    row.length > 12 && row[11] != null ? toInstant(row[11]) : null);
         } catch (Exception ex) {
             throw new ApiException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
@@ -130,7 +132,8 @@ public class GraphBuildQueryService {
             Map<String, Object> qualitySummary,
             boolean active,
             Instant activatedAt,
-            Instant createdAt) {}
+            Instant createdAt,
+            Instant completedAt) {}
 
     public record PageMetadata(
             int page, int size, long totalElements, int totalPages, boolean first, boolean last) {}

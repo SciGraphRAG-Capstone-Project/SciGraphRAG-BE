@@ -18,7 +18,11 @@ from scigraphrag.application.ports.outbound.model_provider import (
     EmbeddingResult,
     StructuredGenerationResult,
 )
-from scigraphrag.application.use_cases.graph_research import GraphResearch, TraversalBudgetError
+from scigraphrag.application.use_cases.graph_research import (
+    GraphResearch,
+    TraversalBudgetError,
+    _strip_internal_identifiers,
+)
 from scigraphrag.pipeline.source.artifact import JsonObject
 
 PROJECT_ID = UUID("10000000-0000-4000-8000-000000000001")
@@ -112,8 +116,10 @@ class FakeLlm:
     def __init__(self, citations: list[dict[str, Any]]) -> None:
         self.citations = citations
         self.calls = 0
+        self.requests: list[Any] = []
 
     def generate_structured(self, request: Any) -> StructuredGenerationResult:
+        self.requests.append(request)
         self.calls += 1
         if self.calls == 1:
             return StructuredGenerationResult(
@@ -161,9 +167,26 @@ class FakeLlm:
         )
 
 
+class ProjectLlm:
+    def __init__(self, value: JsonObject) -> None:
+        self.value = value
+
+    def generate_structured(self, request: Any) -> StructuredGenerationResult:
+        return StructuredGenerationResult(
+            value=self.value,
+            raw_text="{}",
+            response_model="qwen-test",
+        )
+
+
 def _context() -> dict[str, Any]:
     return {
         "claimId": CLAIM_ID,
+        "subjectEntityId": "10000000-0000-4000-8000-000000000010",
+        "subjectName": "Aspirin",
+        "predicate": "REDUCES",
+        "objectEntityId": "10000000-0000-4000-8000-000000000011",
+        "objectName": "Fever",
         "evidence": [
             {
                 "id": EVIDENCE_ID,
@@ -204,6 +227,70 @@ def _service(repository: FakeRepository, embeddings: FakeEmbeddings, llm: FakeLl
 
 
 @pytest.mark.unit
+def test_project_qa_returns_only_sources_used_by_the_answer() -> None:
+    used = "10000000-0000-4000-8000-000000000020"
+    unused = "10000000-0000-4000-8000-000000000021"
+    request = _qa().model_copy(
+        update={
+            "mode": "PROJECT",
+            "projectContext": {
+                "projectName": "GraphRAG",
+                "papers": [
+                    {"paperId": used, "title": "Used paper"},
+                    {"paperId": unused, "title": "Unrelated paper"},
+                ],
+            },
+        }
+    )
+    repository = FakeRepository(())
+    embeddings = FakeEmbeddings()
+    llm = ProjectLlm(
+        cast(
+            JsonObject,
+            {
+                "outcome": "ANSWERED",
+                "answer": "The active build uses the cited paper.",
+                "sourcePaperIds": [used],
+            },
+        )
+    )
+
+    result = _service(repository, embeddings, cast(Any, llm)).qa(request)
+
+    assert result["projectSources"] == [{"paperId": used, "title": "Used paper"}]
+    assert repository.retrieval is None
+    assert embeddings.calls == 0
+
+
+@pytest.mark.unit
+def test_insufficient_project_qa_does_not_list_available_papers_as_used_sources() -> None:
+    paper_id = "10000000-0000-4000-8000-000000000020"
+    request = _qa().model_copy(
+        update={
+            "mode": "PROJECT",
+            "projectContext": {
+                "projectName": "GraphRAG",
+                "papers": [{"paperId": paper_id, "title": "Available paper"}],
+            },
+        }
+    )
+    llm = ProjectLlm(
+        cast(
+            JsonObject,
+            {
+                "outcome": "INSUFFICIENT_EVIDENCE",
+                "answer": "That information is not in this Project.",
+                "sourcePaperIds": [paper_id],
+            },
+        )
+    )
+
+    result = _service(FakeRepository(()), FakeEmbeddings(), cast(Any, llm)).qa(request)
+
+    assert result["projectSources"] == []
+
+
+@pytest.mark.unit
 def test_qa_is_grounded_in_retrieved_claims_and_embeds_query_once() -> None:
     citation = {
         "claimId": CLAIM_ID,
@@ -217,10 +304,22 @@ def test_qa_is_grounded_in_retrieved_claims_and_embeds_query_once() -> None:
     repository = FakeRepository((_context(),))
     embeddings = FakeEmbeddings()
 
-    result = _service(repository, embeddings, FakeLlm([citation])).qa(_qa())
+    llm = FakeLlm([citation])
+    result = _service(repository, embeddings, llm).qa(_qa())
 
     assert result["outcome"] == "ANSWERED"
     assert result["citations"] == [grounded_citation]
+    assert result["evidencePaths"] == [
+        {
+            "claimId": CLAIM_ID,
+            "fromEntityId": "10000000-0000-4000-8000-000000000010",
+            "fromEntity": "Aspirin",
+            "relation": "REDUCES",
+            "toEntityId": "10000000-0000-4000-8000-000000000011",
+            "toEntity": "Fever",
+            "evidence": _context()["evidence"],
+        }
+    ]
     assert result["retrievalSummary"] == {
         "eligibleClaims": 1,
         "embeddingModel": "bge-test",
@@ -243,6 +342,12 @@ def test_qa_is_grounded_in_retrieved_claims_and_embeds_query_once() -> None:
         "root_linking_method_id": "research-v2-triple-first-v1",
         "root_max_seeds": 2,
     }
+    answer_prompt = llm.requests[1].messages[1].content
+    assert "Aspirin" in answer_prompt
+    assert "REDUCES" in answer_prompt
+    assert "Aspirin reduces fever." in answer_prompt
+    assert CLAIM_ID not in answer_prompt
+    assert EVIDENCE_ID not in answer_prompt
 
 
 @pytest.mark.unit
@@ -293,6 +398,55 @@ def test_qa_returns_truthful_insufficient_evidence_without_llm_generation() -> N
     assert result["outcome"] == "INSUFFICIENT_EVIDENCE"
     assert result["citations"] == []
     assert result["retrievalSummary"]["failureCode"] == "NO_VALID_PATH"
+
+
+@pytest.mark.unit
+def test_qa_summarizes_prior_session_evidence_without_replanning_the_graph() -> None:
+    repository = FakeRepository(())
+    embeddings = FakeEmbeddings()
+    llm = FakeLlm([])
+    llm.calls = 1
+    request = _qa().model_copy(
+        update={
+            "question": (
+                "ASSISTANT: Prior answer.\nCURRENT USER QUESTION: "
+                "Summarize using only the evidence from this conversation."
+            ),
+            "conversationEvidence": [
+                {
+                    "claimId": CLAIM_ID,
+                    "fromEntityId": "10000000-0000-4000-8000-000000000010",
+                    "fromEntity": "Aspirin",
+                    "relation": "REDUCES",
+                    "toEntityId": "10000000-0000-4000-8000-000000000011",
+                    "toEntity": "Fever",
+                    "evidence": _context()["evidence"],
+                }
+            ],
+        }
+    )
+
+    result = _service(repository, embeddings, llm).qa(request)
+
+    assert result["outcome"] == "ANSWERED"
+    assert result["retrievalSummary"]["planType"] == "SESSION_EVIDENCE_SYNTHESIS"
+    assert result["retrievalSummary"]["evidenceSource"] == "PRIOR_SESSION_MESSAGES"
+    assert len(result["evidencePaths"]) == 1
+    assert result["evidencePaths"][0]["fromEntity"] == "Aspirin"
+    assert result["evidencePaths"][0]["relation"] == "REDUCES"
+    assert result["evidencePaths"][0]["toEntity"] == "Fever"
+    assert embeddings.calls == 0
+    assert repository.retrieval is None
+
+
+@pytest.mark.unit
+def test_qa_display_text_removes_internal_uuid_citations() -> None:
+    assert (
+        _strip_internal_identifiers(
+            "Community-GraphRAG uses more storage [36baaca9-a460-403d-a9d8-434ae2495ceb]."
+        )
+        == "Community-GraphRAG uses more storage."
+    )
 
 
 @pytest.mark.unit

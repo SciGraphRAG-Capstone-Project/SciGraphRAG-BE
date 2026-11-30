@@ -23,6 +23,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -76,10 +77,11 @@ class ResearchFindingServiceTest {
                         anyString(),
                         anyString(),
                         anyString(),
+                        anyString(),
                         any(),
                         any()))
                 .thenAnswer(
-                        call -> storedFinding(call.getArgument(10), "STILL_SUPPORTED", now, null));
+                        call -> storedFinding(call.getArgument(11), "STILL_SUPPORTED", now, null));
 
         var finding =
                 service.save(
@@ -90,7 +92,8 @@ class ResearchFindingServiceTest {
                         new SaveResearchFindingRequest(
                                 SaveResearchFindingRequest.ResultType.SCIENTIFIC_QA,
                                 resultId,
-                                "A saved answer"));
+                                "A saved answer",
+                                null));
 
         assertThat(finding.findingId()).isEqualTo(findingId);
         assertThat(finding.snapshot())
@@ -152,12 +155,62 @@ class ResearchFindingServiceTest {
                                         new SaveResearchFindingRequest(
                                                 SaveResearchFindingRequest.ResultType.HIDDEN_PATH,
                                                 resultId,
-                                                null)))
+                                                null,
+                                                1)))
                 .isInstanceOfSatisfying(
                         ApiException.class,
                         error ->
                                 assertThat(error.errorCode())
                                         .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    }
+
+    @Test
+    void savesOnlyTheSelectedHiddenConnectionPath() throws Exception {
+        when(access.require(userId, projectId, ProjectPermissionCode.FINDING_MANAGE, true))
+                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        when(results.completed(projectId, resultId, "HIDDEN_PATH"))
+                .thenReturn(completedHiddenPathResult());
+        var savedSnapshot = new AtomicReference<String>();
+        var savedSelection = new AtomicReference<String>();
+        when(findings.save(
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        anyString(),
+                        any(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        any(),
+                        any()))
+                .thenAnswer(
+                        call -> {
+                            savedSnapshot.set(call.getArgument(7));
+                            savedSelection.set(call.getArgument(9));
+                            return storedFinding(
+                                    call.getArgument(11), "STILL_SUPPORTED", now, null);
+                        });
+
+        service.save(
+                userId,
+                projectId,
+                correlationId,
+                "finding-path-002",
+                new SaveResearchFindingRequest(
+                        SaveResearchFindingRequest.ResultType.HIDDEN_PATH,
+                        resultId,
+                        "Selected path",
+                        2));
+
+        var snapshot = new ObjectMapper().readTree(savedSnapshot.get());
+        assertThat(savedSelection.get()).isEqualTo("PATH_RANK:2");
+        assertThat(snapshot.path("selectedPathRank").asInt()).isEqualTo(2);
+        assertThat(snapshot.path("paths")).hasSize(1);
+        assertThat(snapshot.path("paths").get(0).path("rank").asInt()).isEqualTo(2);
     }
 
     @Test
@@ -225,6 +278,27 @@ class ResearchFindingServiceTest {
                 now);
     }
 
+    private ResearchResultJpaRepository.Snapshot completedHiddenPathResult() {
+        return new ResearchResultJpaRepository.Snapshot(
+                resultId,
+                projectId,
+                buildId,
+                memberId,
+                "HIDDEN_PATH",
+                "hidden-key",
+                "c".repeat(64),
+                "COMPLETED",
+                "{\"resultId\":\""
+                        + resultId
+                        + "\",\"buildId\":\""
+                        + buildId
+                        + "\",\"paths\":[{\"rank\":1,\"score\":0.91,\"hops\":[]},"
+                        + "{\"rank\":2,\"score\":0.84,\"hops\":[]}]}",
+                "d".repeat(64),
+                null,
+                now);
+    }
+
     private ResearchFindingJpaRepository.Finding storedFinding(
             String requestHash, String validity, Instant checkedAt, String error) {
         return new ResearchFindingJpaRepository.Finding(
@@ -241,6 +315,8 @@ class ResearchFindingServiceTest {
                 requestHash,
                 now,
                 checkedAt,
-                error);
+                error,
+                "Researcher",
+                "researcher@example.test");
     }
 }

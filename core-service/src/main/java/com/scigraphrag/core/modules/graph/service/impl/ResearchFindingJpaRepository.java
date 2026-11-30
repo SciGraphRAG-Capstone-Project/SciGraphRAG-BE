@@ -25,6 +25,7 @@ public class ResearchFindingJpaRepository {
             String title,
             String snapshot,
             String snapshotHash,
+            String selectionKey,
             String key,
             String requestHash,
             UUID correlationId,
@@ -32,9 +33,9 @@ public class ResearchFindingJpaRepository {
         em.createNativeQuery(
                         "INSERT INTO research_findings (id, project_id, build_id, creator_member_id, "
                                 + "result_snapshot_id, result_type, title, snapshot_json, snapshot_hash, "
-                                + "current_validity, idempotency_key, request_hash, created_at, "
+                                + "selection_key, current_validity, idempotency_key, request_hash, created_at, "
                                 + "validity_checked_at) VALUES (:id,:projectId,:buildId,:memberId,:resultId,"
-                                + ":type,:title,cast(:snapshot AS jsonb),:snapshotHash,'STILL_SUPPORTED',"
+                                + ":type,:title,cast(:snapshot AS jsonb),:snapshotHash,:selectionKey,'STILL_SUPPORTED',"
                                 + ":key,:requestHash,:now,:now) ON CONFLICT DO NOTHING")
                 .setParameter("id", id)
                 .setParameter("projectId", projectId)
@@ -45,12 +46,13 @@ public class ResearchFindingJpaRepository {
                 .setParameter("title", title)
                 .setParameter("snapshot", snapshot)
                 .setParameter("snapshotHash", snapshotHash)
+                .setParameter("selectionKey", selectionKey)
                 .setParameter("key", key)
                 .setParameter("requestHash", requestHash)
                 .setParameter("now", now)
                 .executeUpdate();
         Finding finding = byKey(projectId, key);
-        if (finding == null) finding = byResult(projectId, resultId);
+        if (finding == null) finding = byResult(projectId, resultId, selectionKey);
         if (finding == null) throw new IllegalStateException("Research finding was not persisted");
         if (finding.id().equals(id)) {
             em.createNativeQuery(
@@ -72,7 +74,7 @@ public class ResearchFindingJpaRepository {
     @Transactional(readOnly = true)
     public Finding get(UUID projectId, UUID findingId) {
         List<?> rows =
-                em.createNativeQuery(FIELDS + "WHERE project_id=:projectId AND id=:id")
+                em.createNativeQuery(FIELDS + "WHERE rf.project_id=:projectId AND rf.id=:id")
                         .setParameter("projectId", projectId)
                         .setParameter("id", findingId)
                         .getResultList();
@@ -83,7 +85,8 @@ public class ResearchFindingJpaRepository {
     public List<Finding> list(UUID projectId, int page, int size) {
         return em
                 .createNativeQuery(
-                        FIELDS + "WHERE project_id=:projectId ORDER BY created_at DESC, id DESC")
+                        FIELDS
+                                + "WHERE rf.project_id=:projectId ORDER BY rf.created_at DESC, rf.id DESC")
                 .setParameter("projectId", projectId)
                 .setFirstResult(Math.multiplyExact(page, size))
                 .setMaxResults(size)
@@ -121,20 +124,23 @@ public class ResearchFindingJpaRepository {
     private Finding byKey(UUID projectId, String key) {
         List<?> rows =
                 em.createNativeQuery(
-                                FIELDS + "WHERE project_id=:projectId AND idempotency_key=:key")
+                                FIELDS
+                                        + "WHERE rf.project_id=:projectId AND rf.idempotency_key=:key")
                         .setParameter("projectId", projectId)
                         .setParameter("key", key)
                         .getResultList();
         return rows.isEmpty() ? null : map((Object[]) rows.getFirst());
     }
 
-    private Finding byResult(UUID projectId, UUID resultId) {
+    private Finding byResult(UUID projectId, UUID resultId, String selectionKey) {
         List<?> rows =
                 em.createNativeQuery(
                                 FIELDS
-                                        + "WHERE project_id=:projectId AND result_snapshot_id=:resultId")
+                                        + "WHERE rf.project_id=:projectId AND rf.result_snapshot_id=:resultId "
+                                        + "AND rf.selection_key=:selectionKey")
                         .setParameter("projectId", projectId)
                         .setParameter("resultId", resultId)
+                        .setParameter("selectionKey", selectionKey)
                         .getResultList();
         return rows.isEmpty() ? null : map((Object[]) rows.getFirst());
     }
@@ -154,7 +160,9 @@ public class ResearchFindingJpaRepository {
                 (String) row[10],
                 toInstant(row[11]),
                 row[12] == null ? null : toInstant(row[12]),
-                (String) row[13]);
+                (String) row[13],
+                (String) row[14],
+                (String) row[15]);
     }
 
     private static Instant toInstant(Object value) {
@@ -162,10 +170,13 @@ public class ResearchFindingJpaRepository {
     }
 
     private static final String FIELDS =
-            "SELECT id, project_id, build_id, creator_member_id, result_snapshot_id, "
-                    + "result_type, title, snapshot_json, snapshot_hash, current_validity, "
-                    + "request_hash, created_at, validity_checked_at, check_error "
-                    + "FROM research_findings ";
+            "SELECT rf.id, rf.project_id, rf.build_id, rf.creator_member_id, "
+                    + "rf.result_snapshot_id, rf.result_type, rf.title, rf.snapshot_json, "
+                    + "rf.snapshot_hash, rf.current_validity, rf.request_hash, rf.created_at, "
+                    + "rf.validity_checked_at, rf.check_error, u.display_name, u.normalized_email "
+                    + "FROM research_findings rf JOIN project_members pm "
+                    + "ON pm.project_id=rf.project_id AND pm.id=rf.creator_member_id "
+                    + "JOIN users u ON u.id=pm.user_id ";
 
     public record Finding(
             UUID id,
@@ -181,5 +192,7 @@ public class ResearchFindingJpaRepository {
             String requestHash,
             Instant createdAt,
             Instant validityCheckedAt,
-            String checkError) {}
+            String checkError,
+            String creatorDisplayName,
+            String creatorEmail) {}
 }

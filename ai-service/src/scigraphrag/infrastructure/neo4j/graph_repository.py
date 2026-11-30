@@ -572,8 +572,14 @@ class Neo4jGraphRepository(GraphRepository):
             UNWIND range(0, size($claimIds) - 1) AS position
             MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
                   claimId: $claimIds[position]})-[:SUPPORTED_BY]->(evidence:Evidence)
-            WITH position, claim, collect(DISTINCT evidence{.*}) AS evidence
-            RETURN claim{.*, evidence: evidence} AS context ORDER BY position
+            MATCH (subject:Entity {projectId: $projectId, buildId: $buildId,
+                  entityId: claim.subjectEntityId}),
+                  (object:Entity {projectId: $projectId, buildId: $buildId,
+                  entityId: claim.objectEntityId})
+            WITH position, claim, subject, object, collect(DISTINCT evidence{.*}) AS evidence
+            RETURN claim{.*, subjectName: subject.canonicalName,
+                         objectName: object.canonicalName, evidence: evidence} AS context
+            ORDER BY position
         """
         with self._driver.session(database=self._database) as session:
             contexts = (
@@ -706,6 +712,7 @@ class Neo4jGraphRepository(GraphRepository):
             str(context["claimId"]): context
             for context in self._claim_contexts(request.projectId, request.buildId, claim_ids)
         }
+        entity_labels = _context_entity_labels(contexts.values())
         paths: list[JsonObject] = []
         for index, (score, _, record) in enumerate(selected):
             ids = [str(value) for value in record["claimIds"]]
@@ -717,8 +724,12 @@ class Neo4jGraphRepository(GraphRepository):
                 hops.append(
                     {
                         "fromEntityId": entities[position],
+                        "fromEntity": entity_labels.get(entities[position], entities[position]),
                         "relationType": predicates[position],
                         "toEntityId": entities[position + 1],
+                        "toEntity": entity_labels.get(
+                            entities[position + 1], entities[position + 1]
+                        ),
                         "assertionId": claim_id,
                         "evidence": [
                             _evidence(item) for item in evidence if isinstance(item, dict)
@@ -843,6 +854,7 @@ class Neo4jGraphRepository(GraphRepository):
             str(context["claimId"]): context
             for context in self._claim_contexts(request.projectId, request.buildId, claim_ids)
         }
+        entity_labels = _context_entity_labels(contexts.values())
         paths: list[JsonObject] = []
         for index, (score, _, record) in enumerate(selected):
             ids = [str(value) for value in record["claimIds"]]
@@ -854,8 +866,12 @@ class Neo4jGraphRepository(GraphRepository):
                 hops.append(
                     {
                         "fromEntityId": entities[position],
+                        "fromEntity": entity_labels.get(entities[position], entities[position]),
                         "relationType": predicates[position],
                         "toEntityId": entities[position + 1],
+                        "toEntity": entity_labels.get(
+                            entities[position + 1], entities[position + 1]
+                        ),
                         "assertionId": claim_id,
                         "evidence": [
                             _evidence(item) for item in evidence if isinstance(item, dict)
@@ -1290,6 +1306,20 @@ def _retrieval_context(value: dict[str, Any]) -> JsonObject | None:
     if not evidence:
         return None
     return {**value, "evidence": evidence}
+
+
+def _context_entity_labels(contexts: Any) -> dict[str, str]:
+    labels: dict[str, str] = {}
+    for context in contexts:
+        for id_key, name_key in (
+            ("subjectEntityId", "subjectName"),
+            ("objectEntityId", "objectName"),
+        ):
+            entity_id = context.get(id_key)
+            name = context.get(name_key)
+            if entity_id and name:
+                labels[str(entity_id)] = str(name)
+    return labels
 
 
 def _graph_assertion(value: dict[str, Any]) -> JsonObject:

@@ -78,6 +78,9 @@ class QaRequest(ScopedRequest):
     question: Annotated[str, StringConstraints(min_length=3, max_length=5000)]
     retrievalPreference: Literal["AUTO"] = "AUTO"
     maxEvidenceItems: Annotated[int, Field(ge=1, le=100)] = 20
+    conversationEvidence: list[JsonObject] = Field(default_factory=list, max_length=100)
+    mode: Literal["GRAPH", "PROJECT"] = "GRAPH"
+    projectContext: JsonObject = Field(default_factory=dict)
 
 
 class HiddenPathRequest(ScopedRequest):

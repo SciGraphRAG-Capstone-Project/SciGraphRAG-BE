@@ -48,6 +48,19 @@ class GraphBuildQueryServiceTest {
     }
 
     @Test
+    void inactiveSuccessfulBuildIsExposedAsSuperseded() {
+        member(ProjectStatus.ACTIVE, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
+        Object[] historical = row();
+        historical[8] = false;
+        when(repository.find(project, build)).thenReturn(historical);
+
+        var result = service.get(actor, project, build);
+
+        assertThat(result.status()).isEqualTo("SUPERSEDED");
+        assertThat(result.active()).isFalse();
+    }
+
+    @Test
     void missingGraphPermissionDeniesBeforeQuery() {
         member(ProjectStatus.ACTIVE, List.of("PROJECT_VIEW"));
         assertThatThrownBy(() -> service.get(actor, project, build))

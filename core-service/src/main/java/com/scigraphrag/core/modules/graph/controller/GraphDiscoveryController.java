@@ -42,11 +42,12 @@ public class GraphDiscoveryController {
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
+            @RequestParam(required = false) UUID buildId,
             @Valid @RequestBody GraphQueryRequest request) {
         return ApiResponse.of(
                 200,
                 "Project graph queried",
-                publicData(discovery.query(actorId, projectId, correlationId, request)));
+                publicData(discovery.query(actorId, projectId, correlationId, buildId, request)));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/graph/entities/{entityId}/evidence")
@@ -54,12 +55,14 @@ public class GraphDiscoveryController {
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
+            @RequestParam(required = false) UUID buildId,
             @PathVariable UUID entityId) {
         return ApiResponse.of(
                 200,
                 "Entity evidence retrieved",
                 publicData(
-                        discovery.evidence(actorId, projectId, correlationId, "ENTITY", entityId)));
+                        discovery.evidence(
+                                actorId, projectId, correlationId, buildId, "ENTITY", entityId)));
     }
 
     @GetMapping("/api/v1/projects/{projectId}/graph/relations/{relationId}/evidence")
@@ -67,13 +70,19 @@ public class GraphDiscoveryController {
             @Parameter(hidden = true) @CurrentUserId UUID actorId,
             @RequestAttribute(CorrelationIdFilter.CORRELATION_ID_ATTRIBUTE) UUID correlationId,
             @PathVariable UUID projectId,
+            @RequestParam(required = false) UUID buildId,
             @PathVariable UUID relationId) {
         return ApiResponse.of(
                 200,
                 "Relation evidence retrieved",
                 publicData(
                         discovery.evidence(
-                                actorId, projectId, correlationId, "RELATION", relationId)));
+                                actorId,
+                                projectId,
+                                correlationId,
+                                buildId,
+                                "RELATION",
+                                relationId)));
     }
 
     @PostMapping("/api/v1/projects/{projectId}/graph/qa")

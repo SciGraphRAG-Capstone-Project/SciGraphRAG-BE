@@ -42,6 +42,9 @@ class GraphAccessServiceTest {
     void allowsReadOnArchivedProjectOnlyWithMembershipPermissionAndActiveBuild() {
         member(ProjectStatus.ARCHIVED, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
         when(builds.activeBuildId(projectId)).thenReturn(buildId);
+        when(builds.scope(projectId, buildId))
+                .thenReturn(
+                        new GraphBuildQueryJpaRepository.BuildScope(buildId, 1, "ACTIVE", true));
 
         var access = service.require(actorId, projectId, ProjectPermissionCode.GRAPH_VIEW, false);
 
@@ -65,6 +68,24 @@ class GraphAccessServiceTest {
                         error ->
                                 assertThat(error.errorCode())
                                         .isEqualTo(ErrorCode.PERMISSION_DENIED));
+    }
+
+    @Test
+    void resolvesHistoricalSuccessfulBuildAsReadOnly() {
+        UUID activeBuildId = UUID.randomUUID();
+        member(ProjectStatus.ACTIVE, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
+        when(builds.activeBuildId(projectId)).thenReturn(activeBuildId);
+        when(builds.scope(projectId, buildId))
+                .thenReturn(
+                        new GraphBuildQueryJpaRepository.BuildScope(buildId, 2, "ACTIVE", false));
+
+        var result =
+                service.requireReadBuild(
+                        actorId, projectId, ProjectPermissionCode.GRAPH_VIEW, buildId);
+
+        assertThat(result.active()).isFalse();
+        assertThat(result.buildNumber()).isEqualTo(2);
+        assertThat(result.access().buildId()).isEqualTo(buildId);
     }
 
     @Test

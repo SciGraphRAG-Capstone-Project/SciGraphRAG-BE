@@ -108,6 +108,12 @@ class OpenApiIT {
                         "/api/v1/projects/{projectId}/graph/hidden-paths/overview",
                         "/api/v1/projects/{projectId}/graph/assertions",
                         "/api/v1/projects/{projectId}/graph/curation-actions",
+                        "/api/v1/projects/{projectId}/graph/curation-requests",
+                        "/api/v1/projects/{projectId}/graph/curation-requests/{requestId}",
+                        "/api/v1/projects/{projectId}/graph/curation-requests/{requestId}/decision",
+                        "/api/v1/projects/{projectId}/graph-builds/{buildId}/activate",
+                        "/api/v1/projects/{projectId}/papers/{paperId}/processing-versions",
+                        "/api/v1/projects/{projectId}/papers/{paperId}/processing-versions/{versionId}",
                         "/api/v1/projects/{projectId}/findings",
                         "/api/v1/projects/{projectId}/findings/{findingId}");
         assertThat(swaggerUi.statusCode()).isEqualTo(200);

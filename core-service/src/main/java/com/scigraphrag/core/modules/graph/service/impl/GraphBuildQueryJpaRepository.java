@@ -12,7 +12,7 @@ public class GraphBuildQueryJpaRepository {
     private static final String FIELDS =
             "SELECT id, project_id, ai_job_id, build_number, graph_schema_version, "
                     + "pipeline_config_id, status, quality_summary, active, activated_at, "
-                    + "created_at, paper_manifest_json FROM graph_builds ";
+                    + "created_at, completed_at, paper_manifest_json FROM graph_builds ";
     private final EntityManager em;
 
     public long count(UUID projectId) {
@@ -64,4 +64,20 @@ public class GraphBuildQueryJpaRepository {
                         .getResultList();
         return rows.isEmpty() ? null : (UUID) rows.getFirst();
     }
+
+    public BuildScope scope(UUID projectId, UUID buildId) {
+        List<?> rows =
+                em.createNativeQuery(
+                                "SELECT id, build_number, status, active FROM graph_builds "
+                                        + "WHERE project_id = :projectId AND id = :buildId")
+                        .setParameter("projectId", projectId)
+                        .setParameter("buildId", buildId)
+                        .getResultList();
+        if (rows.isEmpty()) return null;
+        Object[] row = (Object[]) rows.getFirst();
+        return new BuildScope(
+                (UUID) row[0], ((Number) row[1]).intValue(), (String) row[2], (Boolean) row[3]);
+    }
+
+    public record BuildScope(UUID id, int buildNumber, String status, boolean active) {}
 }

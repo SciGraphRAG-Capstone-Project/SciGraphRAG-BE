@@ -29,6 +29,29 @@ public class PaperProcessingCommandService {
             String sourceSha256,
             long sourceSize,
             UUID correlationId) {
+        return schedule(
+                projectId,
+                paperId,
+                sourceId,
+                sourceKey,
+                sourceSha256,
+                sourceSize,
+                correlationId,
+                null,
+                null);
+    }
+
+    @Transactional
+    public UUID schedule(
+            UUID projectId,
+            UUID paperId,
+            UUID sourceId,
+            String sourceKey,
+            String sourceSha256,
+            long sourceSize,
+            UUID correlationId,
+            UUID previousProcessingRunId,
+            String requestIdempotencyKey) {
         UUID runId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         UUID messageId = UUID.randomUUID();
@@ -56,7 +79,7 @@ public class PaperProcessingCommandService {
             data.put("sourceObject", source);
             data.put("parseLimits", limits);
             data.put("chunking", chunking);
-            data.put("previousProcessingRunId", null);
+            data.put("previousProcessingRunId", previousProcessingRunId);
             Map<String, Object> envelope = new LinkedHashMap<>();
             envelope.put("messageId", messageId);
             envelope.put("messageType", "PROCESS_PAPER");
@@ -69,11 +92,24 @@ public class PaperProcessingCommandService {
             envelope.put("idempotencyKey", "process:" + runId);
             envelope.put("data", data);
             String payload = mapper.writeValueAsString(envelope);
+            var occurrence =
+                    em.createNativeQuery(
+                                    "SELECT id FROM project_papers WHERE project_id=:projectId "
+                                            + "AND paper_id=:paperId AND source_id=:sourceId AND linked=true FOR UPDATE")
+                            .setParameter("projectId", projectId)
+                            .setParameter("paperId", paperId)
+                            .setParameter("sourceId", sourceId)
+                            .getResultList();
+            if (occurrence.size() != 1) {
+                throw new IllegalStateException("Paper source is not linked for processing");
+            }
             em.createNativeQuery(
                             "INSERT INTO paper_processing_runs (id, project_id, paper_id, source_id, "
-                                    + "job_id, configuration_id, input_sha256, status, created_at) "
-                                    + "VALUES (:id, :projectId, :paperId, :sourceId, :jobId, :config, "
-                                    + ":hash, 'QUEUED', :now)")
+                                    + "job_id, configuration_id, input_sha256, status, created_at, "
+                                    + "version_number, previous_processing_run_id, request_idempotency_key) "
+                                    + "SELECT :id,:projectId,:paperId,:sourceId,:jobId,:config,:hash,'QUEUED',:now,"
+                                    + "coalesce(max(version_number),0)+1,:previousRunId,:requestKey "
+                                    + "FROM paper_processing_runs WHERE project_id=:projectId AND paper_id=:paperId")
                     .setParameter("id", runId)
                     .setParameter("projectId", projectId)
                     .setParameter("paperId", paperId)
@@ -81,6 +117,8 @@ public class PaperProcessingCommandService {
                     .setParameter("jobId", jobId)
                     .setParameter("config", properties.configurationId())
                     .setParameter("hash", sourceSha256)
+                    .setParameter("previousRunId", previousProcessingRunId)
+                    .setParameter("requestKey", requestIdempotencyKey)
                     .setParameter("now", now)
                     .executeUpdate();
             em.createNativeQuery(

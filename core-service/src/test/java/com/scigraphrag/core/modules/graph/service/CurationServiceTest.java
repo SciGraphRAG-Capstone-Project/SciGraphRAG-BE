@@ -15,7 +15,9 @@ import com.scigraphrag.core.integration.ai.client.AiGraphClient;
 import com.scigraphrag.core.integration.ai.dto.AiGraphDtos.Envelope;
 import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.graph.dto.request.CurationActionRequest;
+import com.scigraphrag.core.modules.graph.dto.request.CurationDecisionRequest;
 import com.scigraphrag.core.modules.graph.service.impl.CurationActionJpaRepository;
+import com.scigraphrag.core.modules.project.enums.ProjectRole;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -99,6 +101,120 @@ class CurationServiceTest {
 
         assertThat(result).isEqualTo(new CurationService.Result(actionId, "APPLIED"));
         verify(repository).finish(actionId, "APPLIED", Instant.parse("2026-11-27T00:00:00Z"));
+    }
+
+    @Test
+    void curatorSubmissionIsQueuedWithoutCallingGraphProvider() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.CURATOR));
+        UUID actionId = UUID.randomUUID();
+        when(repository.reserveRequest(
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        anyString(),
+                        any(),
+                        any(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        any(),
+                        any()))
+                .thenAnswer(
+                        call ->
+                                new CurationActionJpaRepository.Action(
+                                        actionId, call.getArgument(10), "RECORDED"));
+
+        var result =
+                service.apply(
+                        userId,
+                        projectId,
+                        correlationId,
+                        "curator-request-001",
+                        new CurationActionRequest(
+                                CurationActionRequest.ActionType.DELETE_EXISTING_ENTITY,
+                                UUID.randomUUID(),
+                                null,
+                                "Duplicate entity"));
+
+        assertThat(result).isEqualTo(new CurationService.Result(actionId, "PENDING_APPROVAL"));
+        verify(client, never()).curate(any());
+    }
+
+    @Test
+    void ownerRejectionDoesNotCallGraphProvider() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        UUID requestId = UUID.randomUUID();
+        var pendingRequest =
+                requestRecord(requestId, buildId, "PENDING", "RECORDED", null, null, null);
+        var request =
+                requestRecord(
+                        requestId,
+                        buildId,
+                        "REJECTED",
+                        "RECORDED",
+                        memberId,
+                        Instant.parse("2026-11-27T00:00:00Z"),
+                        "Keep the entity");
+        when(repository.find(projectId, requestId)).thenReturn(pendingRequest);
+        when(repository.decide(
+                        any(), any(), any(), anyString(), any(), anyString(), anyString(), any()))
+                .thenReturn(
+                        new CurationActionJpaRepository.DecisionReservation(request, true, false));
+
+        var result =
+                service.decide(
+                        userId,
+                        projectId,
+                        requestId,
+                        correlationId,
+                        "owner-decision-001",
+                        new CurationDecisionRequest(
+                                CurationDecisionRequest.Decision.REJECT, "Keep the entity"));
+
+        assertThat(result).isEqualTo(new CurationService.Result(requestId, "REJECTED"));
+        verify(client, never()).curate(any());
+    }
+
+    @Test
+    void ownerCannotApplyARequestFromAnOlderGraphBuild() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        UUID requestId = UUID.randomUUID();
+        when(repository.find(projectId, requestId))
+                .thenReturn(
+                        requestRecord(
+                                requestId,
+                                UUID.randomUUID(),
+                                "PENDING",
+                                "RECORDED",
+                                null,
+                                null,
+                                null));
+
+        assertThatThrownBy(
+                        () ->
+                                service.decide(
+                                        userId,
+                                        projectId,
+                                        requestId,
+                                        correlationId,
+                                        "owner-decision-old-build",
+                                        new CurationDecisionRequest(
+                                                CurationDecisionRequest.Decision.APPROVE, null)))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        error ->
+                                assertThat(error.errorCode())
+                                        .isEqualTo(ErrorCode.INVALID_STATE_TRANSITION));
+        verify(repository, never())
+                .decide(any(), any(), any(), anyString(), any(), anyString(), anyString(), any());
+        verify(client, never()).curate(any());
     }
 
     @Test
@@ -270,5 +386,34 @@ class CurationServiceTest {
                                         .isEqualTo(ErrorCode.AI_SERVICE_UNAVAILABLE));
         verify(repository)
                 .finish(actionId, "FAILED_APPLICATION", Instant.parse("2026-11-27T00:00:00Z"));
+    }
+
+    private CurationActionJpaRepository.RequestRecord requestRecord(
+            UUID requestId,
+            UUID requestBuildId,
+            String approvalStatus,
+            String applicationStatus,
+            UUID reviewerMemberId,
+            Instant reviewedAt,
+            String reviewReason) {
+        return new CurationActionJpaRepository.RequestRecord(
+                requestId,
+                projectId,
+                requestBuildId,
+                UUID.randomUUID(),
+                "Project Curator",
+                "curator@example.test",
+                "DELETE_EXISTING_ENTITY",
+                UUID.randomUUID(),
+                null,
+                "Duplicate entity",
+                "{}",
+                approvalStatus,
+                applicationStatus,
+                Instant.parse("2026-11-27T00:00:00Z"),
+                reviewerMemberId,
+                reviewerMemberId == null ? null : "Project Owner",
+                reviewedAt,
+                reviewReason);
     }
 }

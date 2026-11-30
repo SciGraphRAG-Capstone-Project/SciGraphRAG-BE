@@ -42,7 +42,10 @@ public final class AiGraphDtos {
             UUID buildId,
             String question,
             String retrievalPreference,
-            Integer maxEvidenceItems) {}
+            Integer maxEvidenceItems,
+            java.util.List<java.util.Map<String, Object>> conversationEvidence,
+            String mode,
+            java.util.Map<String, Object> projectContext) {}
 
     public record HiddenPathRequest(
             UUID correlationId,

@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.graph.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.config.graph.GraphResearchProperties;
@@ -13,11 +14,13 @@ import com.scigraphrag.core.modules.graph.dto.request.GraphQaRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathOverviewRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathRequest;
 import com.scigraphrag.core.modules.graph.service.impl.ResearchResultJpaRepository;
+import com.scigraphrag.core.modules.paper.service.PaperLibraryService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -32,6 +35,7 @@ public class ResearchResultService {
     private final ResearchResultJpaRepository repository;
     private final AiGraphClient client;
     private final GraphResearchProperties properties;
+    private final PaperLibraryService papers;
     private final ObjectMapper mapper;
     private final Clock clock;
 
@@ -41,12 +45,47 @@ public class ResearchResultService {
             UUID correlationId,
             String idempotencyKey,
             GraphQaRequest request) {
+        return ask(actorId, projectId, correlationId, idempotencyKey, request, List.of());
+    }
+
+    public JsonNode ask(
+            UUID actorId,
+            UUID projectId,
+            UUID correlationId,
+            String idempotencyKey,
+            GraphQaRequest request,
+            List<Map<String, Object>> conversationEvidence) {
+        return ask(
+                actorId,
+                projectId,
+                correlationId,
+                idempotencyKey,
+                request,
+                conversationEvidence,
+                "GRAPH",
+                Map.of(),
+                request.question());
+    }
+
+    public JsonNode ask(
+            UUID actorId,
+            UUID projectId,
+            UUID correlationId,
+            String idempotencyKey,
+            GraphQaRequest request,
+            List<Map<String, Object>> conversationEvidence,
+            String mode,
+            Map<String, Object> projectContext,
+            String recordedQuestion) {
         var scope = access.require(actorId, projectId, ProjectPermissionCode.GRAPH_QA, false);
         Map<String, Object> hashInput = new TreeMap<>();
         hashInput.put("buildId", scope.buildId());
         hashInput.put("question", request.question());
         hashInput.put("retrievalPreference", preference(request));
         hashInput.put("maxEvidenceItems", evidenceLimit(request));
+        hashInput.put("conversationEvidence", conversationEvidence);
+        hashInput.put("mode", mode);
+        hashInput.put("projectContext", projectContext);
         return execute(
                 scope,
                 correlationId,
@@ -65,7 +104,14 @@ public class ResearchResultService {
                                         scope.buildId(),
                                         request.question(),
                                         preference(request),
-                                        evidenceLimit(request))),
+                                        evidenceLimit(request),
+                                        conversationEvidence,
+                                        mode,
+                                        projectContext)),
+                Map.of(
+                        "question", recordedQuestion,
+                        "mode", mode,
+                        "generatedAt", clock.instant().toString()),
                 "citations");
     }
 
@@ -116,6 +162,7 @@ public class ResearchResultService {
                                         request.maxHops(),
                                         request.cursor(),
                                         properties.hiddenMaxPaths())),
+                Map.of(),
                 "paths");
     }
 
@@ -161,6 +208,7 @@ public class ResearchResultService {
                                         request.maxHops(),
                                         request.cursor(),
                                         properties.hiddenOverviewMaxPaths())),
+                Map.of(),
                 "paths");
     }
 
@@ -171,6 +219,7 @@ public class ResearchResultService {
             String type,
             Map<String, Object> hashInput,
             ProviderCall provider,
+            Map<String, Object> resultMetadata,
             String requiredCollection) {
         String requestHash = hash(hashInput);
         UUID candidateId = UUID.randomUUID();
@@ -202,6 +251,11 @@ public class ResearchResultService {
         try {
             Envelope response = provider.call(snapshot.id());
             JsonNode data = GraphDiscoveryService.requireData(response);
+            if (data instanceof ObjectNode object) {
+                resultMetadata.forEach(
+                        (name, value) -> object.set(name, mapper.valueToTree(value)));
+                enrichPaperTitles(scope, object);
+            }
             if (!snapshot.id().toString().equals(data.path("resultId").asText())
                     || !scope.buildId().toString().equals(data.path("buildId").asText())
                     || !data.path(requiredCollection).isArray()
@@ -226,6 +280,37 @@ public class ResearchResultService {
             repository.fail(snapshot.id(), "AI_PROVIDER_FAILURE", clock.instant());
             if (failure instanceof ApiException api) throw api;
             throw AiGraphCallSupport.map(failure);
+        }
+    }
+
+    private void enrichPaperTitles(GraphAccessService.Access scope, JsonNode root) {
+        Map<UUID, String> titles = new java.util.HashMap<>();
+        collectPaperTitles(scope, root, titles);
+    }
+
+    private void collectPaperTitles(
+            GraphAccessService.Access scope, JsonNode node, Map<UUID, String> titles) {
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            JsonNode paperId = object.get("paperId");
+            if (paperId != null && paperId.isTextual() && !object.hasNonNull("paperTitle")) {
+                try {
+                    UUID id = UUID.fromString(paperId.asText());
+                    String title =
+                            titles.computeIfAbsent(
+                                    id,
+                                    key ->
+                                            papers.get(scope.userId(), scope.projectId(), key)
+                                                    .title());
+                    object.put("paperTitle", title);
+                } catch (IllegalArgumentException ignored) {
+                    // Provider validation owns malformed optional references.
+                }
+            }
+            object.fields()
+                    .forEachRemaining(entry -> collectPaperTitles(scope, entry.getValue(), titles));
+        } else if (node.isArray()) {
+            node.forEach(value -> collectPaperTitles(scope, value, titles));
         }
     }
 

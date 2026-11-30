@@ -1,6 +1,7 @@
 package com.scigraphrag.core.modules.graph.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.integration.ai.client.AiGraphClient;
@@ -22,7 +23,25 @@ public class GraphDiscoveryService {
 
     public JsonNode query(
             UUID actorId, UUID projectId, UUID correlationId, GraphQueryRequest request) {
-        var scope = access.require(actorId, projectId, ProjectPermissionCode.GRAPH_VIEW, false);
+        return query(actorId, projectId, correlationId, null, request);
+    }
+
+    public JsonNode query(
+            UUID actorId,
+            UUID projectId,
+            UUID correlationId,
+            UUID requestedBuildId,
+            GraphQueryRequest request) {
+        var readAccess =
+                access.requireReadBuild(
+                        actorId, projectId, ProjectPermissionCode.GRAPH_VIEW, requestedBuildId);
+        var scope = readAccess.access();
+        if (!readAccess.active() && !isHistoricalOverview(request)) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    ErrorCode.BUILD_VERSION_CONFLICT,
+                    "Historical graph builds are read-only and do not support search or traversal");
+        }
         if (hasDuplicates(request.entityIds())
                 || hasDuplicates(request.entityTypes())
                 || hasDuplicates(request.relationTypes())) {
@@ -48,7 +67,13 @@ public class GraphDiscoveryService {
                                     nullToEmpty(request.relationTypes()),
                                     request.maxDepth() == null ? 2 : request.maxDepth(),
                                     request.maxNodes() == null ? 100 : request.maxNodes()));
-            return validate(response, scope.buildId(), null, "nodes", "edges", "truncated");
+            JsonNode validated =
+                    validate(response, scope.buildId(), null, "nodes", "edges", "truncated");
+            if (validated instanceof ObjectNode object) {
+                object.put("readOnly", !readAccess.active());
+                object.put("buildNumber", readAccess.buildNumber());
+            }
+            return validated;
         } catch (RuntimeException failure) {
             throw AiGraphCallSupport.map(failure);
         }
@@ -56,9 +81,23 @@ public class GraphDiscoveryService {
 
     public JsonNode evidence(
             UUID actorId, UUID projectId, UUID correlationId, String targetType, UUID targetId) {
+        return evidence(actorId, projectId, correlationId, null, targetType, targetId);
+    }
+
+    public JsonNode evidence(
+            UUID actorId,
+            UUID projectId,
+            UUID correlationId,
+            UUID requestedBuildId,
+            String targetType,
+            UUID targetId) {
         var scope =
-                access.require(
-                        actorId, projectId, ProjectPermissionCode.GRAPH_EVIDENCE_VIEW, false);
+                access.requireReadBuild(
+                                actorId,
+                                projectId,
+                                ProjectPermissionCode.GRAPH_EVIDENCE_VIEW,
+                                requestedBuildId)
+                        .access();
         try {
             Envelope response =
                     client.evidence(
@@ -158,5 +197,14 @@ public class GraphDiscoveryService {
 
     private static <T> boolean hasDuplicates(List<T> values) {
         return values != null && new HashSet<>(values).size() != values.size();
+    }
+
+    private static boolean isHistoricalOverview(GraphQueryRequest request) {
+        return request.queryType() == GraphQueryRequest.QueryType.SEARCH
+                && (request.text() == null || request.text().isBlank())
+                && nullToEmpty(request.entityIds()).isEmpty()
+                && nullToEmpty(request.entityTypes()).isEmpty()
+                && nullToEmpty(request.relationTypes()).isEmpty()
+                && (request.maxDepth() == null || request.maxDepth() == 1);
     }
 }

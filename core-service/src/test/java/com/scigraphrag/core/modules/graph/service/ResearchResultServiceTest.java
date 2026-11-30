@@ -20,6 +20,7 @@ import com.scigraphrag.core.modules.graph.dto.request.GraphQaRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathOverviewRequest;
 import com.scigraphrag.core.modules.graph.dto.request.HiddenPathRequest;
 import com.scigraphrag.core.modules.graph.service.impl.ResearchResultJpaRepository;
+import com.scigraphrag.core.modules.paper.service.PaperLibraryService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,6 +37,7 @@ class ResearchResultServiceTest {
     @Mock private GraphAccessService access;
     @Mock private ResearchResultJpaRepository repository;
     @Mock private AiGraphClient client;
+    @Mock private PaperLibraryService papers;
     private final ObjectMapper mapper = new ObjectMapper();
     private ResearchResultService service;
 
@@ -54,6 +56,7 @@ class ResearchResultServiceTest {
                         repository,
                         client,
                         new GraphResearchProperties(Duration.ofHours(24), 4, 20, 100),
+                        papers,
                         mapper,
                         Clock.fixed(now, ZoneOffset.UTC));
     }

@@ -3,6 +3,8 @@ package com.scigraphrag.core.modules.graph.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.integration.ai.client.AiGraphClient;
@@ -51,10 +53,15 @@ public class ResearchFindingService {
                     ErrorCode.RESOURCE_NOT_FOUND,
                     "Research result is unavailable for the active build");
         }
+        String selectionKey = selectionKey(request);
+        JsonNode selectedSnapshot = selectedSnapshot(parse(result.payload()), request);
+        String snapshotJson = serialize(selectedSnapshot);
+        String snapshotHash = hash(selectedSnapshot);
         Map<String, Object> requestIdentity = new TreeMap<>();
         requestIdentity.put("resultId", result.id());
         requestIdentity.put("resultType", request.resultType());
         requestIdentity.put("title", request.title());
+        requestIdentity.put("pathRank", request.pathRank());
         String requestHash = hash(requestIdentity);
         var stored =
                 findings.save(
@@ -65,8 +72,9 @@ public class ResearchFindingService {
                         result.id(),
                         result.type(),
                         request.title(),
-                        result.payload(),
-                        result.payloadHash(),
+                        snapshotJson,
+                        snapshotHash,
+                        selectionKey,
                         idempotencyKey,
                         requestHash,
                         correlationId,
@@ -78,6 +86,46 @@ public class ResearchFindingService {
                     "Finding idempotency key or result was already used differently");
         }
         return map(stored);
+    }
+
+    private static String selectionKey(SaveResearchFindingRequest request) {
+        if (request.resultType() == SaveResearchFindingRequest.ResultType.SCIENTIFIC_QA) {
+            if (request.pathRank() != null) throw invalidSelection();
+            return "FULL_RESULT";
+        }
+        if (request.pathRank() == null) throw invalidSelection();
+        return "PATH_RANK:" + request.pathRank();
+    }
+
+    private JsonNode selectedSnapshot(JsonNode payload, SaveResearchFindingRequest request) {
+        if (request.resultType() != SaveResearchFindingRequest.ResultType.HIDDEN_PATH)
+            return payload;
+        JsonNode selected = null;
+        for (JsonNode path : payload.path("paths")) {
+            if (path.path("rank").asInt(-1) == request.pathRank()) {
+                selected = path;
+                break;
+            }
+        }
+        if (selected == null) {
+            throw new ApiException(
+                    HttpStatus.NOT_FOUND,
+                    ErrorCode.RESOURCE_NOT_FOUND,
+                    "The selected hidden connection path is unavailable in this result");
+        }
+        ObjectNode snapshot = payload.deepCopy();
+        ArrayNode paths = mapper.createArrayNode();
+        paths.add(selected.deepCopy());
+        snapshot.set("paths", paths);
+        snapshot.put("selectedPathRank", request.pathRank());
+        return snapshot;
+    }
+
+    private static ApiException invalidSelection() {
+        return new ApiException(
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                ErrorCode.VALIDATION_ERROR,
+                "pathRank is required only when saving a hidden connection path");
     }
 
     public Page list(UUID actorId, UUID projectId, int page, int size) {
@@ -99,6 +147,10 @@ public class ResearchFindingService {
                     "Research Finding was not found");
         }
         JsonNode snapshot = parse(stored.snapshot());
+        if ("SCIENTIFIC_QA".equals(stored.resultType())
+                && "PROJECT".equals(snapshot.path("mode").asText())) {
+            return map(stored);
+        }
         String validity;
         Instant checkedAt;
         String error = null;
@@ -140,7 +192,9 @@ public class ResearchFindingService {
                 publicSnapshot(value.snapshot()),
                 value.currentValidity(),
                 value.validityCheckedAt(),
-                value.createdAt());
+                value.createdAt(),
+                value.creatorDisplayName(),
+                value.creatorEmail());
     }
 
     private Object publicSnapshot(String json) {
@@ -152,6 +206,14 @@ public class ResearchFindingService {
             return mapper.readTree(json);
         } catch (JsonProcessingException failure) {
             throw new IllegalStateException("Stored finding snapshot is invalid", failure);
+        }
+    }
+
+    private String serialize(JsonNode value) {
+        try {
+            return mapper.writeValueAsString(value);
+        } catch (JsonProcessingException failure) {
+            throw new IllegalStateException("Finding snapshot could not be serialized", failure);
         }
     }
 
@@ -200,7 +262,9 @@ public class ResearchFindingService {
             Object snapshot,
             String currentValidity,
             Instant validityCheckedAt,
-            Instant createdAt) {}
+            Instant createdAt,
+            String savedByName,
+            String savedByEmail) {}
 
     public record PageMetadata(
             int page, int size, long totalElements, int totalPages, boolean first, boolean last) {}

@@ -42,8 +42,12 @@ class GraphDiscoveryServiceTest {
 
     @Test
     void queryFixesAuthorizedActiveBuildAndReturnsCompatibleData() throws Exception {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, false))
-                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        when(access.requireReadBuild(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, null))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                true,
+                                1));
         when(client.query(any()))
                 .thenReturn(
                         new Envelope(
@@ -74,8 +78,12 @@ class GraphDiscoveryServiceTest {
 
     @Test
     void rejectsProviderDataForAnotherBuild() throws Exception {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, false))
-                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        when(access.requireReadBuild(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, null))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                true,
+                                1));
         when(client.query(any()))
                 .thenReturn(
                         new Envelope(
@@ -109,8 +117,12 @@ class GraphDiscoveryServiceTest {
 
     @Test
     void rejectsDuplicateFiltersBeforeProviderCall() {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, false))
-                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        when(access.requireReadBuild(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, null))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                true,
+                                1));
 
         assertThatThrownBy(
                         () ->
@@ -135,10 +147,84 @@ class GraphDiscoveryServiceTest {
     }
 
     @Test
+    void historicalBuildAllowsOnlyReadOnlyOverview() throws Exception {
+        when(access.requireReadBuild(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, buildId))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                false,
+                                3));
+        when(client.query(any()))
+                .thenReturn(
+                        new Envelope(
+                                200,
+                                "ok",
+                                mapper.readTree(
+                                        "{\"buildId\":\""
+                                                + buildId
+                                                + "\",\"nodes\":[],\"edges\":[],\"truncated\":false}")));
+
+        var result =
+                service.query(
+                        userId,
+                        projectId,
+                        correlationId,
+                        buildId,
+                        new GraphQueryRequest(
+                                GraphQueryRequest.QueryType.SEARCH,
+                                null,
+                                List.of(),
+                                List.of(),
+                                List.of(),
+                                1,
+                                500));
+
+        assertThat(result.path("readOnly").asBoolean()).isTrue();
+        assertThat(result.path("buildNumber").asInt()).isEqualTo(3);
+    }
+
+    @Test
+    void historicalBuildRejectsSearchBeforeProviderCall() {
+        when(access.requireReadBuild(userId, projectId, ProjectPermissionCode.GRAPH_VIEW, buildId))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                false,
+                                3));
+
+        assertThatThrownBy(
+                        () ->
+                                service.query(
+                                        userId,
+                                        projectId,
+                                        correlationId,
+                                        buildId,
+                                        new GraphQueryRequest(
+                                                GraphQueryRequest.QueryType.SEARCH,
+                                                "aspirin",
+                                                List.of(),
+                                                List.of(),
+                                                List.of(),
+                                                1,
+                                                100)))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        error ->
+                                assertThat(error.errorCode())
+                                        .isEqualTo(ErrorCode.BUILD_VERSION_CONFLICT));
+        verify(client, never()).query(any());
+    }
+
+    @Test
     void evidenceRejectsProviderTargetTypeMismatch() throws Exception {
         UUID targetId = UUID.randomUUID();
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_EVIDENCE_VIEW, false))
-                .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
+        when(access.requireReadBuild(
+                        userId, projectId, ProjectPermissionCode.GRAPH_EVIDENCE_VIEW, null))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                true,
+                                1));
         when(client.evidence(any()))
                 .thenReturn(
                         new Envelope(

@@ -21,7 +21,7 @@ class GraphDiscoveryControllerTest {
     void exposesJacksonTwoProviderDataAsThePublicJsonContract() throws Exception {
         GraphDiscoveryService discovery = mock(GraphDiscoveryService.class);
         ObjectMapper internalMapper = new ObjectMapper();
-        when(discovery.query(any(), any(), any(), any()))
+        when(discovery.query(any(), any(), any(), any(), any()))
                 .thenReturn(
                         internalMapper.readTree(
                                 """
@@ -41,6 +41,7 @@ class GraphDiscoveryControllerTest {
                         UUID.randomUUID(),
                         UUID.randomUUID(),
                         UUID.randomUUID(),
+                        null,
                         new GraphQueryRequest(
                                 QueryType.SEARCH,
                                 "GraphRAG",
