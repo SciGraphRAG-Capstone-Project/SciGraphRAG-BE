@@ -76,6 +76,16 @@ public class InvitationController {
                 mapper.toResponse(service.accept(actorUserId, invitationToken)));
     }
 
+    @GetMapping("/api/v1/project-invitations/{invitationToken}")
+    public ApiResponse<ProjectInvitationPreviewResponse> preview(
+            @Parameter(hidden = true) @CurrentUserId UUID actorUserId,
+            @PathVariable @Size(min = 32, max = 512) String invitationToken) {
+        return ApiResponse.of(
+                200,
+                "Project invitation retrieved",
+                mapper.toResponse(service.preview(actorUserId, invitationToken)));
+    }
+
     @PostMapping("/api/v1/project-invitations/{invitationToken}/decline")
     public ApiResponse<Void> decline(
             @Parameter(hidden = true) @CurrentUserId UUID actorUserId,

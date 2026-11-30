@@ -123,11 +123,22 @@ class ProjectMapperTest {
         assertThat(response.items().getFirst().requestedPermissionOverrides())
                 .extracting(value -> value.effect())
                 .containsExactly(PermissionEffect.ALLOW);
+        var preview =
+                mapper.toResponse(
+                        new InvitationService.InvitationPreview(
+                                invitation.projectId(),
+                                "Project",
+                                invitation.role(),
+                                invitation.status(),
+                                invitation.expiresAt()));
+        assertThat(preview.projectName()).isEqualTo("Project");
+        assertThat(preview).hasNoNullFieldsOrProperties();
 
         assertThat(mapper.toDraft((CreateInvitationRequest) null)).isNull();
         assertThat(mapper.toDraft((PermissionOverrideInput) null)).isNull();
         assertThat(mapper.toResponse((InvitationService.OverrideDraft) null)).isNull();
         assertThat(mapper.toResponse((InvitationService.InvitationView) null)).isNull();
+        assertThat(mapper.toResponse((InvitationService.InvitationPreview) null)).isNull();
         assertThat(mapper.toResponse((InvitationService.InvitationPage) null)).isNull();
     }
 

@@ -82,6 +82,43 @@ public class InvitationServiceImpl implements InvitationService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public InvitationPreview preview(UUID actorUserId, String rawToken) {
+        validateRawToken(rawToken);
+        ProjectInvitationEntity invitation =
+                invitations
+                        .findByTokenHash(sha256Hex(rawToken))
+                        .orElseThrow(() -> invalidInvitation("Invitation is not available"));
+        IdentityDirectoryService.UserAccount invitee =
+                identities
+                        .findById(actorUserId)
+                        .filter(value -> value.status() == UserStatus.ACTIVE)
+                        .filter(value -> identities.isActive(value.id()))
+                        .orElseThrow(() -> invalidInvitation("Invitation is not available"));
+        if (!MessageDigest.isEqual(
+                        invitee.normalizedEmail().getBytes(StandardCharsets.UTF_8),
+                        invitation.getInviteeEmailSnapshot().getBytes(StandardCharsets.UTF_8))
+                || (invitation.getInviteeUserId() != null
+                        && !invitation.getInviteeUserId().equals(actorUserId))) {
+            throw invitationEmailMismatch();
+        }
+        var project =
+                projects.findById(invitation.getProjectId())
+                        .orElseThrow(() -> invalidInvitation("Invitation is not available"));
+        InvitationStatus effectiveStatus = invitation.getStatus();
+        if (effectiveStatus == InvitationStatus.PENDING
+                && !invitation.getExpiresAt().isAfter(clock.instant())) {
+            effectiveStatus = InvitationStatus.EXPIRED;
+        }
+        return new InvitationPreview(
+                project.getId(),
+                project.getName(),
+                invitation.getRole(),
+                effectiveStatus,
+                invitation.getExpiresAt());
+    }
+
+    @Override
     @Transactional
     public IssuedInvitation create(
             UUID actorUserId, UUID projectId, String idempotencyKey, InvitationDraft draft) {
@@ -281,17 +318,21 @@ public class InvitationServiceImpl implements InvitationService {
     }
 
     private ProjectInvitationEntity requireByToken(String rawToken) {
+        validateRawToken(rawToken);
+        ProjectInvitationEntity invitation =
+                invitations
+                        .findByTokenHashForUpdate(sha256Hex(rawToken))
+                        .orElseThrow(() -> invalidInvitation("Invitation is not claimable"));
+        return invitation;
+    }
+
+    private void validateRawToken(String rawToken) {
         if (rawToken == null || rawToken.length() < 32 || rawToken.length() > 512) {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST,
                     ErrorCode.VALIDATION_ERROR,
                     "Invitation token is malformed");
         }
-        ProjectInvitationEntity invitation =
-                invitations
-                        .findByTokenHashForUpdate(sha256Hex(rawToken))
-                        .orElseThrow(() -> invalidInvitation("Invitation is not claimable"));
-        return invitation;
     }
 
     private ProjectMemberEntity requireOwner(UUID actorUserId, UUID projectId) {
