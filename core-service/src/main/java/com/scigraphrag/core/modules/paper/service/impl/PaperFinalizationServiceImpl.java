@@ -22,12 +22,19 @@ import java.nio.file.Path;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDDocumentInformation;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.pdfbox.text.TextPosition;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -41,11 +48,24 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
 
     @Override
     public UUID finalizePaper(PaperInput input, InputStream content) throws IOException {
-        return finalizePaper(input, content, PaperIngestionCheckpoint.NONE);
+        return finalizePaperWithOutcome(input, content, PaperIngestionCheckpoint.NONE).paperId();
     }
 
     @Override
     public UUID finalizePaper(
+            PaperInput input, InputStream content, PaperIngestionCheckpoint checkpoint)
+            throws IOException {
+        return finalizePaperWithOutcome(input, content, checkpoint).paperId();
+    }
+
+    @Override
+    public FinalizationResult finalizePaperWithOutcome(PaperInput input, InputStream content)
+            throws IOException {
+        return finalizePaperWithOutcome(input, content, PaperIngestionCheckpoint.NONE);
+    }
+
+    @Override
+    public FinalizationResult finalizePaperWithOutcome(
             PaperInput input, InputStream content, PaperIngestionCheckpoint checkpoint)
             throws IOException {
         PaperIngestionMethod method = requireInput(input);
@@ -81,9 +101,18 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
             }
             verifyStored(staging, hash);
             checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_VALIDATION);
-            String title = validateMachineReadable(temporary, method);
+            UploadMetadata metadata = validateMachineReadable(temporary, method);
             PaperInput finalizedInput =
-                    method == PaperIngestionMethod.UPLOAD_PDF ? input.withTitle(title) : input;
+                    method == PaperIngestionMethod.UPLOAD_PDF
+                            ? input.withUploadMetadata(
+                                    metadata.title() == null ? input.title() : metadata.title(),
+                                    metadata.doi(),
+                                    metadata.arxivId(),
+                                    metadata.publicationYear(),
+                                    metadata.authors(),
+                                    metadata.venue(),
+                                    metadata.abstractText())
+                            : input;
             String requestHash = requestHash(finalizedInput, hash);
             checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
             finalWritten = true;
@@ -91,7 +120,7 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
                 storage.write(finalKey, stream, size, "application/pdf");
             }
             verifyStored(finalKey, hash);
-            UUID result =
+            var result =
                     commit.commit(
                             new PaperCommitService.PreparedPaper(
                                     finalizedInput,
@@ -104,10 +133,11 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
                                     requestHash,
                                     size),
                             checkpoint);
-            if (!paperId.equals(result) && !commit.referencesObject(input.projectId(), finalKey)) {
+            if (!paperId.equals(result.paperId())
+                    && !commit.referencesObject(input.projectId(), finalKey)) {
                 storage.delete(finalKey);
             }
-            return result;
+            return new FinalizationResult(result.paperId(), result.outcome());
         } catch (Exception failure) {
             if (finalWritten) storage.delete(finalKey);
             if (failure instanceof IOException io) throw io;
@@ -146,22 +176,194 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
         }
     }
 
-    private static String validateMachineReadable(Path file, PaperIngestionMethod method) {
+    private static UploadMetadata validateMachineReadable(Path file, PaperIngestionMethod method) {
         try (var document = Loader.loadPDF(file.toFile())) {
-            if (document.isEncrypted() || new PDFTextStripper().getText(document).isBlank()) {
+            String extractedText =
+                    document.isEncrypted() ? null : new PDFTextStripper().getText(document);
+            if (extractedText == null || extractedText.isBlank()) {
                 throw new IllegalArgumentException("Paper requires machine-readable text");
             }
             if (method == PaperIngestionMethod.UPLOAD_PDF) {
-                String title = document.getDocumentInformation().getTitle();
-                if (title == null || title.isBlank()) {
-                    throw new IllegalArgumentException("Upload PDF requires Title metadata");
-                }
-                return title.trim();
+                PDDocumentInformation info = document.getDocumentInformation();
+                String title = clean(info.getTitle(), 2000);
+                return new UploadMetadata(
+                        title == null ? titleFromFirstPageLayout(document) : title,
+                        embeddedDoi(info),
+                        embeddedArxivId(info),
+                        publicationYear(info),
+                        authors(info.getAuthor()),
+                        custom(info, 2000, "Venue", "venue", "Journal", "journal"),
+                        custom(info, 20000, "Abstract", "abstract"));
             }
-            return null;
+            return UploadMetadata.EMPTY;
         } catch (IOException unreadable) {
             throw new IllegalArgumentException("Paper PDF is unreadable", unreadable);
         }
+    }
+
+    private static String titleFromFirstPageLayout(PDDocument document) throws IOException {
+        if (document.getNumberOfPages() == 0) return null;
+        var page = document.getPage(0);
+        var stripper = new FirstPageLayoutStripper();
+        stripper.getText(document);
+        return stripper.title(page.getCropBox().getHeight());
+    }
+
+    private static final class FirstPageLayoutStripper extends PDFTextStripper {
+        private final List<LayoutLine> lines = new ArrayList<>();
+
+        private FirstPageLayoutStripper() throws IOException {
+            setStartPage(1);
+            setEndPage(1);
+            setSortByPosition(true);
+        }
+
+        @Override
+        protected void writeString(String text, List<TextPosition> positions) {
+            String value = clean(text == null ? null : text.replaceAll("\\s+", " "), 2000);
+            if (value == null || positions.isEmpty()) return;
+            double fontSize =
+                    positions.stream().mapToDouble(TextPosition::getFontSizeInPt).max().orElse(0);
+            double y = positions.stream().mapToDouble(TextPosition::getYDirAdj).average().orElse(0);
+            double x = positions.stream().mapToDouble(TextPosition::getXDirAdj).min().orElse(0);
+            lines.add(new LayoutLine(value, fontSize, x, y));
+        }
+
+        private String title(double pageHeight) {
+            List<LayoutLine> meaningful =
+                    mergeVisualLines(lines).stream()
+                            .filter(line -> line.text().length() >= 8)
+                            .filter(
+                                    line ->
+                                            line.text().chars().filter(Character::isLetter).count()
+                                                    >= 5)
+                            .toList();
+            if (meaningful.isEmpty()) return null;
+
+            double bodyFont = medianFontSize(meaningful);
+            List<LayoutLine> upperPage =
+                    meaningful.stream()
+                            .filter(line -> line.y() >= pageHeight * 0.04)
+                            .filter(line -> line.y() <= pageHeight * 0.42)
+                            .toList();
+            double largestUpperFont =
+                    upperPage.stream().mapToDouble(LayoutLine::fontSize).max().orElse(0);
+            if (largestUpperFont < bodyFont * 1.18) return null;
+
+            double titleFontFloor = Math.max(bodyFont * 1.18, largestUpperFont * 0.70);
+            List<LayoutLine> titleLines =
+                    upperPage.stream()
+                            .filter(line -> line.fontSize() >= titleFontFloor)
+                            .sorted(Comparator.comparingDouble(LayoutLine::y))
+                            .toList();
+            if (titleLines.isEmpty()) return null;
+            double firstY = titleLines.getFirst().y();
+            double maxGap = Math.max(30, largestUpperFont * 2.2);
+            List<String> contiguous = new ArrayList<>();
+            double previousY = firstY;
+            for (LayoutLine line : titleLines) {
+                if (!contiguous.isEmpty() && line.y() - previousY > maxGap) break;
+                contiguous.add(line.text());
+                previousY = line.y();
+            }
+            return clean(String.join(" ", contiguous).replaceAll("\\s+", " "), 2000);
+        }
+
+        private static List<LayoutLine> mergeVisualLines(List<LayoutLine> fragments) {
+            List<LayoutLine> sorted =
+                    fragments.stream()
+                            .sorted(
+                                    Comparator.comparingDouble(LayoutLine::y)
+                                            .thenComparingDouble(LayoutLine::x))
+                            .toList();
+            List<LayoutLine> merged = new ArrayList<>();
+            for (LayoutLine fragment : sorted) {
+                if (merged.isEmpty() || Math.abs(fragment.y() - merged.getLast().y()) > 1.5) {
+                    merged.add(fragment);
+                    continue;
+                }
+                LayoutLine previous = merged.removeLast();
+                merged.add(
+                        new LayoutLine(
+                                previous.text() + " " + fragment.text(),
+                                Math.max(previous.fontSize(), fragment.fontSize()),
+                                Math.min(previous.x(), fragment.x()),
+                                previous.y()));
+            }
+            return merged;
+        }
+
+        private static double medianFontSize(List<LayoutLine> candidates) {
+            double[] fonts =
+                    candidates.stream()
+                            .mapToDouble(LayoutLine::fontSize)
+                            .filter(size -> size > 0)
+                            .sorted()
+                            .toArray();
+            if (fonts.length == 0) return 0;
+            int middle = fonts.length / 2;
+            return fonts.length % 2 == 0 ? (fonts[middle - 1] + fonts[middle]) / 2 : fonts[middle];
+        }
+    }
+
+    private record LayoutLine(String text, double fontSize, double x, double y) {}
+
+    private static List<String> authors(String raw) {
+        String value = clean(raw, 10000);
+        if (value == null) return null;
+        List<String> result =
+                Arrays.stream(value.split("[;\\r\\n]+"))
+                        .map(author -> clean(author, 500))
+                        .filter(java.util.Objects::nonNull)
+                        .distinct()
+                        .limit(100)
+                        .toList();
+        return result.isEmpty() ? null : result;
+    }
+
+    private static Integer publicationYear(PDDocumentInformation info) {
+        String value = custom(info, 4, "PublicationYear", "publicationYear", "Year", "year");
+        if (value == null || !value.matches("\\d{4}")) return null;
+        int year = Integer.parseInt(value);
+        return year >= 1000 && year <= 3000 ? year : null;
+    }
+
+    private static String embeddedDoi(PDDocumentInformation info) {
+        String value = normalizeDoi(custom(info, 500, "DOI", "doi"));
+        return value != null && value.matches("10\\.\\d{4,9}/\\S+") ? value : null;
+    }
+
+    private static String embeddedArxivId(PDDocumentInformation info) {
+        String value = normalizeArxiv(custom(info, 200, "arXiv", "arxiv", "ArXiv"));
+        return value != null && value.matches("(?:\\d{4}\\.\\d{4,5}|[a-z-]+/\\d{7})(?:v\\d+)?")
+                ? value
+                : null;
+    }
+
+    private static String custom(PDDocumentInformation info, int maxLength, String... keys) {
+        for (String key : keys) {
+            String value = clean(info.getCustomMetadataValue(key), maxLength);
+            if (value != null) return value;
+        }
+        return null;
+    }
+
+    private static String clean(String value, int maxLength) {
+        if (value == null) return null;
+        String cleaned = value.trim();
+        return cleaned.isEmpty() || cleaned.length() > maxLength ? null : cleaned;
+    }
+
+    private record UploadMetadata(
+            String title,
+            String doi,
+            String arxivId,
+            Integer publicationYear,
+            List<String> authors,
+            String venue,
+            String abstractText) {
+        private static final UploadMetadata EMPTY =
+                new UploadMetadata(null, null, null, null, null, null, null);
     }
 
     private static MessageDigest sha256() {

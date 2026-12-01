@@ -41,7 +41,13 @@ public class PaperIngestionController {
             @RequestPart("file") MultipartFile file)
             throws IOException {
         try (var content = file.getInputStream()) {
-            var result = service.upload(actorUserId, projectId, idempotencyKey, content);
+            var result =
+                    service.upload(
+                            actorUserId,
+                            projectId,
+                            idempotencyKey,
+                            file.getOriginalFilename(),
+                            content);
             return ResponseEntity.accepted()
                     .body(
                             ApiResponse.of(

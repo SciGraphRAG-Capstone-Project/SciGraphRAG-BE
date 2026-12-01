@@ -38,14 +38,18 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
 
     @Override
     public IngestionResult upload(
-            UUID actorUserId, UUID projectId, String idempotencyKey, InputStream file)
+            UUID actorUserId,
+            UUID projectId,
+            String idempotencyKey,
+            String originalFilename,
+            InputStream file)
             throws IOException {
         requireAccess(actorUserId, projectId);
         PaperInput input =
                 new PaperInput(
                         projectId,
                         actorUserId,
-                        null,
+                        titleFromFilename(originalFilename),
                         null,
                         null,
                         null,
@@ -58,8 +62,23 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
                         "PROJECT_UPLOAD",
                         null,
                         idempotencyKey);
-        finalizePaper(input, file);
-        return result(projectId, idempotencyKey, PaperIngestionMethod.UPLOAD_PDF);
+        var finalized = finalizePaperWithOutcome(input, file, PaperIngestionCheckpoint.NONE);
+        return result(
+                projectId,
+                idempotencyKey,
+                PaperIngestionMethod.UPLOAD_PDF,
+                finalized.paperId(),
+                finalized.outcome());
+    }
+
+    private static String titleFromFilename(String originalFilename) {
+        if (originalFilename == null || originalFilename.isBlank()) return "Uploaded paper";
+        String normalizedPath = originalFilename.replace('\\', '/');
+        String name = normalizedPath.substring(normalizedPath.lastIndexOf('/') + 1);
+        name = name.replaceFirst("(?i)\\.pdf$", "");
+        name = name.replaceAll("[\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (name.isBlank()) return "Uploaded paper";
+        return name.length() > 2000 ? name.substring(0, 2000) : name;
     }
 
     @Override
@@ -173,43 +192,31 @@ public class PaperIngestionServiceImpl implements PaperIngestionService {
                     ErrorCode.SOURCE_RETRIEVAL_FAILED,
                     "Approved Paper PDF temporarily unavailable");
         }
+        PaperFinalizationService.FinalizationResult finalized;
         try (pdf) {
-            if (checkpoint == PaperIngestionCheckpoint.NONE) finalizePaper(input, pdf);
-            else finalizePaper(input, pdf, checkpoint);
+            finalized = finalizePaperWithOutcome(input, pdf, checkpoint);
         }
-        return result(projectId, idempotencyKey, method);
+        return result(projectId, idempotencyKey, method, finalized.paperId(), finalized.outcome());
     }
 
     private IngestionResult result(
-            UUID projectId, String idempotencyKey, PaperIngestionMethod method) {
+            UUID projectId,
+            String idempotencyKey,
+            PaperIngestionMethod method,
+            UUID paperId,
+            String outcome) {
         UUID runId = papers.findRunId(projectId, idempotencyKey);
         if (runId == null) throw new IllegalStateException("Paper ingestion run missing");
-        return new IngestionResult(runId, method, "READY");
+        return new IngestionResult(runId, paperId, method, "READY", outcome);
     }
 
-    private void finalizePaper(PaperInput input, InputStream content) throws IOException {
-        try {
-            finalization.finalizePaper(input, content);
-        } catch (IllegalArgumentException invalid) {
-            throw new ApiException(
-                    HttpStatus.UNPROCESSABLE_CONTENT,
-                    ErrorCode.PDF_UNREADABLE,
-                    "Paper full text or metadata is invalid");
-        } catch (IllegalStateException conflict) {
-            if ("Idempotency key conflict".equals(conflict.getMessage())
-                    || "Strong identifier conflict".equals(conflict.getMessage())) {
-                throw new ApiException(
-                        HttpStatus.CONFLICT, ErrorCode.IDEMPOTENCY_CONFLICT, conflict.getMessage());
-            }
-            throw conflict;
-        }
-    }
-
-    private void finalizePaper(
+    private PaperFinalizationService.FinalizationResult finalizePaperWithOutcome(
             PaperInput input, InputStream content, PaperIngestionCheckpoint checkpoint)
             throws IOException {
         try {
-            finalization.finalizePaper(input, content, checkpoint);
+            return checkpoint == PaperIngestionCheckpoint.NONE
+                    ? finalization.finalizePaperWithOutcome(input, content)
+                    : finalization.finalizePaperWithOutcome(input, content, checkpoint);
         } catch (IllegalArgumentException invalid) {
             throw new ApiException(
                     HttpStatus.UNPROCESSABLE_CONTENT,

@@ -15,6 +15,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.time.OffsetDateTime;
+import java.util.Map;
 import java.util.UUID;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -109,18 +110,22 @@ class PaperFinalizationIT {
         UUID project = seedProject(actor);
         byte[] pdf = readablePdf();
         PaperInput first = input(project, actor, "10.123/example", UUID.randomUUID().toString());
-        UUID paperId = service.finalizePaper(first, new ByteArrayInputStream(pdf));
-        UUID duplicate =
-                service.finalizePaper(
+        var created = service.finalizePaperWithOutcome(first, new ByteArrayInputStream(pdf));
+        UUID paperId = created.paperId();
+        var duplicate =
+                service.finalizePaperWithOutcome(
                         input(
                                 project,
                                 actor,
                                 "https://doi.org/10.123/example",
                                 UUID.randomUUID().toString()),
                         new ByteArrayInputStream(pdf));
-        UUID replay = service.finalizePaper(first, new ByteArrayInputStream(pdf));
-        assertThat(duplicate).isEqualTo(paperId);
-        assertThat(replay).isEqualTo(paperId);
+        var replay = service.finalizePaperWithOutcome(first, new ByteArrayInputStream(pdf));
+        assertThat(created.outcome()).isEqualTo("CREATED");
+        assertThat(duplicate.paperId()).isEqualTo(paperId);
+        assertThat(duplicate.outcome()).isEqualTo("REUSED");
+        assertThat(replay.paperId()).isEqualTo(paperId);
+        assertThat(replay.outcome()).isEqualTo("REPLAYED");
         assertThatThrownBy(
                         () ->
                                 service.finalizePaper(
@@ -382,6 +387,75 @@ class PaperFinalizationIT {
                 .isEmpty();
     }
 
+    @Test
+    void extractsExplicitEmbeddedUploadMetadata() throws Exception {
+        UUID actor = UUID.randomUUID();
+        UUID project = seedProject(actor);
+
+        UUID paperId =
+                service.finalizePaper(
+                        input(project, actor, null, UUID.randomUUID().toString()),
+                        new ByteArrayInputStream(readablePdfWithMetadata()));
+
+        Map<String, Object> row =
+                jdbc.queryForMap(
+                        "SELECT normalized_doi,normalized_arxiv_id,publication_year,authors_json::text AS authors,venue,abstract_text FROM papers WHERE id=?",
+                        paperId);
+        assertThat(row.get("normalized_doi")).isEqualTo("10.5555/embedded");
+        assertThat(row.get("normalized_arxiv_id")).isEqualTo("2601.01234");
+        assertThat(row.get("publication_year")).isEqualTo(2026);
+        assertThat(row.get("authors").toString()).contains("Ada Researcher", "Grace Scientist");
+        assertThat(row.get("venue")).isEqualTo("Embedded Systems Journal");
+        assertThat(row.get("abstract_text")).isEqualTo("An embedded abstract.");
+    }
+
+    @Test
+    void enrichesMissingIdentifiersWhenImportReusesUploadedContent() throws Exception {
+        UUID actor = UUID.randomUUID();
+        UUID project = seedProject(actor);
+        byte[] pdf = readablePdf();
+        UUID paperId =
+                service.finalizePaper(
+                        input(project, actor, null, UUID.randomUUID().toString()),
+                        new ByteArrayInputStream(pdf));
+        PaperInput imported =
+                new PaperInput(
+                        project,
+                        actor,
+                        "Research paper",
+                        "10.777/reused",
+                        "2601.00001",
+                        "SEMANTIC_SCHOLAR",
+                        "provider-1",
+                        "DOI",
+                        "10.777/reused",
+                        "SEMANTIC_SCHOLAR",
+                        "https://arxiv.org/pdf/2601.00001",
+                        "DOWNLOAD_ALLOWED",
+                        "CC_BY",
+                        null,
+                        UUID.randomUUID().toString(),
+                        "2601.00001v1",
+                        "CC_BY",
+                        "https://creativecommons.org/licenses/by/4.0",
+                        "ARXIV_CC_BY_CC0_V1",
+                        2026);
+
+        var reused = service.finalizePaperWithOutcome(imported, new ByteArrayInputStream(pdf));
+
+        assertThat(reused.paperId()).isEqualTo(paperId);
+        assertThat(reused.outcome()).isEqualTo("REUSED");
+        Map<String, Object> row =
+                jdbc.queryForMap(
+                        "SELECT normalized_doi,normalized_arxiv_id,provider,normalized_provider_id,publication_year FROM papers WHERE id=?",
+                        paperId);
+        assertThat(row.get("normalized_doi")).isEqualTo("10.777/reused");
+        assertThat(row.get("normalized_arxiv_id")).isEqualTo("2601.00001");
+        assertThat(row.get("provider")).isEqualTo("semantic_scholar");
+        assertThat(row.get("normalized_provider_id")).isEqualTo("provider-1");
+        assertThat(row.get("publication_year")).isEqualTo(2026);
+    }
+
     private UUID seedProject(UUID actor) {
         UUID domain = UUID.randomUUID();
         UUID project = UUID.randomUUID();
@@ -455,6 +529,31 @@ class PaperFinalizationIT {
                     content.showText(text);
                     content.endText();
                 }
+            }
+            document.save(output);
+            return output.toByteArray();
+        }
+    }
+
+    private static byte[] readablePdfWithMetadata() throws Exception {
+        try (var document = new PDDocument();
+                var output = new ByteArrayOutputStream()) {
+            var info = document.getDocumentInformation();
+            info.setTitle("Embedded metadata paper");
+            info.setAuthor("Ada Researcher; Grace Scientist");
+            info.setCustomMetadataValue("DOI", "https://doi.org/10.5555/embedded");
+            info.setCustomMetadataValue("arXiv", "arXiv:2601.01234");
+            info.setCustomMetadataValue("PublicationYear", "2026");
+            info.setCustomMetadataValue("Venue", "Embedded Systems Journal");
+            info.setCustomMetadataValue("Abstract", "An embedded abstract.");
+            var page = new PDPage();
+            document.addPage(page);
+            try (var content = new PDPageContentStream(document, page)) {
+                content.beginText();
+                content.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                content.newLineAtOffset(50, 700);
+                content.showText("Machine readable embedded metadata paper");
+                content.endText();
             }
             document.save(output);
             return output.toByteArray();

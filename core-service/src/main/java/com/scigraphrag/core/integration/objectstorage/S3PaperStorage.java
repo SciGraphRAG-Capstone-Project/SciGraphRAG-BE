@@ -26,7 +26,9 @@ class S3PaperStorageConfiguration {
                         .region(Region.of(region))
                         .credentialsProvider(DefaultCredentialsProvider.create())
                         .serviceConfiguration(
-                                S3Configuration.builder().pathStyleAccessEnabled(true).build());
+                                S3Configuration.builder()
+                                        .pathStyleAccessEnabled(!endpoint.isBlank())
+                                        .build());
         if (!endpoint.isBlank()) {
             builder.endpointOverride(URI.create(endpoint));
         }

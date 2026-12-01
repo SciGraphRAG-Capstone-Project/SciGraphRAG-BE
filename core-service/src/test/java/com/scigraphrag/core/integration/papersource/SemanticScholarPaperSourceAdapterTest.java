@@ -44,8 +44,7 @@ class SemanticScholarPaperSourceAdapterTest {
                                         .withBody(
                                                 """
                                                 {"data":[{"paperId":"paper-1","title":"Graph Study","year":2024,
-                                                "externalIds":{"DOI":"10.1234/example","ArXiv":"2401.00001"},
-                                                "openAccessPdf":{"url":"https://arxiv.org/pdf/2401.00001","license":"CCBY"}}]}
+                                                 "externalIds":{"DOI":"10.1234/example","ArXiv":"2401.00001"}}]}
                                                 """)));
 
         List<PaperSourcePort.PaperSearchCandidate> candidates =

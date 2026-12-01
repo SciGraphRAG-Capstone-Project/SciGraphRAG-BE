@@ -36,6 +36,7 @@ class PaperIngestionServiceTest {
     private final UUID actor = UUID.randomUUID();
     private final UUID project = UUID.randomUUID();
     private final UUID run = UUID.randomUUID();
+    private final UUID paperId = UUID.randomUUID();
     private final IdentityDirectoryService identities = mock(IdentityDirectoryService.class);
     private final ProjectService projects = mock(ProjectService.class);
     private final PaperSourcePort source = mock(PaperSourcePort.class);
@@ -70,6 +71,8 @@ class PaperIngestionServiceTest {
         when(rights.verify(paper)).thenReturn(Optional.of(allowed));
         when(downloader.open(allowed)).thenReturn(new ByteArrayInputStream(new byte[] {1}));
         when(papers.findRunId(project, "paper-key-1")).thenReturn(run);
+        when(finalization.finalizePaperWithOutcome(any(), any()))
+                .thenReturn(new PaperFinalizationService.FinalizationResult(paperId, "CREATED"));
 
         var result =
                 service.importPaper(
@@ -77,7 +80,9 @@ class PaperIngestionServiceTest {
 
         assertThat(result.ingestionRunId()).isEqualTo(run);
         var input = ArgumentCaptor.forClass(PaperFinalizationService.PaperInput.class);
-        verify(finalization).finalizePaper(input.capture(), any());
+        verify(finalization).finalizePaperWithOutcome(input.capture(), any());
+        assertThat(result.paperId()).isEqualTo(paperId);
+        assertThat(result.outcome()).isEqualTo("CREATED");
         assertThat(input.getValue().provider()).isEqualTo("SEMANTIC_SCHOLAR");
         assertThat(input.getValue().sourceVersion()).isEqualTo("2401.00001v2");
         assertThat(input.getValue().licenseId()).isEqualTo("CC_BY");
@@ -122,13 +127,22 @@ class PaperIngestionServiceTest {
     void uploadsProjectDownloadablePdfAndReturnsDurableRun() throws Exception {
         authorize();
         when(papers.findRunId(project, "paper-key-1")).thenReturn(run);
+        when(finalization.finalizePaperWithOutcome(any(), any()))
+                .thenReturn(new PaperFinalizationService.FinalizationResult(paperId, "REUSED"));
         var result =
                 service.upload(
-                        actor, project, "paper-key-1", new ByteArrayInputStream(new byte[] {1}));
+                        actor,
+                        project,
+                        "paper-key-1",
+                        "C:\\fakepath\\GRAG.pdf",
+                        new ByteArrayInputStream(new byte[] {1}));
         assertThat(result.ingestionRunId()).isEqualTo(run);
         assertThat(result.status()).isEqualTo("READY");
         var input = ArgumentCaptor.forClass(PaperFinalizationService.PaperInput.class);
-        verify(finalization).finalizePaper(input.capture(), any());
+        verify(finalization).finalizePaperWithOutcome(input.capture(), any());
+        assertThat(result.paperId()).isEqualTo(paperId);
+        assertThat(result.outcome()).isEqualTo("REUSED");
+        assertThat(input.getValue().title()).isEqualTo("GRAG");
         assertThat(input.getValue().rightsBasis()).isEqualTo("PROJECT_UPLOAD");
         assertThat(input.getValue().accessLevel()).isEqualTo("DOWNLOAD_ALLOWED");
     }

@@ -25,7 +25,10 @@ COPY s3_persistence.py /opt/scigraphrag/s3_persistence.py
 COPY persistent-entrypoint.sh /usr/local/bin/scigraphrag-persistent-entrypoint.sh
 COPY init/ready.d/10-restore-s3.sh /etc/localstack/init/ready.d/10-restore-s3.sh
 
-RUN chmod 0555 \
+RUN sed -i 's/\r$//' \
+        /usr/local/bin/scigraphrag-persistent-entrypoint.sh \
+        /etc/localstack/init/ready.d/10-restore-s3.sh \
+    && chmod 0555 \
         /usr/local/bin/scigraphrag-persistent-entrypoint.sh \
         /etc/localstack/init/ready.d/10-restore-s3.sh
 

@@ -6,16 +6,17 @@
   [`ai-service/README.md`](ai-service/README.md)
 - Core local dependencies and runtime setup: continue with the sections below.
 
-The local Compose stack builds and starts Gateway, Core, AI API, AI Worker, PostgreSQL, RabbitMQ, Neo4j, and LocalStack S3. Application and developer ports bind to `127.0.0.1`; Core (`8081`) and AI API (`8082`) direct Swagger ports are local debugging only. Gateway (`8080`) hosts the public Swagger UI and forwards `/api/v1/**` to Core.
+The local Compose stack builds and starts Gateway, Core, AI API, AI Worker, PostgreSQL, RabbitMQ, and Neo4j. Paper sources and processing artifacts are stored in shared AWS S3 development buckets configured through `.env`. Application and developer ports bind to `127.0.0.1`; Core (`8081`) and AI API (`8082`) direct Swagger ports are local debugging only. Gateway (`8080`) hosts the public Swagger UI and forwards `/api/v1/**` to Core.
 
-1. Copy `.env.example` to `.env` and replace every `CHANGE_ME` value.
-2. Build and start the complete local stack with `docker compose up --build -d`.
-3. Inspect readiness with `docker compose ps`.
-4. Stop the stack with `docker compose down`.
+1. Create the shared AWS S3 resources and IAM credential by following [`docs/aws-s3-local-development.md`](docs/aws-s3-local-development.md).
+2. Copy `.env.example` to `.env`, replace every `CHANGE_ME` value, and leave `CORE_S3_ENDPOINT_URL` and `AI_S3_ENDPOINT_URL` empty.
+3. Build and start the complete local stack with `docker compose up --build -d`.
+4. Inspect readiness with `docker compose ps`.
+5. Stop the stack with `docker compose down`.
 
-Local ports bind to `127.0.0.1` only. LocalStack creates the bucket named by `S3_CORE_BUCKET`, validates presigned URL signatures, expiry, and regular SigV4-signed requests, and uses the dummy `test` AWS credential pair from `.env.example`. LocalStack does not replace Core authorization checks. Production must omit the LocalStack endpoint and use AWS S3 with workload credentials supplied through an IAM Role.
+Local ports bind to `127.0.0.1` only. Both Core and AI Worker use the AWS SDK default credential chain. Compose passes the dedicated development credential from `.env`; production should instead use temporary workload credentials supplied through an IAM Role.
 
-The compose file builds a local/test-only hardened overlay from LocalStack `2026.08.3`. The overlay applies available Debian security updates and reviewed Python security fixes without changing the LocalStack service contract. It requires a LocalStack account token in the untracked `.env` file, but it does not require an AWS account. Never commit the LocalStack token. The exact production/release digest remains governed by `ARCH-P04`.
+LocalStack remains available only as an opt-in fallback under the `local-s3` Compose profile. It is not started by the normal AWS-backed command.
 
 Neo4j is available only for the AI runtime. Core must never connect to it or receive its credentials.
 

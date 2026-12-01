@@ -1,0 +1,40 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadBucketMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::scigraphrag-dev-papers-546963349590-ap-southeast-2-an",
+        "arn:aws:s3:::scigraphrag-dev-ai-artifacts-546963349590-ap-southeast-2-an"
+      ]
+    },
+    {
+      "Sid": "ManagePaperSources",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::scigraphrag-dev-papers-546963349590-ap-southeast-2-an/*"
+      ]
+    },
+    {
+      "Sid": "ManageAiArtifacts",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::scigraphrag-dev-ai-artifacts-546963349590-ap-southeast-2-an/*"
+      ]
+    }
+  ]
+}

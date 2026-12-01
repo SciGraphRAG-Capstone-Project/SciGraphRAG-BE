@@ -26,13 +26,13 @@ public class PaperCommitServiceImpl implements PaperCommitService {
 
     @Override
     @Transactional
-    public UUID commit(PreparedPaper prepared) {
+    public CommitResult commit(PreparedPaper prepared) {
         return commit(prepared, PaperIngestionCheckpoint.NONE);
     }
 
     @Override
     @Transactional
-    public UUID commit(PreparedPaper prepared, PaperIngestionCheckpoint checkpoint) {
+    public CommitResult commit(PreparedPaper prepared, PaperIngestionCheckpoint checkpoint) {
         checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
         var input = prepared.input();
         UUID memberId =
@@ -43,7 +43,7 @@ public class PaperCommitServiceImpl implements PaperCommitService {
             if (prior[0] == null || !prepared.requestHash().equals(prior[1])) {
                 throw new IllegalStateException("Idempotency key conflict");
             }
-            return (UUID) prior[0];
+            return new CommitResult((UUID) prior[0], "REPLAYED");
         }
         var candidates =
                 papers.findDedupCandidates(
@@ -55,12 +55,14 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                         input.title().trim(),
                         prepared.hash());
         UUID existing = null;
+        PaperEntity existingPaper = null;
         for (PaperEntity candidate : candidates) {
             if (!prepared.hash().equals(candidate.getContentSha256())
                     || (existing != null && !existing.equals(candidate.getId()))) {
                 throw new IllegalStateException("Strong identifier conflict");
             }
             existing = candidate.getId();
+            existingPaper = candidate;
         }
         UUID finalPaperId = existing == null ? prepared.paperId() : existing;
         if (existing == null) {
@@ -76,7 +78,21 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                             PaperFinalizationServiceImpl.normalize(input.providerId()),
                             metadataSnapshot(input),
                             input.publicationYear(),
+                            input.authors(),
+                            input.venue(),
+                            input.abstractText(),
                             clock.instant()));
+        } else {
+            existingPaper.enrichMissingMetadata(
+                    PaperFinalizationServiceImpl.normalizeDoi(input.doi()),
+                    PaperFinalizationServiceImpl.normalizeArxiv(input.arxivId()),
+                    PaperFinalizationServiceImpl.normalize(input.provider()),
+                    PaperFinalizationServiceImpl.normalize(input.providerId()),
+                    input.publicationYear(),
+                    input.authors(),
+                    input.venue(),
+                    input.abstractText(),
+                    metadataSnapshot(input));
         }
         papers.insertRun(
                 prepared.runId(),
@@ -140,7 +156,7 @@ public class PaperCommitServiceImpl implements PaperCommitService {
                 "PAPER",
                 finalPaperId,
                 null);
-        return finalPaperId;
+        return new CommitResult(finalPaperId, existing == null ? "CREATED" : "REUSED");
     }
 
     @Override
@@ -157,6 +173,12 @@ public class PaperCommitServiceImpl implements PaperCommitService {
         if (input.arxivId() != null) snapshot.put("arxivId", input.arxivId());
         if (input.provider() != null) snapshot.put("provider", input.provider());
         if (input.providerId() != null) snapshot.put("providerId", input.providerId());
+        if (input.authors() != null && !input.authors().isEmpty())
+            snapshot.put("authors", String.join("; ", input.authors()));
+        if (input.venue() != null) snapshot.put("venue", input.venue());
+        if (input.abstractText() != null) snapshot.put("abstract", input.abstractText());
+        if (input.publicationYear() != null)
+            snapshot.put("publicationYear", input.publicationYear().toString());
         snapshot.put("method", input.method());
         snapshot.put("sourceReference", input.sourceReference());
         return snapshot;

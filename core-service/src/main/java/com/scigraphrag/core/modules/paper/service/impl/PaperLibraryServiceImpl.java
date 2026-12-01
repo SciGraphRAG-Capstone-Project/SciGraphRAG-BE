@@ -235,7 +235,10 @@ public class PaperLibraryServiceImpl implements PaperLibraryService {
                         p.getNormalizedArxivId(),
                         p.getCanonicalTitle(),
                         p.getContentSha256().trim(),
+                        p.getAuthors(),
                         p.getPublicationYear(),
+                        p.getVenue(),
+                        p.getAbstractText(),
                         true,
                         p.getCreatedAt());
         Map<String, Object> metadata = new HashMap<>(p.getMetadataSnapshot());
