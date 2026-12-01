@@ -13,6 +13,16 @@
       ]
     },
     {
+      "Sid": "ListAiArtifactKeys",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket"
+      ],
+      "Resource": [
+        "arn:aws:s3:::scigraphrag-dev-ai-artifacts-546963349590-ap-southeast-2-an"
+      ]
+    },
+    {
       "Sid": "ManagePaperSources",
       "Effect": "Allow",
       "Action": [
