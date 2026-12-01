@@ -14,6 +14,7 @@ import com.scigraphrag.core.integration.ai.client.AiGraphClient;
 import com.scigraphrag.core.integration.ai.dto.AiGraphDtos.Envelope;
 import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.graph.dto.request.GraphQueryRequest;
+import com.scigraphrag.core.modules.paper.service.PaperLibraryService;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +27,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class GraphDiscoveryServiceTest {
     @Mock private GraphAccessService access;
     @Mock private AiGraphClient client;
+    @Mock private PaperLibraryService papers;
     private final ObjectMapper mapper = new ObjectMapper();
     private GraphDiscoveryService service;
 
@@ -37,7 +39,7 @@ class GraphDiscoveryServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new GraphDiscoveryService(access, client);
+        service = new GraphDiscoveryService(access, client, papers);
     }
 
     @Test

@@ -21,6 +21,7 @@ import com.scigraphrag.core.modules.project.enums.ProjectRole;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,7 +56,7 @@ class CurationServiceTest {
 
     @Test
     void appliesExactAuthorizedActionAndPersistsProviderOutcome() throws Exception {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
                 .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
         UUID actionId = UUID.randomUUID();
         when(repository.reserve(
@@ -105,7 +106,7 @@ class CurationServiceTest {
 
     @Test
     void curatorSubmissionIsQueuedWithoutCallingGraphProvider() {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
                 .thenReturn(
                         new GraphAccessService.Access(
                                 userId, projectId, memberId, buildId, ProjectRole.CURATOR));
@@ -122,12 +123,14 @@ class CurationServiceTest {
                         anyString(),
                         anyString(),
                         anyString(),
+                        anyString(),
+                        anyString(),
                         any(),
                         any()))
                 .thenAnswer(
                         call ->
                                 new CurationActionJpaRepository.Action(
-                                        actionId, call.getArgument(10), "RECORDED"));
+                                        actionId, call.getArgument(12), "RECORDED"));
 
         var result =
                 service.apply(
@@ -141,8 +144,128 @@ class CurationServiceTest {
                                 null,
                                 "Duplicate entity"));
 
-        assertThat(result).isEqualTo(new CurationService.Result(actionId, "PENDING_APPROVAL"));
+        assertThat(result)
+                .isEqualTo(new CurationService.Result(actionId, "PENDING_OWNER_APPROVAL"));
         verify(client, never()).curate(any());
+    }
+
+    @Test
+    void researcherSubmissionWaitsForCuratorWithoutCallingGraphProvider() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.RESEARCHER));
+        UUID actionId = UUID.randomUUID();
+        when(repository.reserveRequest(
+                        any(),
+                        any(),
+                        any(),
+                        any(),
+                        anyString(),
+                        any(),
+                        any(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        any(),
+                        any()))
+                .thenAnswer(
+                        call ->
+                                new CurationActionJpaRepository.Action(
+                                        actionId, call.getArgument(12), "RECORDED"));
+
+        var result =
+                service.apply(
+                        userId,
+                        projectId,
+                        correlationId,
+                        "researcher-request-001",
+                        new CurationActionRequest(
+                                CurationActionRequest.ActionType.DELETE_EXISTING_RELATION,
+                                UUID.randomUUID(),
+                                null,
+                                "The relation conflicts with its paper evidence"));
+
+        assertThat(result)
+                .isEqualTo(new CurationService.Result(actionId, "PENDING_CURATOR_REVIEW"));
+        verify(client, never()).curate(any());
+    }
+
+    @Test
+    void curatorApprovalForwardsResearcherRequestWithoutApplyingGraphAction() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.CURATOR));
+        UUID requestId = UUID.randomUUID();
+        var pending = researcherRequestRecord(requestId, "PENDING_CURATOR", null, null);
+        var forwarded =
+                researcherRequestRecord(
+                        requestId,
+                        "PENDING_OWNER",
+                        memberId,
+                        "Evidence supports escalating this correction");
+        when(repository.find(projectId, requestId)).thenReturn(pending);
+        when(repository.decideAsCurator(
+                        any(),
+                        any(),
+                        any(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        anyString(),
+                        any()))
+                .thenReturn(
+                        new CurationActionJpaRepository.DecisionReservation(
+                                forwarded, true, false));
+
+        var result =
+                service.decide(
+                        userId,
+                        projectId,
+                        requestId,
+                        correlationId,
+                        "curator-decision-001",
+                        new CurationDecisionRequest(
+                                CurationDecisionRequest.Decision.APPROVE,
+                                "Evidence supports escalating this correction"));
+
+        assertThat(result)
+                .isEqualTo(new CurationService.Result(requestId, "PENDING_OWNER_APPROVAL"));
+        verify(client, never()).curate(any());
+    }
+
+    @Test
+    void curatorCanListOnlyRequestsSubmittedByTheirMembership() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, false))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.CURATOR));
+        UUID requestId = UUID.randomUUID();
+        when(repository.listByRequester(projectId, memberId, null, 0, 20))
+                .thenReturn(
+                        new CurationActionJpaRepository.RequestPage(
+                                List.of(
+                                        requestRecord(
+                                                requestId,
+                                                buildId,
+                                                "REJECTED",
+                                                "RECORDED",
+                                                UUID.randomUUID(),
+                                                Instant.parse("2026-11-27T00:00:00Z"),
+                                                "Keep this entity")),
+                                1));
+
+        var result = service.listMine(userId, projectId, "ALL", 0, 20);
+
+        assertThat(result.items()).hasSize(1);
+        assertThat(result.items().getFirst().requestId()).isEqualTo(requestId);
+        assertThat(result.items().getFirst().reviewReason()).isEqualTo("Keep this entity");
+        verify(repository).listByRequester(projectId, memberId, null, 0, 20);
+        verify(repository, never()).list(any(), any(), any(Integer.class), any(Integer.class));
     }
 
     @Test
@@ -219,7 +342,7 @@ class CurationServiceTest {
 
     @Test
     void mergeRequiresDistinctMergeTargetBeforeProviderCall() {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
                 .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
         UUID targetId = UUID.randomUUID();
 
@@ -246,7 +369,7 @@ class CurationServiceTest {
 
     @Test
     void replaysAppliedActionWithoutProviderCall() {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
                 .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
         UUID actionId = UUID.randomUUID();
         when(repository.reserve(
@@ -287,7 +410,7 @@ class CurationServiceTest {
 
     @Test
     void rejectsInProgressActionWithoutProviderCall() {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
                 .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
         when(repository.reserve(
                         any(),
@@ -334,7 +457,7 @@ class CurationServiceTest {
 
     @Test
     void incompatibleProviderOutcomeIsPersistedAsFailedApplication() throws Exception {
-        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true))
                 .thenReturn(new GraphAccessService.Access(userId, projectId, memberId, buildId));
         UUID actionId = UUID.randomUUID();
         when(repository.reserve(
@@ -403,17 +526,53 @@ class CurationServiceTest {
                 UUID.randomUUID(),
                 "Project Curator",
                 "curator@example.test",
+                "CURATOR",
                 "DELETE_EXISTING_ENTITY",
                 UUID.randomUUID(),
                 null,
                 "Duplicate entity",
                 "{}",
-                approvalStatus,
+                "PENDING".equals(approvalStatus) ? "PENDING_OWNER" : approvalStatus,
                 applicationStatus,
                 Instant.parse("2026-11-27T00:00:00Z"),
+                null,
+                null,
+                null,
+                null,
                 reviewerMemberId,
                 reviewerMemberId == null ? null : "Project Owner",
                 reviewedAt,
                 reviewReason);
+    }
+
+    private CurationActionJpaRepository.RequestRecord researcherRequestRecord(
+            UUID requestId,
+            String approvalStatus,
+            UUID curatorReviewerMemberId,
+            String curatorReviewReason) {
+        return new CurationActionJpaRepository.RequestRecord(
+                requestId,
+                projectId,
+                buildId,
+                UUID.randomUUID(),
+                "Project Researcher",
+                "researcher@example.test",
+                "RESEARCHER",
+                "DELETE_EXISTING_RELATION",
+                UUID.randomUUID(),
+                null,
+                "The relation conflicts with its paper evidence",
+                "{}",
+                approvalStatus,
+                "RECORDED",
+                Instant.parse("2026-11-27T00:00:00Z"),
+                curatorReviewerMemberId,
+                curatorReviewerMemberId == null ? null : "Project Curator",
+                curatorReviewerMemberId == null ? null : Instant.parse("2026-11-27T00:00:00Z"),
+                curatorReviewReason,
+                null,
+                null,
+                null,
+                null);
     }
 }

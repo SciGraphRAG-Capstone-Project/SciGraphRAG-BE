@@ -44,6 +44,15 @@ public class GraphBuildQueryJpaRepository {
         return rows.isEmpty() ? null : (Object[]) rows.getFirst();
     }
 
+    public List<Object[]> stageHistory(UUID projectId, UUID buildId) {
+        return em.createNativeQuery(
+                        "SELECT status,entered_at FROM graph_build_status_history "
+                                + "WHERE project_id=:projectId AND graph_build_id=:buildId ORDER BY entered_at,id")
+                .setParameter("projectId", projectId)
+                .setParameter("buildId", buildId)
+                .getResultList();
+    }
+
     public Object[] active(UUID projectId) {
         List<?> rows =
                 em.createNativeQuery(

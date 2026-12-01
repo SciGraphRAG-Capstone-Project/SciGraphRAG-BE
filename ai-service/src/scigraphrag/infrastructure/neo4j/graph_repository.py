@@ -110,10 +110,30 @@ class Neo4jGraphRepository(GraphRepository):
             OPTIONAL MATCH (node)-[:SUBJECT_OF|OBJECT_OF]->(claim:Claim)
                            -[:SUPPORTED_BY]->(evidence:Evidence)
             WHERE claim.projectId = $projectId AND claim.buildId = $buildId
+              AND claim.valid = true
+              AND ((claim.status = 'ACCEPTED' AND claim.active = true)
+                   OR claim.status = 'NEEDS_REVIEW')
               AND evidence.projectId = $projectId AND evidence.buildId = $buildId
             WITH node, seedRank, hopDepth,
                  [paperId IN collect(DISTINCT evidence.paperId)
-                  WHERE paperId IS NOT NULL] AS paperMentions
+                  WHERE paperId IS NOT NULL] AS claimPapers
+            OPTIONAL MATCH (node)-[:MENTIONED_IN]->(mention:Evidence)
+            WHERE mention.projectId = $projectId AND mention.buildId = $buildId
+            WITH node, seedRank, hopDepth, claimPapers,
+                 collect(DISTINCT mention.paperId) AS mentionPapers
+            OPTIONAL MATCH (inferred:Evidence {{projectId: $projectId, buildId: $buildId}})
+            WHERE (size(trim(node.canonicalName)) >= 4 AND
+                   toLower(inferred.text) CONTAINS toLower(node.canonicalName))
+               OR any(alias IN coalesce(node.aliases, []) WHERE size(trim(alias)) >= 4 AND
+                      toLower(inferred.text) CONTAINS toLower(alias))
+            WITH node, seedRank, hopDepth, claimPapers, mentionPapers,
+                 collect(DISTINCT inferred.paperId) AS inferredPapers
+            WITH node, seedRank, hopDepth,
+                 reduce(papers = claimPapers,
+                         paperId IN CASE WHEN size(claimPapers) + size(mentionPapers) > 0
+                                         THEN mentionPapers ELSE inferredPapers END |
+                    CASE WHEN paperId IS NULL OR paperId IN papers
+                         THEN papers ELSE papers + paperId END) AS paperMentions
             RETURN node{{.entityId, .buildId, .entityType, .canonicalName,
                    .aliases, .status, paperMentions: paperMentions}} AS node
             ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
@@ -179,13 +199,26 @@ class Neo4jGraphRepository(GraphRepository):
             MATCH (target:{target_label} {{projectId: $projectId, buildId: $buildId,
                   {target_property}: $targetId}})
             OPTIONAL MATCH (claim:Claim {{projectId: $projectId, buildId: $buildId}})
-            WHERE target = claim OR (target:Entity AND
-                  (claim.subjectEntityId = target.entityId
-                   OR claim.objectEntityId = target.entityId))
-                  OR (target:Evidence AND (claim)-[:SUPPORTED_BY]->(target))
+            WHERE (target = claim OR (target:Entity AND
+                   (claim.subjectEntityId = target.entityId
+                    OR claim.objectEntityId = target.entityId))
+                   OR (target:Evidence AND (claim)-[:SUPPORTED_BY]->(target)))
+              AND claim.valid = true
+              AND ((claim.status = 'ACCEPTED' AND claim.active = true)
+                   OR claim.status = 'NEEDS_REVIEW')
             OPTIONAL MATCH (claim)-[:SUPPORTED_BY]->(evidence:Evidence)
-            RETURN collect(DISTINCT claim{{.*}}) AS claims,
-                   collect(DISTINCT evidence{{.*}}) AS evidence
+            OPTIONAL MATCH (target)-[:MENTIONED_IN]->(mention:Evidence)
+            OPTIONAL MATCH (inferred:Evidence {{projectId: $projectId, buildId: $buildId}})
+            WHERE target:Entity AND
+                  ((size(trim(target.canonicalName)) >= 4 AND
+                    toLower(inferred.text) CONTAINS toLower(target.canonicalName))
+                   OR any(alias IN coalesce(target.aliases, []) WHERE size(trim(alias)) >= 4 AND
+                          toLower(inferred.text) CONTAINS toLower(alias)))
+            RETURN target{{.*}} AS target,
+                   collect(DISTINCT claim{{.*}}) AS claims,
+                   collect(DISTINCT evidence{{.*}}) AS claimEvidence,
+                   collect(DISTINCT mention{{.*}}) AS mentionEvidence,
+                   collect(DISTINCT inferred{{.*}}) AS inferredEvidence
         """
         with self._driver.session(database=self._database) as session:
             record = session.run(
@@ -195,13 +228,36 @@ class Neo4jGraphRepository(GraphRepository):
             ).single()
         if record is None:
             raise GraphScopeNotFoundError("graph target does not exist in requested scope")
-        evidence = [_evidence(item) for item in record["evidence"] if item]
-        by_id = {item["id"]: item for item in evidence}
+        raw_target = dict(record["target"])
+        target = (
+            {
+                "id": str(raw_target["entityId"]),
+                "name": str(raw_target["canonicalName"]),
+                "type": str(raw_target["entityType"]),
+                "aliases": list(raw_target.get("aliases", [])),
+            }
+            if request.targetType.value == "ENTITY"
+            else {
+                "id": str(raw_target.get("claimId", request.targetId)),
+                "name": str(raw_target.get("predicate", request.targetType.value)),
+                "type": request.targetType.value,
+            }
+        )
+        primary = [
+            item for field in ("claimEvidence", "mentionEvidence") for item in record[field] if item
+        ]
+        raw_evidence = primary if primary else [item for item in record["inferredEvidence"] if item]
+        by_id: dict[str, JsonObject] = {}
+        for item in raw_evidence:
+            resolved = _evidence(item)
+            by_id[str(resolved["id"])] = resolved
+        evidence = sorted(by_id.values(), key=lambda item: str(item["id"]))
         assertions = [_assertion(item, by_id) for item in record["claims"] if item]
         return {
             "buildId": str(request.buildId),
             "targetType": request.targetType.value,
             "targetId": str(request.targetId),
+            "target": target,
             "evidence": evidence,
             "assertions": assertions,
         }
@@ -900,6 +956,9 @@ class Neo4jGraphRepository(GraphRepository):
         cypher = """
             MATCH (claim:Claim {projectId: $projectId, buildId: $buildId})
             WHERE ($status IS NULL OR claim.status = $status)
+              AND claim.valid = true
+              AND ((claim.status = 'ACCEPTED' AND claim.active = true)
+                   OR claim.status = 'NEEDS_REVIEW')
               AND ($searchText IS NULL
                    OR toLower(claim.predicate) CONTAINS toLower($searchText)
                    OR toLower(coalesce(claim.context, '')) CONTAINS toLower($searchText))
@@ -912,6 +971,9 @@ class Neo4jGraphRepository(GraphRepository):
         count_query = """
             MATCH (claim:Claim {projectId: $projectId, buildId: $buildId})
             WHERE ($status IS NULL OR claim.status = $status)
+              AND claim.valid = true
+              AND ((claim.status = 'ACCEPTED' AND claim.active = true)
+                   OR claim.status = 'NEEDS_REVIEW')
               AND ($searchText IS NULL
                    OR toLower(claim.predicate) CONTAINS toLower($searchText)
                    OR toLower(coalesce(claim.context, '')) CONTAINS toLower($searchText))
@@ -1190,6 +1252,22 @@ class Neo4jGraphRepository(GraphRepository):
                       entityId: $mergeTargetId})
                 WHERE source <> target AND coalesce(source.active, true)
                       AND coalesce(target.active, true)
+                SET target.aliases = reduce(
+                        aliases = coalesce(target.aliases, []),
+                        alias IN coalesce(source.aliases, []) + [source.canonicalName] |
+                        CASE WHEN alias IS NULL OR alias = target.canonicalName OR alias IN aliases
+                             THEN aliases ELSE aliases + alias END),
+                    target.paperMentions = reduce(
+                        papers = coalesce(target.paperMentions, []),
+                        paper IN coalesce(source.paperMentions, []) |
+                        CASE WHEN paper IN papers THEN papers ELSE papers + paper END),
+                    target.mergedEntityTypes = reduce(
+                        types = coalesce(target.mergedEntityTypes, [target.entityType]),
+                        entityType IN [source.entityType] |
+                        CASE WHEN entityType IS NULL OR entityType IN types
+                             THEN types ELSE types + entityType END),
+                    target.curatedByActionId = $actionId
+                WITH source, target
                 OPTIONAL MATCH (source)-[outgoing:CLAIM_LINK]->(outTarget:Entity)
                 FOREACH (_ IN CASE WHEN outgoing IS NOT NULL AND outTarget <> target
                                    THEN [1] ELSE [] END |
@@ -1211,6 +1289,42 @@ class Neo4jGraphRepository(GraphRepository):
                         replacement.curatedByActionId = $actionId)
                 FOREACH (_ IN CASE WHEN incoming IS NOT NULL THEN [1] ELSE [] END |
                     SET incoming.active = false, incoming.curatedByActionId = $actionId)
+                WITH DISTINCT source, target
+                OPTIONAL MATCH (source)-[:SUBJECT_OF]->(subjectClaim:Claim)
+                FOREACH (_ IN CASE WHEN subjectClaim IS NOT NULL
+                                        AND subjectClaim.objectEntityId <> target.entityId
+                                   THEN [1] ELSE [] END |
+                    SET subjectClaim.subjectEntityId = target.entityId,
+                        subjectClaim.curatedByActionId = $actionId)
+                FOREACH (_ IN CASE WHEN subjectClaim IS NOT NULL
+                                        AND subjectClaim.objectEntityId = target.entityId
+                                   THEN [1] ELSE [] END |
+                    SET subjectClaim.active = false,
+                        subjectClaim.curatedByActionId = $actionId)
+                FOREACH (_ IN CASE WHEN subjectClaim IS NOT NULL
+                                        AND subjectClaim.objectEntityId <> target.entityId
+                                   THEN [1] ELSE [] END |
+                    MERGE (target)-[:SUBJECT_OF]->(subjectClaim))
+                WITH DISTINCT source, target
+                OPTIONAL MATCH (source)-[:OBJECT_OF]->(objectClaim:Claim)
+                FOREACH (_ IN CASE WHEN objectClaim IS NOT NULL
+                                        AND objectClaim.subjectEntityId <> target.entityId
+                                   THEN [1] ELSE [] END |
+                    SET objectClaim.objectEntityId = target.entityId,
+                        objectClaim.curatedByActionId = $actionId)
+                FOREACH (_ IN CASE WHEN objectClaim IS NOT NULL
+                                        AND objectClaim.subjectEntityId = target.entityId
+                                   THEN [1] ELSE [] END |
+                    SET objectClaim.active = false,
+                        objectClaim.curatedByActionId = $actionId)
+                FOREACH (_ IN CASE WHEN objectClaim IS NOT NULL
+                                        AND objectClaim.subjectEntityId <> target.entityId
+                                   THEN [1] ELSE [] END |
+                    MERGE (target)-[:OBJECT_OF]->(objectClaim))
+                WITH DISTINCT source, target
+                OPTIONAL MATCH (source)-[:MENTIONED_IN]->(mention:Evidence)
+                FOREACH (_ IN CASE WHEN mention IS NOT NULL THEN [1] ELSE [] END |
+                    MERGE (target)-[:MENTIONED_IN]->(mention))
                 WITH DISTINCT source, target
                 SET source.active = false, source.mergedInto = target.entityId,
                     source.curatedByActionId = $actionId

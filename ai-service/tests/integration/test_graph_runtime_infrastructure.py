@@ -23,6 +23,7 @@ from scigraphrag.pipeline.graph.build import (
     BuildGraphPackage,
     GraphClaim,
     GraphEntity,
+    GraphEntityMention,
     GraphEvidence,
     TripleEmbedding,
 )
@@ -32,6 +33,125 @@ from scigraphrag.pipeline.retrieval.planning import CompiledPlan, CompiledStep, 
 def _opt_in() -> None:
     if os.environ.get("AI_GRAPH_INTEGRATION") != "1":
         pytest.skip("set AI_GRAPH_INTEGRATION=1 for real Neo4j graph integration")
+
+
+@pytest.mark.integration
+def test_isolated_entity_keeps_direct_paper_mention_evidence() -> None:
+    _opt_in()
+    project_id, build_id = uuid4(), uuid4()
+    entity = GraphEntity(uuid4(), "Standalone Method", "METHOD", ("SM",))
+    legacy_entity = GraphEntity(uuid4(), "Legacy Method", "METHOD", ())
+    mention_evidence = GraphEvidence(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        "chunk-mention",
+        "Standalone Method",
+        "a" * 64,
+        4,
+        "Methods",
+        12,
+        29,
+    )
+    legacy_evidence = GraphEvidence(
+        uuid4(),
+        uuid4(),
+        uuid4(),
+        "chunk-legacy",
+        "The Legacy Method is evaluated in this section.",
+        "b" * 64,
+        7,
+        "Evaluation",
+        30,
+        78,
+    )
+    package = BuildGraphPackage(
+        project_id,
+        build_id,
+        "b" * 64,
+        "integration-v1",
+        (entity, legacy_entity),
+        (legacy_evidence,),
+        (),
+        (),
+        {
+            "embedding.provider": "integration",
+            "embedding.model": "bge-base-en-v1.5",
+            "embedding.revision": "test",
+        },
+        entity_mentions=(GraphEntityMention(entity.entity_id, mention_evidence),),
+    )
+    driver = GraphDatabase.driver(
+        os.environ["AI_NEO4J_URI"],
+        auth=(os.environ["AI_NEO4J_USERNAME"], os.environ["AI_NEO4J_PASSWORD"]),
+    )
+    database = os.environ.get("AI_NEO4J_DATABASE", "neo4j")
+    importer = Neo4jGraphImporter(driver, database, embedding_dimensions=768)
+    repository = Neo4jGraphRepository(driver, database)
+    try:
+        importer.ensure_schema()
+        repository.ensure_schema()
+        assert importer.import_package(package) is True
+        request_scope = {
+            "correlationId": uuid4(),
+            "projectId": project_id,
+            "requestedByUserId": uuid4(),
+            "requestedByMemberId": uuid4(),
+            "buildId": build_id,
+        }
+        result = repository.query(
+            GraphQueryRequest(
+                **request_scope,
+                queryType=GraphQueryType.SEARCH,
+                text="Standalone Method",
+                maxDepth=1,
+                maxNodes=10,
+            )
+        )
+        assert result["nodes"][0]["paperMentions"] == [str(mention_evidence.paper_id)]
+        resolved = repository.evidence(
+            EvidenceRequest(
+                **request_scope,
+                targetType=TargetType.ENTITY,
+                targetId=entity.entity_id,
+            )
+        )
+        assert resolved["target"] == {
+            "id": str(entity.entity_id),
+            "name": "Standalone Method",
+            "type": "METHOD",
+            "aliases": ["SM"],
+        }
+        assert [item["text"] for item in resolved["evidence"]] == ["Standalone Method"]
+        legacy_result = repository.query(
+            GraphQueryRequest(
+                **request_scope,
+                queryType=GraphQueryType.SEARCH,
+                text="Legacy Method",
+                maxDepth=1,
+                maxNodes=10,
+            )
+        )
+        assert legacy_result["nodes"][0]["paperMentions"] == [str(legacy_evidence.paper_id)]
+        legacy_resolved = repository.evidence(
+            EvidenceRequest(
+                **request_scope,
+                targetType=TargetType.ENTITY,
+                targetId=legacy_entity.entity_id,
+            )
+        )
+        assert legacy_resolved["target"]["name"] == "Legacy Method"
+        assert [item["text"] for item in legacy_resolved["evidence"]] == [
+            "The Legacy Method is evaluated in this section."
+        ]
+    finally:
+        with driver.session(database=database) as session:
+            session.run(
+                "MATCH (n {projectId: $projectId, buildId: $buildId}) DETACH DELETE n",
+                projectId=str(project_id),
+                buildId=str(build_id),
+            ).consume()
+        driver.close()
 
 
 @pytest.mark.integration
@@ -473,6 +593,34 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
             reason="Relation invalidated by curator",
         )
         assert repository.curate(delete_relation)["status"] == "APPLIED"
+        deleted_relation_evidence = repository.evidence(
+            EvidenceRequest(
+                correlationId=correlation_id,
+                projectId=project_id,
+                requestedByUserId=user_id,
+                requestedByMemberId=member_id,
+                buildId=build_id,
+                targetType=TargetType.RELATION,
+                targetId=claims[0].claim_id,
+            )
+        )
+        assert deleted_relation_evidence["assertions"] == []
+        assert deleted_relation_evidence["evidence"] == []
+        accepted_after_delete = repository.search_assertions(
+            AssertionSearchRequest(
+                correlationId=correlation_id,
+                projectId=project_id,
+                requestedByUserId=user_id,
+                requestedByMemberId=member_id,
+                buildId=build_id,
+                status=AssertionStatus.ACCEPTED,
+                page=0,
+                size=20,
+            )
+        )
+        assert str(claims[0].claim_id) not in {
+            item["assertionId"] for item in accepted_after_delete["items"]
+        }
 
         merge = CurationRequest(
             correlationId=correlation_id,

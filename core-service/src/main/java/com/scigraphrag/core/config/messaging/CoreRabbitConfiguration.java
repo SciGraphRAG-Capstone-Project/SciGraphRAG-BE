@@ -111,6 +111,13 @@ public class CoreRabbitConfiguration {
     }
 
     @Bean
+    Binding graphBuildStartedBinding(Queue coreAiEventQueue, DirectExchange aiEventExchange) {
+        return BindingBuilder.bind(coreAiEventQueue)
+                .to(aiEventExchange)
+                .with(CoreRabbitTopology.GRAPH_BUILD_STARTED_KEY);
+    }
+
+    @Bean
     Binding operationFailedBinding(Queue coreAiEventQueue, DirectExchange aiEventExchange) {
         return BindingBuilder.bind(coreAiEventQueue)
                 .to(aiEventExchange)

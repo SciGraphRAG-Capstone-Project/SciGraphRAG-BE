@@ -77,11 +77,13 @@ core:
       embedding-max-input-tokens: ${CORE_GRAPH_EMBEDDING_MAX_INPUT_TOKENS:}
   paper:
     processing:
-      configuration-id: ${CORE_PAPER_PROCESSING_CONFIG_ID:docling-v1}
+      configuration-id: ${CORE_PAPER_PROCESSING_CONFIG_ID:docling-semantic-v1}
       max-file-size-bytes: ${CORE_PAPER_PROCESSING_MAX_FILE_SIZE_BYTES:52428800}
       max-pages: ${CORE_PAPER_PROCESSING_MAX_PAGES:500}
       timeout-seconds: ${CORE_PAPER_PROCESSING_TIMEOUT_SECONDS:300}
       chunk-max-characters: ${CORE_PAPER_CHUNK_MAX_CHARACTERS:4000}
+      chunk-min-characters: ${CORE_PAPER_CHUNK_MIN_CHARACTERS:400}
+      semantic-similarity-threshold: ${CORE_PAPER_SEMANTIC_SIMILARITY_THRESHOLD:0.35}
       source-language: ${CORE_PAPER_SOURCE_LANGUAGE:und}
     semantic-scholar:
       base-url: ${CORE_PAPER_SEMANTIC_SCHOLAR_BASE_URL:https://api.semanticscholar.org}

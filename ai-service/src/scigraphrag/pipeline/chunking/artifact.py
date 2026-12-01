@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from hashlib import sha256
+from math import sqrt
 
 from scigraphrag.pipeline.source.artifact import (
     CanonicalParseArtifact,
@@ -32,13 +33,22 @@ class ChunkingConfig:
 
     configuration_id: str
     max_characters: int
-    chunker_version: str = "structure-aware-v1"
+    min_characters: int = 1
+    similarity_threshold: float = 0.35
+    semantic_model: str = "lexical-fallback-v1"
+    chunker_version: str = "semantic-v1"
 
     def __post_init__(self) -> None:
         if not self.configuration_id.strip():
             raise ValueError("configuration_id must not be blank")
         if self.max_characters < 1:
             raise ValueError("max_characters must be positive")
+        if self.min_characters < 1 or self.min_characters > self.max_characters:
+            raise ValueError("min_characters must be within [1, max_characters]")
+        if not 0.0 <= self.similarity_threshold <= 1.0:
+            raise ValueError("similarity_threshold must be within [0,1]")
+        if not self.semantic_model.strip():
+            raise ValueError("semantic_model must not be blank")
         if not self.chunker_version.strip():
             raise ValueError("chunker_version must not be blank")
 
@@ -46,6 +56,9 @@ class ChunkingConfig:
         return {
             "configurationId": self.configuration_id,
             "maxCharacters": self.max_characters,
+            "minCharacters": self.min_characters,
+            "similarityThreshold": self.similarity_threshold,
+            "semanticModel": self.semantic_model,
             "chunkerVersion": self.chunker_version,
         }
 
@@ -153,51 +166,64 @@ def build_chunk_artifact(
     *,
     configuration: ChunkingConfig,
     source_language: str = "und",
+    semantic_vectors: tuple[tuple[float, ...], ...] | None = None,
 ) -> ChunkArtifact:
-    """Create exact-source chunks without model calls or offset rewriting."""
+    """Create semantic-boundary chunks without rewriting immutable source text."""
     language = _validated_language(source_language)
     reference_text = parse_artifact.reference_text
     components, component_anchors = _component_registry(parse_artifact)
     references = tuple(
         element for element in parse_artifact.elements if element.label.casefold() == "reference"
     )
+    units = _semantic_units(parse_artifact, configuration.max_characters)
+    vectors = semantic_vectors or tuple(
+        _lexical_semantic_vector(reference_text[unit.start : unit.end]) for unit in units
+    )
+    _validate_semantic_vectors(units, vectors)
     chunks: list[ScientificChunk] = []
     section_path: tuple[str, ...] = ()
-    pending: list[ParsedElement] = []
+    pending: list[_SemanticUnit] = []
+    previous_vector: tuple[float, ...] | None = None
 
     def flush() -> None:
+        nonlocal previous_vector
         if not pending:
             return
-        for start, end, elements in _bounded_spans(
-            reference_text,
-            tuple(pending),
-            configuration.max_characters,
-        ):
-            chunks.append(
-                _build_chunk(
-                    parse_artifact=parse_artifact,
-                    configuration=configuration,
-                    source_language=language,
-                    section_path=section_path,
-                    start=start,
-                    end=end,
-                    elements=elements,
-                    components=components,
-                    component_anchors=component_anchors,
-                    references=references,
-                )
+        chunks.append(
+            _build_chunk(
+                parse_artifact=parse_artifact,
+                configuration=configuration,
+                source_language=language,
+                section_path=section_path,
+                start=pending[0].start,
+                end=pending[-1].end,
+                elements=_unit_elements(tuple(pending)),
+                components=components,
+                component_anchors=component_anchors,
+                references=references,
             )
+        )
         pending.clear()
+        previous_vector = None
 
-    for element in parse_artifact.elements:
-        _validate_element_slice(reference_text, element)
-        normalized_label = element.label.casefold()
+    for unit, vector in zip(units, vectors, strict=True):
+        normalized_label = unit.elements[0].label.casefold()
         if normalized_label in _SECTION_LABELS:
             flush()
-            section_path = (element.text,)
-        if pending and element.end_offset - pending[0].start_offset > configuration.max_characters:
+            section_path = (unit.elements[0].text,)
+        proposed_size = unit.end - pending[0].start if pending else unit.end - unit.start
+        if pending and proposed_size > configuration.max_characters:
             flush()
-        pending.append(element)
+        elif (
+            pending
+            and previous_vector is not None
+            and pending[-1].end - pending[0].start >= configuration.min_characters
+            and _cosine_similarity(previous_vector, vector) < configuration.similarity_threshold
+        ):
+            flush()
+        pending.append(unit)
+        if normalized_label not in _SECTION_LABELS:
+            previous_vector = vector
     flush()
 
     linked_refs = {component.source_ref for chunk in chunks for component in chunk.component_refs}
@@ -228,6 +254,87 @@ def build_chunk_artifact(
         standalone_component_refs=standalone,
         artifact_sha256=_json_sha256(payload),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _SemanticUnit:
+    start: int
+    end: int
+    elements: tuple[ParsedElement, ...]
+
+
+def semantic_chunk_inputs(
+    parse_artifact: CanonicalParseArtifact, max_characters: int
+) -> tuple[str, ...]:
+    """Return the exact source spans that require semantic embeddings."""
+    if max_characters < 1:
+        raise ValueError("max_characters must be positive")
+    return tuple(
+        parse_artifact.reference_text[unit.start : unit.end]
+        for unit in _semantic_units(parse_artifact, max_characters)
+    )
+
+
+def _semantic_units(
+    parse_artifact: CanonicalParseArtifact, max_characters: int
+) -> tuple[_SemanticUnit, ...]:
+    units: list[_SemanticUnit] = []
+    for element in parse_artifact.elements:
+        _validate_element_slice(parse_artifact.reference_text, element)
+        spans = (
+            ((element.start_offset, element.end_offset),)
+            if element.end_offset - element.start_offset <= max_characters
+            else _split_text_span(
+                parse_artifact.reference_text,
+                element.start_offset,
+                element.end_offset,
+                max_characters,
+            )
+        )
+        units.extend(_SemanticUnit(start, end, (element,)) for start, end in spans)
+    return tuple(units)
+
+
+def _unit_elements(units: tuple[_SemanticUnit, ...]) -> tuple[ParsedElement, ...]:
+    result: list[ParsedElement] = []
+    seen: set[str] = set()
+    for unit in units:
+        for element in unit.elements:
+            if element.element_id not in seen:
+                result.append(element)
+                seen.add(element.element_id)
+    return tuple(result)
+
+
+def _validate_semantic_vectors(
+    units: tuple[_SemanticUnit, ...], vectors: tuple[tuple[float, ...], ...]
+) -> None:
+    if len(vectors) != len(units):
+        raise ValueError("semantic vector count must match semantic chunk inputs")
+    if not units:
+        return
+    dimensions = {len(vector) for vector in vectors}
+    if dimensions == {0} or len(dimensions) != 1:
+        raise ValueError("semantic vectors must have one non-zero shared dimension")
+    if any(not all(float("-inf") < value < float("inf") for value in vector) for vector in vectors):
+        raise ValueError("semantic vectors must contain only finite values")
+
+
+def _cosine_similarity(left: tuple[float, ...], right: tuple[float, ...]) -> float:
+    numerator = sum(a * b for a, b in zip(left, right, strict=True))
+    left_norm = sqrt(sum(value * value for value in left))
+    right_norm = sqrt(sum(value * value for value in right))
+    if left_norm == 0.0 or right_norm == 0.0:
+        return 0.0
+    return numerator / (left_norm * right_norm)
+
+
+def _lexical_semantic_vector(text: str) -> tuple[float, ...]:
+    vector = [0.0] * 64
+    for token in re.findall(r"\w+", text.casefold(), flags=re.UNICODE):
+        digest = sha256(token.encode("utf-8")).digest()
+        vector[int.from_bytes(digest[:2], "big") % len(vector)] += 1.0
+    return tuple(vector)
 
 
 def _build_chunk(

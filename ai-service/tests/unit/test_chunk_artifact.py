@@ -18,7 +18,7 @@ from scigraphrag.pipeline.source.artifact import (
 
 
 @pytest.mark.unit
-def test_builds_structure_aware_chunks_with_exact_multilingual_lineage() -> None:
+def test_builds_semantic_chunks_with_exact_multilingual_lineage() -> None:
     parsed = _parse_artifact()
     config = ChunkingConfig(configuration_id="chunk-v1", max_characters=180)
 
@@ -36,11 +36,43 @@ def test_builds_structure_aware_chunks_with_exact_multilingual_lineage() -> None
         assert parsed.reference_text[chunk.start_offset : chunk.end_offset] == chunk.text
         assert chunk.source_language == "vi"
         assert chunk.source_attribution == "source_paper"
+        assert chunk.chunker_version == "semantic-v1"
         assert len(chunk.sha256) == 64
 
     results_chunks = [chunk for chunk in first.chunks if chunk.section_path == ("Results",)]
     assert results_chunks
     assert all(len(chunk.text) <= config.max_characters for chunk in first.chunks)
+
+
+@pytest.mark.unit
+def test_starts_a_new_chunk_at_a_low_similarity_semantic_boundary() -> None:
+    parsed = _parse_artifact(
+        raw_elements=[
+            RawParsedElement("title", "Study", (1,), "#/texts/0"),
+            RawParsedElement("text", "Graph retrieval improves search quality.", (1,), "#/texts/1"),
+            RawParsedElement(
+                "text", "Retrieval quality improves with graph context.", (1,), "#/texts/2"
+            ),
+            RawParsedElement(
+                "text", "The trial reports adverse clinical events.", (1,), "#/texts/3"
+            ),
+        ]
+    )
+    artifact = build_chunk_artifact(
+        parsed,
+        configuration=ChunkingConfig(
+            configuration_id="semantic-test",
+            max_characters=500,
+            min_characters=20,
+            similarity_threshold=0.5,
+            semantic_model="test-embedding-v1",
+        ),
+        semantic_vectors=((0.0, 0.0), (1.0, 0.0), (0.9, 0.1), (0.0, 1.0)),
+    )
+
+    assert len(artifact.chunks) == 2
+    assert "graph context" in artifact.chunks[0].text
+    assert artifact.chunks[1].text == "The trial reports adverse clinical events."
 
 
 @pytest.mark.unit
@@ -115,7 +147,7 @@ def test_hash_changes_with_effective_chunking_configuration() -> None:
 
     compact = build_chunk_artifact(
         parsed,
-        configuration=ChunkingConfig(configuration_id="compact", max_characters=80),
+        configuration=ChunkingConfig(configuration_id="compact", max_characters=35),
     )
     broad = build_chunk_artifact(
         parsed,

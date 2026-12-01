@@ -41,6 +41,25 @@ class GraphBuildQueryServiceTest {
     }
 
     @Test
+    void buildDetailReturnsOrderedDurableStageHistory() {
+        member(ProjectStatus.ACTIVE, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
+        when(repository.find(project, build)).thenReturn(row());
+        OffsetDateTime queued = OffsetDateTime.parse("2026-12-01T00:00:00Z");
+        OffsetDateTime running = queued.plusSeconds(2);
+        when(repository.stageHistory(project, build))
+                .thenReturn(
+                        List.of(
+                                new Object[] {"QUEUED", queued},
+                                new Object[] {"RUNNING", running}));
+
+        var result = service.get(actor, project, build);
+
+        assertThat(result.stageHistory())
+                .extracting(GraphBuildQueryService.Stage::status)
+                .containsExactly("QUEUED", "RUNNING");
+    }
+
+    @Test
     void archivedProjectBuildRemainsReadable() {
         member(ProjectStatus.ARCHIVED, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
         when(repository.active(project)).thenReturn(row());

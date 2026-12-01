@@ -7,6 +7,8 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scigraphrag.core.common.exception.ApiException;
+import com.scigraphrag.core.modules.graph.service.impl.GraphBuildCandidateJpaRepository.OntologySnapshot;
+import com.scigraphrag.core.modules.graph.service.impl.GraphBuildCandidateJpaRepository.OntologyTerm;
 import com.scigraphrag.core.modules.paper.service.port.PaperStoragePort;
 import java.io.InputStream;
 import java.util.List;
@@ -23,6 +25,12 @@ class GraphBuildManifestServiceTest {
     private final UUID buildId = UUID.randomUUID();
     private final UUID memberId = UUID.randomUUID();
     private final UUID ontologyId = UUID.randomUUID();
+    private final OntologySnapshot ontology =
+            new OntologySnapshot(
+                    "v1",
+                    List.of(new OntologyTerm("CS", "Computer Science", null)),
+                    List.of(new OntologyTerm("METHOD", "Method", null)),
+                    List.of(new OntologyTerm("USES", "Uses", null)));
     private final UUID paperId = UUID.randomUUID();
 
     @Test
@@ -50,6 +58,7 @@ class GraphBuildManifestServiceTest {
                         buildId,
                         memberId,
                         ontologyId,
+                        ontology,
                         "pipeline-v1",
                         Map.of("embeddingRevision", "pinned-revision"),
                         List.of(source));
@@ -69,6 +78,20 @@ class GraphBuildManifestServiceTest {
                 .isEqualTo(paperId.toString());
         assertThat(json.required("papers").get(0).required("processing").required("runId").asText())
                 .isEqualTo(run.runId().toString());
+        assertThat(
+                        json.required("ontology")
+                                .required("domainPath")
+                                .get(0)
+                                .required("code")
+                                .asText())
+                .isEqualTo("CS");
+        assertThat(
+                        json.required("ontology")
+                                .required("entityTypes")
+                                .get(0)
+                                .required("code")
+                                .asText())
+                .isEqualTo("METHOD");
         assertThat(manifest.sha256())
                 .isEqualTo(
                         java.util.HexFormat.of()
@@ -86,6 +109,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         Map.of(),
                                         List.of(mock(GraphBuildInputService.SourceInput.class))))
@@ -111,6 +135,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         Map.of("embeddingRevision", "pinned-revision"),
                                         List.of(source)))
@@ -145,6 +170,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         pins,
                                         List.of(source)))
@@ -156,6 +182,7 @@ class GraphBuildManifestServiceTest {
                                         null,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         pins,
                                         List.of(source)))
@@ -167,6 +194,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         null,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         pins,
                                         List.of(source)))
@@ -178,6 +206,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         null,
+                                        ontology,
                                         "pipeline-v1",
                                         pins,
                                         List.of(source)))
@@ -189,6 +218,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         null,
                                         pins,
                                         List.of(source)))
@@ -200,6 +230,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         pins,
                                         List.of()))
@@ -211,6 +242,7 @@ class GraphBuildManifestServiceTest {
                                         buildId,
                                         memberId,
                                         ontologyId,
+                                        ontology,
                                         "pipeline-v1",
                                         pins,
                                         List.of(source, source)))

@@ -41,7 +41,7 @@ def test_parses_synthetic_scientific_pdf_with_canonical_integrity(tmp_path: Path
     chunk_artifact = build_chunk_artifact(
         artifact,
         configuration=ChunkingConfig(
-            configuration_id="structure-aware-v1-test",
+            configuration_id="semantic-v1-test",
             max_characters=500,
         ),
         source_language="en",

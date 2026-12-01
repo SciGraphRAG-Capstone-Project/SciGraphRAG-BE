@@ -65,12 +65,12 @@ async def run_worker(settings: WorkerSettings) -> None:
             endpoint_url=settings.s3_endpoint_url,
             region_name=settings.aws_region,
         )
-        use_case = ProcessPaper(DoclingPdfParser(), sources, artifacts)
         embeddings = OpenAICompatibleEmbeddingProvider(
             models.embedding,
             dimensions=models.embedding_dimensions,
             timeout_seconds=models.request_timeout_seconds,
         )
+        use_case = ProcessPaper(DoclingPdfParser(), sources, artifacts, embeddings)
         llm = OpenAICompatibleLlmProvider(
             models.llm,
             timeout_seconds=models.request_timeout_seconds,

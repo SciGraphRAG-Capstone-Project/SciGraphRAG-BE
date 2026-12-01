@@ -40,7 +40,9 @@ public class CurationService {
             UUID correlationId,
             String idempotencyKey,
             CurationActionRequest request) {
-        var scope = access.require(actorId, projectId, ProjectPermissionCode.GRAPH_CURATE, true);
+        var scope =
+                access.require(
+                        actorId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, true);
         boolean merge =
                 request.actionType() == CurationActionRequest.ActionType.MERGE_EXISTING_ENTITIES;
         if (merge != (request.mergeTargetEntityId() != null)
@@ -58,7 +60,9 @@ public class CurationService {
         input.put("reason", request.reason().trim());
         input.put("context", request.context());
         String hash = hash(input);
-        if (scope.role() == ProjectRole.CURATOR) {
+        if (scope.role() == ProjectRole.CURATOR || scope.role() == ProjectRole.RESEARCHER) {
+            String approvalStatus =
+                    scope.role() == ProjectRole.RESEARCHER ? "PENDING_CURATOR" : "PENDING_OWNER";
             var action =
                     repository.reserveRequest(
                             UUID.randomUUID(),
@@ -70,6 +74,8 @@ public class CurationService {
                             request.mergeTargetEntityId(),
                             request.reason().trim(),
                             json(request.context()),
+                            scope.role().name(),
+                            approvalStatus,
                             idempotencyKey,
                             hash,
                             correlationId,
@@ -80,9 +86,13 @@ public class CurationService {
                         ErrorCode.IDEMPOTENCY_CONFLICT,
                         "Idempotency key was already used for a different curation request");
             }
-            return new Result(action.id(), "PENDING_APPROVAL");
+            return new Result(
+                    action.id(),
+                    scope.role() == ProjectRole.RESEARCHER
+                            ? "PENDING_CURATOR_REVIEW"
+                            : "PENDING_OWNER_APPROVAL");
         }
-        if (scope.role() != ProjectRole.OWNER) throw deniedOwnerOrCurator();
+        if (scope.role() != ProjectRole.OWNER) throw deniedCurationRequest();
         var reservation =
                 repository.reserve(
                         UUID.randomUUID(),
@@ -147,19 +157,14 @@ public class CurationService {
     }
 
     public RequestPage list(UUID actorId, UUID projectId, String status, int page, int size) {
-        var scope = owner(actorId, projectId);
-        String normalized =
-                status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)
-                        ? null
-                        : status.toUpperCase();
-        if (normalized != null
-                && !List.of("PENDING", "APPROVED", "REJECTED").contains(normalized)) {
-            throw new ApiException(
-                    HttpStatus.UNPROCESSABLE_ENTITY,
-                    ErrorCode.VALIDATION_ERROR,
-                    "Unsupported curation request status");
+        var scope = reviewer(actorId, projectId);
+        String normalized = normalizeRequestStatus(status, scope.role());
+        if (scope.role() == ProjectRole.CURATOR && "PENDING".equalsIgnoreCase(status)) {
+            normalized = "PENDING_CURATOR";
         }
-        var result = repository.list(scope.projectId(), normalized, page, size);
+        var result =
+                repository.listForReviewer(
+                        scope.projectId(), scope.role().name(), normalized, page, size);
         int totalPages = (int) Math.ceil((double) result.total() / size);
         return new RequestPage(
                 result.items().stream().map(this::view).toList(),
@@ -168,8 +173,29 @@ public class CurationService {
     }
 
     public RequestView get(UUID actorId, UUID projectId, UUID requestId) {
-        owner(actorId, projectId);
+        var scope = reviewer(actorId, projectId);
         RequestRecord request = repository.find(projectId, requestId);
+        if (request == null || !canReview(scope.role(), request)) throw notFound();
+        return view(request);
+    }
+
+    public RequestPage listMine(UUID actorId, UUID projectId, String status, int page, int size) {
+        var scope =
+                access.require(
+                        actorId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, false);
+        String normalized = normalizeRequestStatus(status, scope.role());
+        var result =
+                repository.listByRequester(
+                        scope.projectId(), scope.memberId(), normalized, page, size);
+        return page(result, page, size);
+    }
+
+    public RequestView getMine(UUID actorId, UUID projectId, UUID requestId) {
+        var scope =
+                access.require(
+                        actorId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, false);
+        RequestRecord request =
+                repository.findByRequester(scope.projectId(), requestId, scope.memberId());
         if (request == null) throw notFound();
         return view(request);
     }
@@ -181,10 +207,12 @@ public class CurationService {
             UUID correlationId,
             String idempotencyKey,
             CurationDecisionRequest decision) {
-        var scope = owner(actorId, projectId);
+        var scope = reviewer(actorId, projectId);
         RequestRecord existing = repository.find(projectId, requestId);
-        if (existing == null) throw notFound();
-        if ("PENDING".equals(existing.approvalStatus())
+        if (existing == null || !canReview(scope.role(), existing)) throw notFound();
+        String expectedPending =
+                scope.role() == ProjectRole.CURATOR ? "PENDING_CURATOR" : "PENDING_OWNER";
+        if (expectedPending.equals(existing.approvalStatus())
                 && !scope.buildId().equals(existing.buildId())) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -197,22 +225,32 @@ public class CurationService {
         decisionInput.put("reason", trimToNull(decision.reason()));
         String decisionHash = hash(decisionInput);
         var reservation =
-                repository.decide(
-                        projectId,
-                        requestId,
-                        scope.memberId(),
-                        decision.decision().name(),
-                        trimToNull(decision.reason()),
-                        idempotencyKey,
-                        decisionHash,
-                        clock.instant());
+                scope.role() == ProjectRole.CURATOR
+                        ? repository.decideAsCurator(
+                                projectId,
+                                requestId,
+                                scope.memberId(),
+                                decision.decision().name(),
+                                trimToNull(decision.reason()),
+                                idempotencyKey,
+                                decisionHash,
+                                clock.instant())
+                        : repository.decide(
+                                projectId,
+                                requestId,
+                                scope.memberId(),
+                                decision.decision().name(),
+                                trimToNull(decision.reason()),
+                                idempotencyKey,
+                                decisionHash,
+                                clock.instant());
         if (reservation.request() == null) throw notFound();
         if (reservation.replay()) {
             return new Result(
                     requestId,
                     "REJECTED".equals(reservation.request().approvalStatus())
                             ? "REJECTED"
-                            : reservation.request().applicationStatus());
+                            : resultStatus(scope.role(), reservation.request()));
         }
         if (!reservation.executeProvider()) {
             throw new ApiException(
@@ -222,6 +260,9 @@ public class CurationService {
         }
         if (decision.decision() == CurationDecisionRequest.Decision.REJECT) {
             return new Result(requestId, "REJECTED");
+        }
+        if (scope.role() == ProjectRole.CURATOR) {
+            return new Result(requestId, "PENDING_OWNER_APPROVAL");
         }
         RequestRecord request = reservation.request();
         try {
@@ -268,15 +309,42 @@ public class CurationService {
         }
     }
 
-    private GraphAccessService.Access owner(UUID actorId, UUID projectId) {
+    private GraphAccessService.Access reviewer(UUID actorId, UUID projectId) {
         var scope = access.require(actorId, projectId, ProjectPermissionCode.GRAPH_CURATE, true);
-        if (scope.role() != ProjectRole.OWNER) {
+        if (scope.role() != ProjectRole.OWNER && scope.role() != ProjectRole.CURATOR) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
                     ErrorCode.PERMISSION_DENIED,
-                    "Only the Project Owner can review curation requests");
+                    "Only a Project Curator or Owner can review curation requests");
         }
         return scope;
+    }
+
+    private String normalizeRequestStatus(String status, ProjectRole role) {
+        String normalized =
+                status == null || status.isBlank() || "ALL".equalsIgnoreCase(status)
+                        ? null
+                        : status.toUpperCase();
+        if ("PENDING".equals(normalized)) {
+            normalized = role == ProjectRole.RESEARCHER ? "PENDING_CURATOR" : "PENDING_OWNER";
+        }
+        if (normalized != null
+                && !List.of("PENDING_CURATOR", "PENDING_OWNER", "APPROVED", "REJECTED")
+                        .contains(normalized)) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Unsupported curation request status");
+        }
+        return normalized;
+    }
+
+    private RequestPage page(CurationActionJpaRepository.RequestPage result, int page, int size) {
+        int totalPages = (int) Math.ceil((double) result.total() / size);
+        return new RequestPage(
+                result.items().stream().map(this::view).toList(),
+                new Page(
+                        page, size, result.total(), totalPages, page == 0, page + 1 >= totalPages));
     }
 
     private RequestView view(RequestRecord value) {
@@ -287,6 +355,7 @@ public class CurationService {
                     value.requesterMemberId(),
                     value.requesterName(),
                     value.requesterEmail(),
+                    value.requesterRole(),
                     value.actionType(),
                     value.targetId(),
                     value.mergeTargetEntityId(),
@@ -295,6 +364,10 @@ public class CurationService {
                     value.approvalStatus(),
                     value.applicationStatus(),
                     value.createdAt(),
+                    value.curatorReviewerMemberId(),
+                    value.curatorReviewerName(),
+                    value.curatorReviewedAt(),
+                    value.curatorReviewReason(),
                     value.reviewerMemberId(),
                     value.reviewerName(),
                     value.reviewedAt(),
@@ -317,11 +390,27 @@ public class CurationService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
-    private static ApiException deniedOwnerOrCurator() {
+    private static boolean canReview(ProjectRole role, RequestRecord request) {
+        return role == ProjectRole.OWNER
+                ? "CURATOR".equals(request.requesterRole())
+                        || (request.curatorReviewerMemberId() != null
+                                && (!"REJECTED".equals(request.approvalStatus())
+                                        || request.reviewerMemberId() != null))
+                : "RESEARCHER".equals(request.requesterRole());
+    }
+
+    private static String resultStatus(ProjectRole role, RequestRecord request) {
+        if (role == ProjectRole.CURATOR && "PENDING_OWNER".equals(request.approvalStatus())) {
+            return "PENDING_OWNER_APPROVAL";
+        }
+        return request.applicationStatus();
+    }
+
+    private static ApiException deniedCurationRequest() {
         return new ApiException(
                 HttpStatus.FORBIDDEN,
                 ErrorCode.PERMISSION_DENIED,
-                "Only the Project Owner or Curator can submit curation actions");
+                "This Project role cannot submit graph correction requests");
     }
 
     private static ApiException notFound() {
@@ -339,6 +428,7 @@ public class CurationService {
             UUID requestedByMemberId,
             String requestedByName,
             String requestedByEmail,
+            String requestedByRole,
             String actionType,
             UUID targetId,
             UUID mergeTargetEntityId,
@@ -347,6 +437,10 @@ public class CurationService {
             String approvalStatus,
             String applicationStatus,
             java.time.Instant createdAt,
+            UUID curatorReviewedByMemberId,
+            String curatorReviewedByName,
+            java.time.Instant curatorReviewedAt,
+            String curatorReviewReason,
             UUID reviewedByMemberId,
             String reviewedByName,
             java.time.Instant reviewedAt,

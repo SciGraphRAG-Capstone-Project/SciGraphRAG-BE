@@ -1,0 +1,15 @@
+{
+  "messageId": "20000000-0000-4000-8000-000000000001",
+  "messageType": "GRAPH_BUILD_STARTED",
+  "schemaVersion": 1,
+  "producer": "ai-worker",
+  "correlationId": "20000000-0000-4000-8000-000000000002",
+  "aggregateId": "10000000-0000-4000-8000-000000000003",
+  "occurredAt": "2026-12-01T00:00:00Z",
+  "data": {
+    "projectId": "10000000-0000-4000-8000-000000000004",
+    "jobId": "10000000-0000-4000-8000-000000000005",
+    "buildId": "10000000-0000-4000-8000-000000000003",
+    "manifestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

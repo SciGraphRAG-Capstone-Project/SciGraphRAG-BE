@@ -35,12 +35,19 @@ class _Llm:
         return StructuredGenerationResult(
             value={
                 "entities": [
-                    {"localId": "e1", "name": "Aspirin", "type": "DRUG", "aliases": []},
+                    {
+                        "localId": "e1",
+                        "name": "Aspirin",
+                        "type": "DRUG",
+                        "aliases": [],
+                        "mentionQuote": "Aspirin",
+                    },
                     {
                         "localId": "e2",
                         "name": "Fever",
                         "type": "CONDITION",
                         "aliases": [],
+                        "mentionQuote": "fever",
                     },
                 ],
                 "claims": [
@@ -53,7 +60,7 @@ class _Llm:
                         "polarity": "POSITIVE",
                         "modality": "ASSERTED",
                         "context": "Adults",
-                        "qualifiers": {"population": "adults"},
+                        "qualifiers": [{"name": "population", "value": "adults"}],
                         "status": "ACCEPTED",
                         "judge": {
                             "grammar": 0.8,

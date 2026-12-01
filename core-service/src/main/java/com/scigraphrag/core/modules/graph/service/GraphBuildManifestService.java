@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.graph.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
+import com.scigraphrag.core.modules.graph.service.impl.GraphBuildCandidateJpaRepository.OntologySnapshot;
 import com.scigraphrag.core.modules.paper.service.port.PaperStoragePort;
 import java.io.ByteArrayInputStream;
 import java.security.MessageDigest;
@@ -27,6 +28,7 @@ public class GraphBuildManifestService {
             UUID buildId,
             UUID requesterMemberId,
             UUID ontologyReleaseId,
+            OntologySnapshot ontology,
             String pipelineConfigId,
             Map<String, String> pinnedScientificConfig,
             List<GraphBuildInputService.SourceInput> selected) {
@@ -34,6 +36,11 @@ public class GraphBuildManifestService {
                 || buildId == null
                 || requesterMemberId == null
                 || ontologyReleaseId == null
+                || ontology == null
+                || ontology.domainPath() == null
+                || ontology.domainPath().isEmpty()
+                || ontology.entityTypes() == null
+                || ontology.relationTypes() == null
                 || pipelineConfigId == null
                 || pipelineConfigId.isBlank()
                 || pinnedScientificConfig == null
@@ -82,6 +89,7 @@ public class GraphBuildManifestService {
             fields.put("buildId", buildId);
             fields.put("requestedByMemberId", requesterMemberId);
             fields.put("ontologyReleaseId", ontologyReleaseId);
+            fields.put("ontology", ontology);
             fields.put("pipelineConfigId", pipelineConfigId);
             fields.put("scientificConfig", new java.util.TreeMap<>(pinnedScientificConfig));
             fields.put("papers", papers);

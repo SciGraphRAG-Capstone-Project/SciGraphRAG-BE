@@ -15,6 +15,8 @@ import java.util.Collections;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class GraphBuildResultServiceTest {
     private final EntityManager em = mock(EntityManager.class);
@@ -39,6 +41,30 @@ class GraphBuildResultServiceTest {
     }
 
     @Test
+    void activationWaitsUntilValidationTransactionCommits() throws Exception {
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThat(service.accept(fixture("graph-built-v1.json"))).isTrue();
+            verifyNoInteractions(activation);
+
+            for (TransactionSynchronization synchronization :
+                    TransactionSynchronizationManager.getSynchronizations()) {
+                synchronization.afterCommit();
+            }
+
+            verify(activation)
+                    .applyResult(
+                            projectId,
+                            buildId,
+                            jobId,
+                            hash,
+                            new GraphActivationService.GateResult(true, true, true, true));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
     void successfulResultPassesAllGatesToAtomicActivation() throws Exception {
         when(activation.applyResult(eq(projectId), eq(buildId), eq(jobId), eq(hash), any()))
                 .thenReturn(true);
@@ -52,6 +78,38 @@ class GraphBuildResultServiceTest {
                         new GraphActivationService.GateResult(true, true, true, true));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("quality_summary")));
         verify(em).createNativeQuery(argThat(sql -> sql.contains("UPDATE inbox_events")));
+    }
+
+    @Test
+    void durableStartedEventMovesQueuedBuildAndJobToRunning() throws Exception {
+        when(query.getResultList())
+                .thenReturn(Collections.singletonList(new Object[] {"QUEUED", jobId, hash}));
+
+        assertThat(service.started(fixture("graph-build-started-v1.json"))).isTrue();
+
+        verify(em)
+                .createNativeQuery(
+                        argThat(
+                                sql ->
+                                        sql.contains("UPDATE graph_builds")
+                                                && sql.contains("SET status='RUNNING'")));
+        verify(em)
+                .createNativeQuery(
+                        argThat(
+                                sql ->
+                                        sql.contains("graph_build_status_history")
+                                                && sql.contains("'RUNNING'")));
+    }
+
+    @Test
+    void startedEventIdentityRejectsAConflictingRedelivery() throws Exception {
+        when(query.executeUpdate()).thenReturn(0);
+        when(query.getSingleResult()).thenReturn(null, "f".repeat(64));
+
+        assertThatThrownBy(() -> service.started(fixture("graph-build-started-v1.json")))
+                .isInstanceOf(ApiException.class);
+
+        verify(em, never()).createNativeQuery(argThat(sql -> sql.contains("UPDATE graph_builds")));
     }
 
     @Test
@@ -83,6 +141,30 @@ class GraphBuildResultServiceTest {
                                 .formatHex(MessageDigest.getInstance("SHA-256").digest(body)));
         assertThat(service.accept(body)).isFalse();
         verifyNoInteractions(activation);
+    }
+
+    @Test
+    void exactResultRedeliveryCompletesBuildLeftInValidating() throws Exception {
+        byte[] body = fixture("graph-built-v1.json");
+        when(query.executeUpdate()).thenReturn(0);
+        when(query.getSingleResult())
+                .thenReturn(
+                        java.util.HexFormat.of()
+                                .formatHex(MessageDigest.getInstance("SHA-256").digest(body)));
+        when(query.getResultList())
+                .thenReturn(
+                        Collections.singletonList(projectId),
+                        Collections.singletonList(new Object[] {"VALIDATING", jobId, hash}));
+
+        assertThat(service.accept(body)).isFalse();
+
+        verify(activation)
+                .applyResult(
+                        projectId,
+                        buildId,
+                        jobId,
+                        hash,
+                        new GraphActivationService.GateResult(true, true, true, true));
     }
 
     @Test

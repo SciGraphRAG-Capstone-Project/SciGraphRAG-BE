@@ -12,6 +12,8 @@ import java.util.Collections;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 class GraphActivationServiceTest {
     private final EntityManager em = mock(EntityManager.class);
@@ -30,6 +32,22 @@ class GraphActivationServiceTest {
         when(query.getResultList())
                 .thenReturn(Collections.singletonList(new Object[] {"VALIDATING", hash, jobId}));
         when(query.executeUpdate()).thenReturn(1);
+    }
+
+    @Test
+    void activationStartsANewTransactionAfterValidationCommits() throws Exception {
+        Transactional boundary =
+                GraphActivationService.class
+                        .getMethod(
+                                "applyResult",
+                                UUID.class,
+                                UUID.class,
+                                UUID.class,
+                                String.class,
+                                GraphActivationService.GateResult.class)
+                        .getAnnotation(Transactional.class);
+        assertThat(boundary).isNotNull();
+        assertThat(boundary.propagation()).isEqualTo(Propagation.REQUIRES_NEW);
     }
 
     @Test

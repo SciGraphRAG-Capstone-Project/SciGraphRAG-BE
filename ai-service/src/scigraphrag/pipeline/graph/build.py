@@ -1,8 +1,9 @@
 """Research-v1 graph extraction and Triple Context embedding assembly."""
 
 import json
+import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -10,6 +11,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from scigraphrag.application.dto.graph_build_message import (
     BuildPaperInput,
     GraphBuildManifest,
+    OntologyTerm,
 )
 from scigraphrag.application.ports.outbound.artifact_store import (
     ArtifactIntegrityError,
@@ -47,6 +49,12 @@ class GraphEvidence:
 
 
 @dataclass(frozen=True, slots=True)
+class GraphEntityMention:
+    entity_id: UUID
+    evidence: GraphEvidence
+
+
+@dataclass(frozen=True, slots=True)
 class GraphClaim:
     claim_id: UUID
     subject_entity_id: UUID
@@ -76,13 +84,22 @@ class ClaimStageValidationError(ValueError):
     """A single model-produced Claim failed deterministic stage validation."""
 
 
-EXTRACTION_CHECKPOINT_SCHEMA_VERSION = 1
+class EntityMentionValidationError(ValueError):
+    """A model-produced Entity could not be grounded in its source chunk."""
+
+
+EXTRACTION_CHECKPOINT_SCHEMA_VERSION = 2
 EXTRACTION_PROMPT = (
     "Extract only explicit scientific entities and source-grounded binary claims. "
-    "Evidence quotes must be exact substrings. Do not infer transitive relations. "
+    "Every entity mentionQuote and claim evidenceQuote must be an exact substring. "
+    "Represent qualifiers as name/value entries. Do not infer transitive relations. "
     "Claim endpoints must be distinct entities; never emit a self-relation. Use "
     "NEEDS_REVIEW when polarity, attribution, or endpoints are ambiguous. Judge every "
-    "claim with G/A/E/C values in [0,1]."
+    "claim with G/A/E/C values in [0,1]. "
+    "Use the supplied research domain to interpret terms. Prefer an ontology code whenever "
+    "the meaning matches either that code, its canonical name, or its description. Ontology "
+    "is preferred vocabulary, not a closed list: retain a concise new type or predicate when "
+    "no supplied ontology term has the same meaning. Never force an incorrect ontology match."
 )
 
 
@@ -97,7 +114,9 @@ class BuildGraphPackage:
     claims: tuple[GraphClaim, ...]
     embeddings: tuple[TripleEmbedding, ...]
     model_pins: dict[str, str]
+    entity_mentions: tuple[GraphEntityMention, ...] = ()
     rejected_claim_count: int = 0
+    rejected_entity_mention_count: int = 0
 
 
 class GraphExtractor:
@@ -125,9 +144,17 @@ class GraphExtractor:
         entities: dict[tuple[str, str], GraphEntity] = {}
         evidence_by_id: dict[UUID, GraphEvidence] = {}
         claims: list[GraphClaim] = []
+        entity_mentions: dict[UUID, GraphEntityMention] = {}
         rejected_claim_count = 0
+        rejected_entity_mention_count = 0
         triple_texts: list[str] = []
         triple_claims: list[UUID] = []
+        entity_type_lookup = _ontology_lookup(
+            manifest.ontology.entityTypes if manifest.ontology else ()
+        )
+        relation_type_lookup = _ontology_lookup(
+            manifest.ontology.relationTypes if manifest.ontology else ()
+        )
         for paper, artifact in zip(manifest.papers, chunk_artifacts, strict=True):
             self._validate_artifact(manifest, paper, artifact)
             for chunk in _chunks(artifact):
@@ -138,10 +165,14 @@ class GraphExtractor:
                 for item in _object_list(extracted, "entities"):
                     local_id = _required_text(item, "localId")
                     name = _required_text(item, "name")
-                    entity_type = _required_text(item, "type")
+                    extracted_type = _required_text(item, "type")
+                    entity_type = entity_type_lookup.get(
+                        _normalize(extracted_type), extracted_type.strip()
+                    )
                     key = (_normalize(name), _normalize(entity_type))
-                    entity = entities.get(key)
-                    if entity is None:
+                    existing_entity = entities.get(key)
+                    aliases = tuple(sorted(set(_string_list(item.get("aliases", [])))))
+                    if existing_entity is None:
                         entity = GraphEntity(
                             entity_id=uuid5(
                                 NAMESPACE_URL,
@@ -149,14 +180,30 @@ class GraphExtractor:
                             ),
                             canonical_name=name.strip(),
                             entity_type=entity_type.strip(),
-                            aliases=tuple(sorted(set(_string_list(item.get("aliases", []))))),
+                            aliases=aliases,
                         )
-                        entities[key] = entity
+                    elif aliases:
+                        merged_aliases = tuple(sorted(set((*existing_entity.aliases, *aliases))))
+                        entity = replace(existing_entity, aliases=merged_aliases)
+                    else:
+                        entity = existing_entity
+                    try:
+                        mention = self._entity_mention(manifest, paper, chunk, item, entity)
+                    except EntityMentionValidationError:
+                        rejected_entity_mention_count += 1
+                        continue
+                    entities[key] = entity
                     local_entities[local_id] = entity
+                    entity_mentions.setdefault(mention.evidence.evidence_id, mention)
                 for item in _object_list(extracted, "claims"):
                     try:
                         claim, evidence, triple = self._claim(
-                            manifest, paper, chunk, item, local_entities
+                            manifest,
+                            paper,
+                            chunk,
+                            item,
+                            local_entities,
+                            relation_type_lookup,
                         )
                     except ClaimStageValidationError:
                         rejected_claim_count += 1
@@ -199,7 +246,62 @@ class GraphExtractor:
             claims=tuple(sorted(claims, key=lambda item: str(item.claim_id))),
             embeddings=embeddings,
             model_pins=dict(manifest.scientificConfig),
+            entity_mentions=tuple(
+                sorted(entity_mentions.values(), key=lambda item: str(item.evidence.evidence_id))
+            ),
             rejected_claim_count=rejected_claim_count,
+            rejected_entity_mention_count=rejected_entity_mention_count,
+        )
+
+    @staticmethod
+    def _entity_mention(
+        manifest: GraphBuildManifest,
+        paper: BuildPaperInput,
+        chunk: JsonObject,
+        item: JsonObject,
+        entity: GraphEntity,
+    ) -> GraphEntityMention:
+        model_quote = _required_text(item, "mentionQuote")
+        chunk_text = _required_text(chunk, "text")
+        grounded = _grounded_substring(
+            chunk_text,
+            model_quote,
+            fallbacks=(entity.canonical_name, *entity.aliases),
+        )
+        if grounded is None:
+            raise EntityMentionValidationError(
+                "Entity mention could not be grounded in the source chunk"
+            )
+        quote, relative = grounded
+        chunk_id = _required_text(chunk, "chunkId")
+        evidence_id = uuid5(
+            NAMESPACE_URL,
+            f"{manifest.buildId}:{paper.paperId}:{chunk_id}:entity-mention:"
+            f"{entity.entity_id}:{relative}:{quote}",
+        )
+        start = _required_int(chunk, "startOffset") + relative
+        pages = chunk.get("pageNumbers", [])
+        page = pages[0] if isinstance(pages, list) and pages and isinstance(pages[0], int) else None
+        sections = chunk.get("sectionPath", [])
+        section = (
+            sections[-1]
+            if isinstance(sections, list) and sections and isinstance(sections[-1], str)
+            else None
+        )
+        return GraphEntityMention(
+            entity_id=entity.entity_id,
+            evidence=GraphEvidence(
+                evidence_id=evidence_id,
+                paper_id=paper.paperId,
+                processing_version_id=paper.processing.runId,
+                chunk_id=chunk_id,
+                text=quote,
+                checksum=sha256(quote.encode()).hexdigest(),
+                page=page,
+                section=section,
+                start_offset=start,
+                end_offset=start + len(quote),
+            ),
         )
 
     def _extract_chunk(
@@ -221,7 +323,7 @@ class GraphExtractor:
                 messages=(
                     ChatMessage(
                         role="system",
-                        content=EXTRACTION_PROMPT,
+                        content=_extraction_prompt(manifest),
                     ),
                     ChatMessage(role="user", content=text),
                 ),
@@ -245,6 +347,7 @@ class GraphExtractor:
         chunk: JsonObject,
         item: JsonObject,
         local_entities: dict[str, GraphEntity],
+        relation_type_lookup: dict[str, str],
     ) -> tuple[GraphClaim, GraphEvidence, str]:
         local_id = _claim_text(item, "localId")
         subject = local_entities.get(_claim_text(item, "subjectLocalId"))
@@ -253,12 +356,16 @@ class GraphExtractor:
             raise ClaimStageValidationError(
                 "Claim endpoints must resolve to distinct extracted entities"
             )
-        predicate = _claim_text(item, "predicate")
-        quote = _claim_text(item, "evidenceQuote")
+        extracted_predicate = _claim_text(item, "predicate")
+        predicate = relation_type_lookup.get(
+            _normalize(extracted_predicate), extracted_predicate.strip()
+        )
+        model_quote = _claim_text(item, "evidenceQuote")
         chunk_text = _required_text(chunk, "text")
-        relative = chunk_text.find(quote)
-        if relative < 0:
+        grounded = _grounded_substring(chunk_text, model_quote)
+        if grounded is None:
             raise ClaimStageValidationError("Claim evidence quote is not an exact chunk substring")
+        quote, relative = grounded
         scores = item.get("judge")
         if not isinstance(scores, dict):
             raise ClaimStageValidationError("Claim judge output is required")
@@ -298,9 +405,7 @@ class GraphExtractor:
             start_offset=start,
             end_offset=start + len(quote),
         )
-        qualifiers = item.get("qualifiers", {})
-        if not isinstance(qualifiers, dict):
-            raise ClaimStageValidationError("Claim qualifiers must be an object")
+        qualifiers = _qualifiers(item.get("qualifiers", []))
         claim = GraphClaim(
             claim_id=claim_id,
             subject_entity_id=subject.entity_id,
@@ -389,7 +494,7 @@ def _checkpoint_identity(
     chunk: JsonObject,
 ) -> JsonObject:
     contract = {
-        "prompt": EXTRACTION_PROMPT,
+        "prompt": _extraction_prompt(manifest),
         "schema": _extraction_schema(),
     }
     return {
@@ -457,6 +562,26 @@ def _string_list(value: Any) -> tuple[str, ...]:
     return tuple(item.strip() for item in value if item.strip())
 
 
+def _qualifiers(value: Any) -> JsonObject:
+    if not isinstance(value, list):
+        raise ClaimStageValidationError("Claim qualifiers must be a name/value array")
+    result: JsonObject = {}
+    for item in value:
+        if not isinstance(item, dict):
+            raise ClaimStageValidationError("Claim qualifier must be an object")
+        name = item.get("name")
+        qualifier_value = item.get("value")
+        if not isinstance(name, str) or not name.strip():
+            raise ClaimStageValidationError("Claim qualifier name must be non-blank")
+        if not isinstance(qualifier_value, str) or not qualifier_value.strip():
+            raise ClaimStageValidationError("Claim qualifier value must be non-blank")
+        normalized_name = name.strip()
+        if normalized_name in result:
+            raise ClaimStageValidationError("Claim qualifier names must be unique")
+        result[normalized_name] = qualifier_value.strip()
+    return result
+
+
 def _score(value: dict[str, Any], field: str) -> float:
     item = value.get(field)
     if isinstance(item, bool) or not isinstance(item, int | float) or not 0 <= item <= 1:
@@ -482,6 +607,74 @@ def _normalize(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
+def _grounded_substring(
+    chunk_text: str,
+    model_quote: str,
+    *,
+    fallbacks: tuple[str, ...] = (),
+) -> tuple[str, int] | None:
+    """Return source-exact text and offset for a conservatively aligned model quote."""
+    candidates = tuple(dict.fromkeys((model_quote.strip(), *(item.strip() for item in fallbacks))))
+    chunk_tokens = _token_spans(chunk_text)
+    normalized_chunk_tokens = tuple(_normalize(token) for token, _, _ in chunk_tokens)
+    for candidate in candidates:
+        if not candidate:
+            continue
+        exact = chunk_text.find(candidate)
+        if exact >= 0:
+            return candidate, exact
+        case_insensitive = re.search(re.escape(candidate), chunk_text, flags=re.IGNORECASE)
+        if case_insensitive is not None:
+            start, end = case_insensitive.span()
+            return chunk_text[start:end], start
+        candidate_tokens = tuple(
+            _normalize(match.group(0)) for match in re.finditer(r"\w+", candidate)
+        )
+        if not candidate_tokens or len(candidate_tokens) > len(normalized_chunk_tokens):
+            continue
+        width = len(candidate_tokens)
+        for index in range(len(normalized_chunk_tokens) - width + 1):
+            if normalized_chunk_tokens[index : index + width] != candidate_tokens:
+                continue
+            start = chunk_tokens[index][1]
+            end = chunk_tokens[index + width - 1][2]
+            return chunk_text[start:end], start
+    return None
+
+
+def _token_spans(value: str) -> tuple[tuple[str, int, int], ...]:
+    return tuple(
+        (match.group(0), match.start(), match.end()) for match in re.finditer(r"\w+", value)
+    )
+
+
+def _ontology_lookup(terms: tuple[OntologyTerm, ...]) -> dict[str, str]:
+    lookup: dict[str, str] = {}
+    for term in terms:
+        canonical = term.code.strip()
+        lookup[_normalize(term.code)] = canonical
+        lookup[_normalize(term.name)] = canonical
+    return lookup
+
+
+def _extraction_prompt(manifest: GraphBuildManifest) -> str:
+    if manifest.ontology is None:
+        return EXTRACTION_PROMPT
+    context = {
+        "releaseVersion": manifest.ontology.releaseVersion,
+        "domainPath": [term.model_dump(mode="json") for term in manifest.ontology.domainPath],
+        "preferredEntityTypes": [
+            term.model_dump(mode="json") for term in manifest.ontology.entityTypes
+        ],
+        "preferredRelationTypes": [
+            term.model_dump(mode="json") for term in manifest.ontology.relationTypes
+        ],
+    }
+    return f"{EXTRACTION_PROMPT}\n\nPinned domain and preferred ontology:\n" + json.dumps(
+        context, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    )
+
+
 def _extraction_schema() -> JsonObject:
     return {
         "name": "scientific_graph_extraction",
@@ -498,8 +691,9 @@ def _extraction_schema() -> JsonObject:
                             "name": {"type": "string"},
                             "type": {"type": "string"},
                             "aliases": {"type": "array", "items": {"type": "string"}},
+                            "mentionQuote": {"type": "string"},
                         },
-                        "required": ["localId", "name", "type", "aliases"],
+                        "required": ["localId", "name", "type", "aliases", "mentionQuote"],
                         "additionalProperties": False,
                     },
                 },
@@ -516,7 +710,18 @@ def _extraction_schema() -> JsonObject:
                             "polarity": {"type": "string"},
                             "modality": {"type": "string"},
                             "context": {"type": "string"},
-                            "qualifiers": {"type": "object"},
+                            "qualifiers": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "name": {"type": "string"},
+                                        "value": {"type": "string"},
+                                    },
+                                    "required": ["name", "value"],
+                                    "additionalProperties": False,
+                                },
+                            },
                             "status": {
                                 "type": "string",
                                 "enum": ["ACCEPTED", "NEEDS_REVIEW"],

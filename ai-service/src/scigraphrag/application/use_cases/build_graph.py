@@ -67,6 +67,7 @@ class BuildGraph:
                 "entities": len(package.entities),
                 "claims": len(package.claims),
                 "rejectedClaims": package.rejected_claim_count,
+                "rejectedEntityMentions": package.rejected_entity_mention_count,
                 "eligibleClaims": eligible,
                 "tripleContextEmbeddings": len(package.embeddings),
                 "pipelineConfigId": package.pipeline_config_id,

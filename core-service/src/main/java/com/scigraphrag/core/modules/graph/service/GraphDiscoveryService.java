@@ -8,8 +8,11 @@ import com.scigraphrag.core.integration.ai.client.AiGraphClient;
 import com.scigraphrag.core.integration.ai.dto.AiGraphDtos.*;
 import com.scigraphrag.core.modules.authorization.enums.ProjectPermissionCode;
 import com.scigraphrag.core.modules.graph.dto.request.GraphQueryRequest;
+import com.scigraphrag.core.modules.paper.service.PaperLibraryService;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -20,6 +23,7 @@ import org.springframework.stereotype.Service;
 public class GraphDiscoveryService {
     private final GraphAccessService access;
     private final AiGraphClient client;
+    private final PaperLibraryService papers;
 
     public JsonNode query(
             UUID actorId, UUID projectId, UUID correlationId, GraphQueryRequest request) {
@@ -118,6 +122,7 @@ public class GraphDiscoveryService {
                             "evidence",
                             "assertions");
             if (!targetType.equals(data.path("targetType").asText())) throw invalid();
+            enrichPaperTitles(scope.userId(), scope.projectId(), data, new HashMap<>());
             return data;
         } catch (RuntimeException failure) {
             throw AiGraphCallSupport.map(failure);
@@ -206,5 +211,31 @@ public class GraphDiscoveryService {
                 && nullToEmpty(request.entityTypes()).isEmpty()
                 && nullToEmpty(request.relationTypes()).isEmpty()
                 && (request.maxDepth() == null || request.maxDepth() == 1);
+    }
+
+    private void enrichPaperTitles(
+            UUID actorId, UUID projectId, JsonNode node, Map<UUID, String> titles) {
+        if (node.isObject()) {
+            ObjectNode object = (ObjectNode) node;
+            JsonNode paperId = object.get("paperId");
+            if (paperId != null && paperId.isTextual() && !object.hasNonNull("paperTitle")) {
+                try {
+                    UUID id = UUID.fromString(paperId.asText());
+                    String title =
+                            titles.computeIfAbsent(
+                                    id, key -> papers.get(actorId, projectId, key).title());
+                    object.put("paperTitle", title);
+                } catch (IllegalArgumentException ignored) {
+                    // AI response validation owns malformed optional references.
+                }
+            }
+            object.fields()
+                    .forEachRemaining(
+                            entry ->
+                                    enrichPaperTitles(
+                                            actorId, projectId, entry.getValue(), titles));
+        } else if (node.isArray()) {
+            node.forEach(value -> enrichPaperTitles(actorId, projectId, value, titles));
+        }
     }
 }

@@ -25,7 +25,7 @@ def _chunk() -> ScientificChunk:
         citations=(),
         source_language="en",
         source_attribution="source_paper",
-        chunker_version="structure-aware-v1",
+        chunker_version="semantic-v1",
         sha256="a" * 64,
     )
 

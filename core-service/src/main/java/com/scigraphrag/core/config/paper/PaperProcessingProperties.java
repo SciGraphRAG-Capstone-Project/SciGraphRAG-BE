@@ -14,4 +14,6 @@ public record PaperProcessingProperties(
         @Min(1) int maxPages,
         @Min(1) double timeoutSeconds,
         @Min(1) int chunkMaxCharacters,
+        @Min(1) int chunkMinCharacters,
+        @jakarta.validation.constraints.DecimalMin("0.0") @jakarta.validation.constraints.DecimalMax("1.0") double semanticSimilarityThreshold,
         @NotBlank @Size(max = 35) String sourceLanguage) {}

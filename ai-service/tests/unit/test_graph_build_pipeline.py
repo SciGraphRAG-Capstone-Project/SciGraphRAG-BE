@@ -29,29 +29,45 @@ class FakeLlm:
         quote: str = "Aspirin reduces fever.",
         status: str = "ACCEPTED",
         self_loop: bool = False,
+        first_entity_name: str = "Aspirin",
+        first_mention_quote: str = "Aspirin",
     ) -> None:
         self.quote = quote
         self.status = status
         self.self_loop = self_loop
+        self.first_entity_name = first_entity_name
+        self.first_mention_quote = first_mention_quote
 
     def generate_structured(self, request: Any) -> StructuredGenerationResult:
         return StructuredGenerationResult(
             value={
                 "entities": [
-                    {"localId": "e1", "name": "Aspirin", "type": "DRUG", "aliases": []},
-                    {"localId": "e2", "name": "Fever", "type": "CONDITION", "aliases": []},
+                    {
+                        "localId": "e1",
+                        "name": self.first_entity_name,
+                        "type": "Therapeutic drug",
+                        "aliases": [],
+                        "mentionQuote": self.first_mention_quote,
+                    },
+                    {
+                        "localId": "e2",
+                        "name": "Fever",
+                        "type": "CONDITION",
+                        "aliases": [],
+                        "mentionQuote": "fever",
+                    },
                 ],
                 "claims": [
                     {
                         "localId": "c1",
                         "subjectLocalId": "e1",
-                        "predicate": "REDUCES",
+                        "predicate": "Reduces",
                         "objectLocalId": "e1" if self.self_loop else "e2",
                         "evidenceQuote": self.quote,
                         "polarity": "POSITIVE",
                         "modality": "ASSERTED",
                         "context": "Adults",
-                        "qualifiers": {"population": "adults"},
+                        "qualifiers": [{"name": "population", "value": "adults"}],
                         "status": self.status,
                         "judge": {
                             "grammar": 0.8,
@@ -119,6 +135,31 @@ def _manifest() -> GraphBuildManifest:
             "buildId": str(BUILD_ID),
             "requestedByMemberId": "10000000-0000-4000-8000-000000000006",
             "ontologyReleaseId": "10000000-0000-4000-8000-000000000007",
+            "ontology": {
+                "releaseVersion": "medical-v1",
+                "domainPath": [
+                    {
+                        "code": "MEDICINE",
+                        "name": "Medicine",
+                        "description": "Clinical and biomedical research",
+                    }
+                ],
+                "entityTypes": [
+                    {
+                        "code": "DRUG",
+                        "name": "Therapeutic drug",
+                        "description": "A treatment substance",
+                    },
+                    {"code": "CONDITION", "name": "Condition", "description": None},
+                ],
+                "relationTypes": [
+                    {
+                        "code": "REDUCES",
+                        "name": "Reduces",
+                        "description": "Decreases an outcome",
+                    }
+                ],
+            },
             "pipelineConfigId": "research-v1-test",
             "scientificConfig": {
                 "llm.provider": "test",
@@ -206,7 +247,11 @@ def test_builds_deterministic_triple_context_and_complete_vectors() -> None:
     package = extractor.build(_manifest(), "d" * 64, (_artifact(),))
 
     assert len(package.entities) == 2
+    assert {item.entity_type for item in package.entities} == {"DRUG", "CONDITION"}
+    assert len(package.entity_mentions) == 2
+    assert {item.evidence.text for item in package.entity_mentions} == {"Aspirin", "fever"}
     assert len(package.claims) == 1
+    assert package.claims[0].predicate == "REDUCES"
     assert package.claims[0].quality == pytest.approx(0.76)
     assert package.claims[0].active is True
     assert package.evidence[0].start_offset == 100
@@ -278,6 +323,44 @@ def test_rejects_model_evidence_not_present_without_failing_the_build() -> None:
 
     assert package.claims == ()
     assert package.evidence == ()
+    assert package.rejected_claim_count == 1
+
+
+@pytest.mark.unit
+def test_aligns_entity_and_claim_quotes_to_exact_source_text() -> None:
+    llm = FakeLlm(
+        first_mention_quote="ASPIRIN",
+        quote="aspirin reduces fever",
+    )
+
+    package = GraphExtractor(llm, FakeEmbeddings(), llm_max_output_tokens=1000).build(
+        _manifest(), "d" * 64, (_artifact(),)
+    )
+
+    assert {item.evidence.text for item in package.entity_mentions} == {"Aspirin", "fever"}
+    assert package.evidence[0].text == "Aspirin reduces fever"
+    assert package.evidence[0].start_offset == 100
+    assert package.rejected_entity_mention_count == 0
+    assert package.rejected_claim_count == 0
+
+
+@pytest.mark.unit
+def test_rejects_ungrounded_entity_and_dependent_claim_without_failing_build() -> None:
+    llm = FakeLlm(
+        first_entity_name="Ibuprofen",
+        first_mention_quote="Fabricated entity mention",
+    )
+
+    package = GraphExtractor(llm, FakeEmbeddings(), llm_max_output_tokens=1000).build(
+        _manifest(), "d" * 64, (_artifact(),)
+    )
+
+    assert [item.canonical_name for item in package.entities] == ["Fever"]
+    assert [item.evidence.text for item in package.entity_mentions] == ["fever"]
+    assert package.claims == ()
+    assert package.evidence == ()
+    assert package.embeddings == ()
+    assert package.rejected_entity_mention_count == 1
     assert package.rejected_claim_count == 1
 
 

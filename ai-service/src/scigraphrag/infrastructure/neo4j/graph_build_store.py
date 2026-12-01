@@ -76,6 +76,44 @@ class Neo4jGraphBuildStore:
     def complete(self, command: GraphBuildCommand, outcome: GraphBuildOutcome) -> None:
         self._finish(command, "GRAPH_BUILT", outcome, "COMPLETED")
 
+    def mark_started(self, command: GraphBuildCommand) -> None:
+        event_id = uuid5(NAMESPACE_URL, f"{command.messageId}:GRAPH_BUILD_STARTED")
+        event = {
+            "messageId": str(event_id),
+            "messageType": "GRAPH_BUILD_STARTED",
+            "schemaVersion": 1,
+            "occurredAt": datetime.now(UTC).isoformat(),
+            "producer": "ai-worker",
+            "correlationId": str(command.correlationId),
+            "causationId": str(command.messageId),
+            "aggregateId": str(command.data.buildId),
+            "idempotencyKey": f"{command.data.buildId}:graph_build_started",
+            "data": {
+                "projectId": str(command.data.projectId),
+                "jobId": str(command.data.jobId),
+                "buildId": str(command.data.buildId),
+                "manifestHash": command.data.manifestHash,
+            },
+        }
+        payload = json.dumps(event, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        with self._driver.session(database=self._database) as session:
+            session.run(
+                """
+                MATCH (inbox:IntegrationInbox {messageId: $messageId})-[:EXECUTES]->
+                      (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING'})
+                MERGE (outbox:IntegrationOutbox {eventId: $eventId})
+                ON CREATE SET outbox.messageType = 'GRAPH_BUILD_STARTED',
+                    outbox.payloadJson = $payload, outbox.payloadHash = $payloadHash,
+                    outbox.status = 'PENDING', outbox.createdAt = datetime()
+                MERGE (task)-[:EMITTED]->(outbox)
+                """,
+                messageId=str(command.messageId),
+                buildId=str(command.data.buildId),
+                eventId=str(event_id),
+                payload=payload,
+                payloadHash=sha256(payload.encode()).hexdigest(),
+            ).consume()
+
     def fail(self, command: GraphBuildCommand, code: str) -> None:
         self._finish(
             command,

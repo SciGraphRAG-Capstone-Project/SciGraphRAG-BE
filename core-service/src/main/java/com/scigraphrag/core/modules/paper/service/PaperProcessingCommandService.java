@@ -55,6 +55,7 @@ public class PaperProcessingCommandService {
         UUID runId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         UUID messageId = UUID.randomUUID();
+        String commandType = previousProcessingRunId == null ? "PROCESS_PAPER" : "REPROCESS_PAPER";
         var now = clock.instant();
         try {
             Map<String, Object> source = new LinkedHashMap<>();
@@ -68,6 +69,8 @@ public class PaperProcessingCommandService {
             limits.put("timeoutSeconds", properties.timeoutSeconds());
             Map<String, Object> chunking = new LinkedHashMap<>();
             chunking.put("maxCharacters", properties.chunkMaxCharacters());
+            chunking.put("minCharacters", properties.chunkMinCharacters());
+            chunking.put("similarityThreshold", properties.semanticSimilarityThreshold());
             chunking.put("sourceLanguage", properties.sourceLanguage());
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("projectId", projectId);
@@ -82,14 +85,16 @@ public class PaperProcessingCommandService {
             data.put("previousProcessingRunId", previousProcessingRunId);
             Map<String, Object> envelope = new LinkedHashMap<>();
             envelope.put("messageId", messageId);
-            envelope.put("messageType", "PROCESS_PAPER");
+            envelope.put("messageType", commandType);
             envelope.put("schemaVersion", 1);
             envelope.put("occurredAt", now.toString());
             envelope.put("producer", "core-platform-service");
             envelope.put("correlationId", correlationId);
             envelope.put("causationId", null);
             envelope.put("aggregateId", runId);
-            envelope.put("idempotencyKey", "process:" + runId);
+            envelope.put(
+                    "idempotencyKey",
+                    (previousProcessingRunId == null ? "process:" : "reprocess:") + runId);
             envelope.put("data", data);
             String payload = mapper.writeValueAsString(envelope);
             var occurrence =
@@ -124,11 +129,12 @@ public class PaperProcessingCommandService {
             em.createNativeQuery(
                             "INSERT INTO outbox_events (id, event_id, aggregate_id, event_type, "
                                     + "schema_version, payload_json, status, created_at) VALUES "
-                                    + "(:id, :eventId, :aggregateId, 'PROCESS_PAPER', 1, "
+                                    + "(:id, :eventId, :aggregateId, :eventType, 1, "
                                     + "cast(:payload AS jsonb), 'PENDING', :now)")
                     .setParameter("id", UUID.randomUUID())
                     .setParameter("eventId", messageId)
                     .setParameter("aggregateId", runId)
+                    .setParameter("eventType", commandType)
                     .setParameter("payload", payload)
                     .setParameter("now", now)
                     .executeUpdate();

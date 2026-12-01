@@ -8,6 +8,7 @@ public final class CoreRabbitTopology {
     public static final String BUILD_GRAPH_KEY = "ai.task.build-graph";
     public static final String PAPER_PROCESSED_KEY = "ai.event.paper-processed";
     public static final String GRAPH_BUILT_KEY = "ai.event.graph-built";
+    public static final String GRAPH_BUILD_STARTED_KEY = "ai.event.graph-build-started";
     public static final String OPERATION_FAILED_KEY = "ai.event.operation-failed";
     public static final String CORE_EVENT_QUEUE = "core.ai.events";
     public static final String CORE_EVENT_DLQ = "core.ai.events.dlq";

@@ -51,6 +51,13 @@ public class CreateGraphBuildService {
                     ErrorCode.DOMAIN_INACTIVE,
                     "Project has no published ontology release");
         }
+        var ontology = repository.ontologySnapshot(projectId, releaseId);
+        if (ontology == null) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    ErrorCode.BUILD_NOT_READY,
+                    "Published domain ontology could not be resolved");
+        }
         var selected = inputs.prepare(actorId, projectId, request.paperIds());
         UUID buildId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
@@ -61,6 +68,7 @@ public class CreateGraphBuildService {
                         buildId,
                         project.currentMembership().id(),
                         releaseId,
+                        ontology,
                         configId,
                         pins,
                         selected);

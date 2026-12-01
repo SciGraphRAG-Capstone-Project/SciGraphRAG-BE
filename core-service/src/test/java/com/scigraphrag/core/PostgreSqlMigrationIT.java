@@ -95,7 +95,7 @@ class PostgreSqlMigrationIT {
                                 String.class));
 
         assertThat(activeTopicPointerCount).isZero();
-        assertThat(canonicalPermissionCount).isEqualTo(21);
+        assertThat(canonicalPermissionCount).isEqualTo(22);
         assertThat(pendingEmailIndexIsUnique).isTrue();
         assertThat(excludedLegacyTableCount).isZero();
         assertThat(currentCoreTables)
@@ -109,6 +109,7 @@ class PostgreSqlMigrationIT {
                         "domain_relation_types",
                         "domain_ontology_releases",
                         "email_verification_otps",
+                        "graph_build_status_history",
                         "graph_builds",
                         "curation_actions",
                         "inbox_events",
@@ -138,7 +139,7 @@ class PostgreSqlMigrationIT {
         Map<String, Object> flywayRow =
                 jdbcTemplate.queryForMap(
                         "SELECT version, success FROM flyway_schema_history WHERE success = true ORDER BY installed_rank DESC LIMIT 1");
-        assertThat(flywayRow.get("version")).isEqualTo("202611301600");
+        assertThat(flywayRow.get("version")).isEqualTo("202612011500");
         assertThat(flywayRow.get("success")).isEqualTo(true);
     }
 
@@ -183,6 +184,7 @@ class PostgreSqlMigrationIT {
                                 Map.entry("GRAPH_QA", customizablePolicy),
                                 Map.entry("GRAPH_HIDDEN_PATH_DISCOVER", customizablePolicy),
                                 Map.entry("GRAPH_REVIEW", customizablePolicy),
+                                Map.entry("GRAPH_CURATION_REQUEST", customizablePolicy),
                                 Map.entry("GRAPH_CURATE", customizablePolicy),
                                 Map.entry("FINDING_VIEW", customizablePolicy),
                                 Map.entry("FINDING_MANAGE", customizablePolicy)));
@@ -225,6 +227,8 @@ class PostgreSqlMigrationIT {
                         "GRAPH_EVIDENCE_VIEW",
                         "GRAPH_QA",
                         "GRAPH_HIDDEN_PATH_DISCOVER",
+                        "GRAPH_REVIEW",
+                        "GRAPH_CURATION_REQUEST",
                         "FINDING_VIEW",
                         "FINDING_MANAGE");
         assertThat(allowedByRole.get("CURATOR"))
@@ -235,12 +239,13 @@ class PostgreSqlMigrationIT {
                         "GRAPH_VIEW",
                         "GRAPH_EVIDENCE_VIEW",
                         "GRAPH_REVIEW",
+                        "GRAPH_CURATION_REQUEST",
                         "GRAPH_CURATE",
                         "FINDING_VIEW");
         assertThat(
                         jdbcTemplate.queryForObject(
                                 "SELECT count(*) FROM project_role_permissions", Integer.class))
-                .isEqualTo(63);
+                .isEqualTo(66);
     }
 
     @TestConfiguration(proxyBeanMethods = false)

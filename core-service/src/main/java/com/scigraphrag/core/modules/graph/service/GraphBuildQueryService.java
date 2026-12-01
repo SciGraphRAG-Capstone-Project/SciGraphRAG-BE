@@ -41,7 +41,30 @@ public class GraphBuildQueryService {
     @Transactional(readOnly = true)
     public Build get(UUID actorId, UUID projectId, UUID buildId) {
         authorize(actorId, projectId);
-        return require(repository.find(projectId, buildId));
+        Build build = require(repository.find(projectId, buildId));
+        var history =
+                repository.stageHistory(projectId, buildId).stream()
+                        .map(
+                                item -> {
+                                    Object[] stage = (Object[]) item;
+                                    return new Stage((String) stage[0], toInstant(stage[1]));
+                                })
+                        .toList();
+        return new Build(
+                build.id(),
+                build.projectId(),
+                build.paperIds(),
+                build.jobId(),
+                build.buildNumber(),
+                build.graphSchemaVersion(),
+                build.pipelineConfigId(),
+                build.status(),
+                build.qualitySummary(),
+                build.active(),
+                build.activatedAt(),
+                build.createdAt(),
+                build.completedAt(),
+                history);
     }
 
     @Transactional(readOnly = true)
@@ -106,7 +129,8 @@ public class GraphBuildQueryService {
                     (Boolean) row[8],
                     row[9] == null ? null : toInstant(row[9]),
                     toInstant(row[10]),
-                    row.length > 12 && row[11] != null ? toInstant(row[11]) : null);
+                    row.length > 12 && row[11] != null ? toInstant(row[11]) : null,
+                    List.of());
         } catch (Exception ex) {
             throw new ApiException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
@@ -118,6 +142,8 @@ public class GraphBuildQueryService {
     private static Instant toInstant(Object value) {
         return value instanceof Instant instant ? instant : ((OffsetDateTime) value).toInstant();
     }
+
+    public record Stage(String status, Instant enteredAt) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Build(
@@ -133,7 +159,39 @@ public class GraphBuildQueryService {
             boolean active,
             Instant activatedAt,
             Instant createdAt,
-            Instant completedAt) {}
+            Instant completedAt,
+            List<Stage> stageHistory) {
+        public Build(
+                UUID id,
+                UUID projectId,
+                List<UUID> paperIds,
+                UUID jobId,
+                int buildNumber,
+                String graphSchemaVersion,
+                String pipelineConfigId,
+                String status,
+                Map<String, Object> qualitySummary,
+                boolean active,
+                Instant activatedAt,
+                Instant createdAt,
+                Instant completedAt) {
+            this(
+                    id,
+                    projectId,
+                    paperIds,
+                    jobId,
+                    buildNumber,
+                    graphSchemaVersion,
+                    pipelineConfigId,
+                    status,
+                    qualitySummary,
+                    active,
+                    activatedAt,
+                    createdAt,
+                    completedAt,
+                    List.of());
+        }
+    }
 
     public record PageMetadata(
             int page, int size, long totalElements, int totalPages, boolean first, boolean last) {}

@@ -60,6 +60,7 @@ class GraphBuildConsumer:
             await message.ack()
             return
         try:
+            await asyncio.to_thread(self._store.mark_started, command)
             outcome = await asyncio.to_thread(self._use_case.execute, command)
             await asyncio.to_thread(self._store.complete, command, outcome)
         except (

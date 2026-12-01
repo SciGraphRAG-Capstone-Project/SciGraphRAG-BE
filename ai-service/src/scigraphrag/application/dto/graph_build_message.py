@@ -69,12 +69,26 @@ class BuildPaperInput(StrictModel):
     processing: ProcessingArtifact
 
 
+class OntologyTerm(StrictModel):
+    code: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    description: str | None = None
+
+
+class OntologySnapshot(StrictModel):
+    releaseVersion: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    domainPath: Annotated[tuple[OntologyTerm, ...], Field(min_length=1)]
+    entityTypes: tuple[OntologyTerm, ...] = ()
+    relationTypes: tuple[OntologyTerm, ...] = ()
+
+
 class GraphBuildManifest(StrictModel):
     schemaVersion: Literal[1]
     projectId: UUID
     buildId: UUID
     requestedByMemberId: UUID
     ontologyReleaseId: UUID
+    ontology: OntologySnapshot | None = None
     pipelineConfigId: str
     scientificConfig: dict[str, str]
     papers: Annotated[tuple[BuildPaperInput, ...], Field(min_length=1)]

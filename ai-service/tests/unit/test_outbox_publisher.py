@@ -5,6 +5,7 @@ import pytest
 
 from scigraphrag.infrastructure.rabbitmq.publisher import OutboxPublisher
 from scigraphrag.infrastructure.rabbitmq.topology import (
+    EVENT_GRAPH_BUILD_STARTED_ROUTING_KEY,
     EVENT_GRAPH_BUILT_ROUTING_KEY,
     EVENT_PROCESSED_ROUTING_KEY,
 )
@@ -95,3 +96,27 @@ async def test_routes_graph_built_event_to_core_event_contract() -> None:
     assert published == 1
     assert store.published == [event_id]
     assert exchange.messages == [(b'{"messageType":"GRAPH_BUILT"}', EVENT_GRAPH_BUILT_ROUTING_KEY)]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_routes_graph_build_started_event_to_core_event_contract() -> None:
+    event_id = uuid4()
+    store = FakeStore(
+        (
+            {
+                "eventId": event_id,
+                "messageType": "GRAPH_BUILD_STARTED",
+                "payload": {"messageType": "GRAPH_BUILD_STARTED"},
+            },
+        )
+    )
+    exchange = FakeExchange()
+
+    published = await OutboxPublisher(cast(Any, store), cast(Any, exchange)).publish_pending()
+
+    assert published == 1
+    assert store.published == [event_id]
+    assert exchange.messages == [
+        (b'{"messageType":"GRAPH_BUILD_STARTED"}', EVENT_GRAPH_BUILD_STARTED_ROUTING_KEY)
+    ]

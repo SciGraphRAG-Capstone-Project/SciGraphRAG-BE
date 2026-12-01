@@ -32,6 +32,8 @@ public class CoreAiEventListener {
             JsonNode data = event.required("data");
             if ("PAPER_PROCESSED".equals(type)) {
                 paperProcessed.accept(body);
+            } else if ("GRAPH_BUILD_STARTED".equals(type)) {
+                graphResult.started(body);
             } else if ("GRAPH_BUILT".equals(type)) {
                 graphResult.accept(body);
             } else if ("OPERATION_FAILED".equals(type) && data.has("processingRunId")) {

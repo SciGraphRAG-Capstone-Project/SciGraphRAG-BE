@@ -33,9 +33,9 @@ public class CurationActionJpaRepository {
                 em.createNativeQuery(
                                 "INSERT INTO curation_actions (id, project_id, build_id, actor_member_id, "
                                         + "action_type, target_id, merge_target_entity_id, reason, "
-                                        + "idempotency_key, request_hash, application_status, correlation_id, "
+                                        + "requester_role, idempotency_key, request_hash, application_status, correlation_id, "
                                         + "created_at) VALUES (:id,:projectId,:buildId,:memberId,:type,:targetId,"
-                                        + ":mergeTargetId,:reason,:key,:hash,'VALIDATING',:correlationId,:now) "
+                                        + ":mergeTargetId,:reason,'OWNER',:key,:hash,'VALIDATING',:correlationId,:now) "
                                         + "ON CONFLICT (project_id, idempotency_key) DO NOTHING")
                         .setParameter("id", actionId)
                         .setParameter("projectId", projectId)
@@ -76,6 +76,8 @@ public class CurationActionJpaRepository {
             UUID mergeTargetId,
             String reason,
             String detailJson,
+            String requesterRole,
+            String approvalStatus,
             String key,
             String requestHash,
             UUID correlationId,
@@ -83,10 +85,10 @@ public class CurationActionJpaRepository {
         em.createNativeQuery(
                         "INSERT INTO curation_actions (id, project_id, build_id, actor_member_id, "
                                 + "action_type, target_id, merge_target_entity_id, reason, detail_json, "
-                                + "idempotency_key, request_hash, application_status, approval_status, "
+                                + "requester_role, idempotency_key, request_hash, application_status, approval_status, "
                                 + "correlation_id, created_at) VALUES (:id,:projectId,:buildId,:memberId,"
-                                + ":type,:targetId,:mergeTargetId,:reason,cast(:details AS jsonb),:key,:hash,"
-                                + "'RECORDED','PENDING',:correlationId,:now) "
+                                + ":type,:targetId,:mergeTargetId,:reason,cast(:details AS jsonb),:requesterRole,"
+                                + ":key,:hash,'RECORDED',:approvalStatus,:correlationId,:now) "
                                 + "ON CONFLICT (project_id, idempotency_key) DO NOTHING")
                 .setParameter("id", actionId)
                 .setParameter("projectId", projectId)
@@ -97,6 +99,8 @@ public class CurationActionJpaRepository {
                 .setParameter("mergeTargetId", mergeTargetId)
                 .setParameter("reason", reason)
                 .setParameter("details", detailJson)
+                .setParameter("requesterRole", requesterRole)
+                .setParameter("approvalStatus", approvalStatus)
                 .setParameter("key", key)
                 .setParameter("hash", requestHash)
                 .setParameter("correlationId", correlationId)
@@ -134,6 +138,75 @@ public class CurationActionJpaRepository {
     }
 
     @Transactional(readOnly = true)
+    public RequestPage listForReviewer(
+            UUID projectId, String reviewerRole, String approvalStatus, int page, int size) {
+        String roleFilter =
+                "OWNER".equals(reviewerRole)
+                        ? " AND (ca.requester_role='CURATOR' OR "
+                                + "(ca.curator_reviewed_by_member_id IS NOT NULL AND "
+                                + "(ca.approval_status<>'REJECTED' OR ca.reviewed_by_member_id IS NOT NULL)))"
+                        : " AND ca.requester_role='RESEARCHER'";
+        String statusFilter = approvalStatus == null ? "" : " AND ca.approval_status=:status";
+        String where =
+                " WHERE ca.project_id=:projectId AND "
+                        + requestPredicate()
+                        + roleFilter
+                        + statusFilter;
+        var query =
+                em.createNativeQuery(
+                                requestSelect()
+                                        + where
+                                        + " ORDER BY ca.created_at DESC LIMIT :size OFFSET :offset")
+                        .setParameter("projectId", projectId)
+                        .setParameter("size", size)
+                        .setParameter("offset", page * size);
+        var count =
+                em.createNativeQuery("SELECT count(*) FROM curation_actions ca" + where)
+                        .setParameter("projectId", projectId);
+        if (approvalStatus != null) {
+            query.setParameter("status", approvalStatus);
+            count.setParameter("status", approvalStatus);
+        }
+        List<RequestRecord> items =
+                ((List<?>) query.getResultList()).stream().map(row -> map((Object[]) row)).toList();
+        return new RequestPage(items, ((Number) count.getSingleResult()).longValue());
+    }
+
+    @Transactional(readOnly = true)
+    public RequestPage listByRequester(
+            UUID projectId, UUID requesterMemberId, String approvalStatus, int page, int size) {
+        String filter = approvalStatus == null ? "" : " AND ca.approval_status=:status";
+        String scope =
+                " WHERE ca.project_id=:projectId AND ca.actor_member_id=:requesterMemberId AND ";
+        var query =
+                em.createNativeQuery(
+                                requestSelect()
+                                        + scope
+                                        + requestPredicate()
+                                        + filter
+                                        + " ORDER BY ca.created_at DESC LIMIT :size OFFSET :offset")
+                        .setParameter("projectId", projectId)
+                        .setParameter("requesterMemberId", requesterMemberId)
+                        .setParameter("size", size)
+                        .setParameter("offset", page * size);
+        var count =
+                em.createNativeQuery(
+                                "SELECT count(*) FROM curation_actions ca"
+                                        + scope
+                                        + requestPredicate()
+                                        + filter)
+                        .setParameter("projectId", projectId)
+                        .setParameter("requesterMemberId", requesterMemberId);
+        if (approvalStatus != null) {
+            query.setParameter("status", approvalStatus);
+            count.setParameter("status", approvalStatus);
+        }
+        List<RequestRecord> items =
+                ((List<?>) query.getResultList()).stream().map(row -> map((Object[]) row)).toList();
+        return new RequestPage(items, ((Number) count.getSingleResult()).longValue());
+    }
+
+    @Transactional(readOnly = true)
     public RequestRecord find(UUID projectId, UUID requestId) {
         List<?> rows =
                 em.createNativeQuery(
@@ -142,6 +215,21 @@ public class CurationActionJpaRepository {
                                         + requestPredicate())
                         .setParameter("projectId", projectId)
                         .setParameter("requestId", requestId)
+                        .getResultList();
+        return rows.isEmpty() ? null : map((Object[]) rows.getFirst());
+    }
+
+    @Transactional(readOnly = true)
+    public RequestRecord findByRequester(UUID projectId, UUID requestId, UUID requesterMemberId) {
+        List<?> rows =
+                em.createNativeQuery(
+                                requestSelect()
+                                        + " WHERE ca.project_id=:projectId AND ca.id=:requestId"
+                                        + " AND ca.actor_member_id=:requesterMemberId AND "
+                                        + requestPredicate())
+                        .setParameter("projectId", projectId)
+                        .setParameter("requestId", requestId)
+                        .setParameter("requesterMemberId", requesterMemberId)
                         .getResultList();
         return rows.isEmpty() ? null : map((Object[]) rows.getFirst());
     }
@@ -168,7 +256,7 @@ public class CurationActionJpaRepository {
         if (rows.isEmpty()) return new DecisionReservation(null, false, false);
         Object[] state = (Object[]) rows.getFirst();
         String current = (String) state[0];
-        if (!"PENDING".equals(current)) {
+        if (!"PENDING_OWNER".equals(current)) {
             boolean replay = key.equals(state[1]) && requestHash.equals(state[2]);
             return new DecisionReservation(findUnlocked(projectId, requestId), false, replay);
         }
@@ -181,6 +269,52 @@ public class CurationActionJpaRepository {
                                 + "decision_request_hash=:hash WHERE project_id=:projectId AND id=:requestId")
                 .setParameter("approval", approval)
                 .setParameter("application", application)
+                .setParameter("reviewer", reviewerMemberId)
+                .setParameter("now", now)
+                .setParameter("reason", reviewReason)
+                .setParameter("key", key)
+                .setParameter("hash", requestHash)
+                .setParameter("projectId", projectId)
+                .setParameter("requestId", requestId)
+                .executeUpdate();
+        return new DecisionReservation(findUnlocked(projectId, requestId), true, false);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DecisionReservation decideAsCurator(
+            UUID projectId,
+            UUID requestId,
+            UUID reviewerMemberId,
+            String decision,
+            String reviewReason,
+            String key,
+            String requestHash,
+            Instant now) {
+        List<?> rows =
+                em.createNativeQuery(
+                                "SELECT approval_status, curator_decision_idempotency_key, "
+                                        + "curator_decision_request_hash FROM curation_actions ca "
+                                        + "WHERE project_id=:projectId AND id=:requestId "
+                                        + "AND requester_role='RESEARCHER' AND "
+                                        + requestPredicate()
+                                        + " FOR UPDATE")
+                        .setParameter("projectId", projectId)
+                        .setParameter("requestId", requestId)
+                        .getResultList();
+        if (rows.isEmpty()) return new DecisionReservation(null, false, false);
+        Object[] state = (Object[]) rows.getFirst();
+        if (!"PENDING_CURATOR".equals(state[0])) {
+            boolean replay = key.equals(state[1]) && requestHash.equals(state[2]);
+            return new DecisionReservation(findUnlocked(projectId, requestId), false, replay);
+        }
+        String approval = "APPROVE".equals(decision) ? "PENDING_OWNER" : "REJECTED";
+        em.createNativeQuery(
+                        "UPDATE curation_actions SET approval_status=:approval, "
+                                + "curator_reviewed_by_member_id=:reviewer, curator_reviewed_at=:now, "
+                                + "curator_review_reason=:reason, curator_decision_idempotency_key=:key, "
+                                + "curator_decision_request_hash=:hash WHERE project_id=:projectId "
+                                + "AND id=:requestId")
+                .setParameter("approval", approval)
                 .setParameter("reviewer", reviewerMemberId)
                 .setParameter("now", now)
                 .setParameter("reason", reviewReason)
@@ -235,6 +369,7 @@ public class CurationActionJpaRepository {
             UUID requesterMemberId,
             String requesterName,
             String requesterEmail,
+            String requesterRole,
             String actionType,
             UUID targetId,
             UUID mergeTargetEntityId,
@@ -243,6 +378,10 @@ public class CurationActionJpaRepository {
             String approvalStatus,
             String applicationStatus,
             Instant createdAt,
+            UUID curatorReviewerMemberId,
+            String curatorReviewerName,
+            Instant curatorReviewedAt,
+            String curatorReviewReason,
             UUID reviewerMemberId,
             String reviewerName,
             Instant reviewedAt,
@@ -262,11 +401,15 @@ public class CurationActionJpaRepository {
 
     private static String requestSelect() {
         return "SELECT ca.id,ca.project_id,ca.build_id,ca.actor_member_id,u.display_name,"
-                + "u.normalized_email,ca.action_type,ca.target_id,ca.merge_target_entity_id,ca.reason,"
+                + "u.normalized_email,ca.requester_role,ca.action_type,ca.target_id,ca.merge_target_entity_id,ca.reason,"
                 + "ca.detail_json,ca.approval_status,ca.application_status,ca.created_at,"
-                + "ca.reviewed_by_member_id,reviewer.display_name,ca.reviewed_at,ca.review_reason "
+                + "ca.curator_reviewed_by_member_id,curator.display_name,ca.curator_reviewed_at,"
+                + "ca.curator_review_reason,ca.reviewed_by_member_id,reviewer.display_name,"
+                + "ca.reviewed_at,ca.review_reason "
                 + "FROM curation_actions ca JOIN project_members pm ON pm.id=ca.actor_member_id "
-                + "JOIN users u ON u.id=pm.user_id LEFT JOIN project_members rpm "
+                + "JOIN users u ON u.id=pm.user_id LEFT JOIN project_members cpm "
+                + "ON cpm.id=ca.curator_reviewed_by_member_id LEFT JOIN users curator "
+                + "ON curator.id=cpm.user_id LEFT JOIN project_members rpm "
                 + "ON rpm.id=ca.reviewed_by_member_id LEFT JOIN users reviewer ON reviewer.id=rpm.user_id";
     }
 
@@ -283,17 +426,22 @@ public class CurationActionJpaRepository {
                 (String) row[4],
                 (String) row[5],
                 (String) row[6],
-                (UUID) row[7],
+                (String) row[7],
                 (UUID) row[8],
-                (String) row[9],
-                String.valueOf(row[10]),
-                (String) row[11],
+                (UUID) row[9],
+                (String) row[10],
+                String.valueOf(row[11]),
                 (String) row[12],
-                toInstant(row[13]),
-                (UUID) row[14],
-                (String) row[15],
-                row[16] == null ? null : toInstant(row[16]),
-                (String) row[17]);
+                (String) row[13],
+                toInstant(row[14]),
+                (UUID) row[15],
+                (String) row[16],
+                row[17] == null ? null : toInstant(row[17]),
+                (String) row[18],
+                (UUID) row[19],
+                (String) row[20],
+                row[21] == null ? null : toInstant(row[21]),
+                (String) row[22]);
     }
 
     private static Instant toInstant(Object value) {

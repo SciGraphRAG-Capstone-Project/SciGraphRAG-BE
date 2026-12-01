@@ -11,6 +11,7 @@ from aio_pika.abc import AbstractExchange
 from scigraphrag.application.ports.outbound.execution_store import ExecutionStore
 from scigraphrag.infrastructure.rabbitmq.topology import (
     EVENT_FAILED_ROUTING_KEY,
+    EVENT_GRAPH_BUILD_STARTED_ROUTING_KEY,
     EVENT_GRAPH_BUILT_ROUTING_KEY,
     EVENT_PROCESSED_ROUTING_KEY,
     graph_retry_routing_key,
@@ -55,6 +56,7 @@ class OutboxPublisher:
                 raise TypeError("Outbox eventId must be a UUID")
             message_type = event["messageType"]
             routing_keys = {
+                "GRAPH_BUILD_STARTED": EVENT_GRAPH_BUILD_STARTED_ROUTING_KEY,
                 "PAPER_PROCESSED": EVENT_PROCESSED_ROUTING_KEY,
                 "OPERATION_FAILED": EVENT_FAILED_ROUTING_KEY,
                 "GRAPH_BUILT": EVENT_GRAPH_BUILT_ROUTING_KEY,

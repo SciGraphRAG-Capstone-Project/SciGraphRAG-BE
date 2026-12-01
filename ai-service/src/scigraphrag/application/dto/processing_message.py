@@ -42,7 +42,15 @@ class ChunkingDto(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     maxCharacters: Annotated[int, Field(gt=0)]
+    minCharacters: Annotated[int, Field(gt=0)] = 400
+    similarityThreshold: Annotated[float, Field(ge=0.0, le=1.0)] = 0.35
     sourceLanguage: Annotated[str, StringConstraints(min_length=2, max_length=35)] = "und"
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> "ChunkingDto":
+        if self.minCharacters > self.maxCharacters:
+            raise ValueError("minCharacters must not exceed maxCharacters")
+        return self
 
 
 class ProcessPaperData(BaseModel):

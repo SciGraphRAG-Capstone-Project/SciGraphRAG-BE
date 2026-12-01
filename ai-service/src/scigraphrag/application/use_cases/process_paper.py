@@ -6,7 +6,12 @@ from tempfile import TemporaryDirectory
 from scigraphrag.application.dto.processing_message import ProcessingCommand, ProcessingOutcome
 from scigraphrag.application.ports.outbound.artifact_store import ArtifactStore, SourceObjectStore
 from scigraphrag.application.ports.outbound.document_parser import DocumentParser
-from scigraphrag.pipeline.chunking.artifact import ChunkingConfig, build_chunk_artifact
+from scigraphrag.application.ports.outbound.model_provider import EmbeddingProvider
+from scigraphrag.pipeline.chunking.artifact import (
+    ChunkingConfig,
+    build_chunk_artifact,
+    semantic_chunk_inputs,
+)
 from scigraphrag.pipeline.source.artifact import ParseLimits, ParseLineage, PdfParseRequest
 
 
@@ -16,10 +21,12 @@ class ProcessPaper:
         parser: DocumentParser,
         sources: SourceObjectStore,
         artifacts: ArtifactStore,
+        embeddings: EmbeddingProvider | None = None,
     ) -> None:
         self._parser = parser
         self._sources = sources
         self._artifacts = artifacts
+        self._embeddings = embeddings
 
     def execute(self, command: ProcessingCommand) -> ProcessingOutcome:
         data = command.data
@@ -45,13 +52,32 @@ class ProcessPaper:
                     ),
                 )
             )
+            vectors: tuple[tuple[float, ...], ...] | None = None
+            semantic_model = "lexical-fallback-v1"
+            if self._embeddings is not None:
+                inputs = semantic_chunk_inputs(parsed, data.chunking.maxCharacters)
+                collected: list[tuple[float, ...]] = []
+                response_models: set[str] = set()
+                for offset in range(0, len(inputs), 128):
+                    result = self._embeddings.embed(inputs[offset : offset + 128])
+                    collected.extend(result.vectors)
+                    response_models.add(result.response_model)
+                if inputs and len(response_models) != 1:
+                    raise ValueError("semantic chunk embeddings must use one pinned model")
+                vectors = tuple(collected)
+                if response_models:
+                    semantic_model = response_models.pop()
             chunked = build_chunk_artifact(
                 parsed,
                 configuration=ChunkingConfig(
                     configuration_id=data.configurationId,
                     max_characters=data.chunking.maxCharacters,
+                    min_characters=data.chunking.minCharacters,
+                    similarity_threshold=data.chunking.similarityThreshold,
+                    semantic_model=semantic_model,
                 ),
                 source_language=data.chunking.sourceLanguage,
+                semantic_vectors=vectors,
             )
         prefix = (
             f"projects/{data.projectId}/papers/{data.paperId}/processing/{data.processingRunId}"

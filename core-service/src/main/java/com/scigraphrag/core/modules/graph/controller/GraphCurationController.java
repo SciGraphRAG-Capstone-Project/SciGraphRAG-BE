@@ -65,6 +65,31 @@ public class GraphCurationController {
                 200, "Curation request retrieved", service.get(actorId, projectId, requestId));
     }
 
+    @GetMapping("/api/v1/projects/{projectId}/graph/my-curation-requests")
+    public ApiResponse<CurationService.RequestPage> listMine(
+            @Parameter(hidden = true) @CurrentUserId UUID actorId,
+            @PathVariable UUID projectId,
+            @RequestParam(defaultValue = "ALL") String status,
+            @RequestParam(defaultValue = "0") @jakarta.validation.constraints.Min(0) int page,
+            @RequestParam(defaultValue = "20")
+                    @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(100) int size) {
+        return ApiResponse.of(
+                200,
+                "My curation requests retrieved",
+                service.listMine(actorId, projectId, status, page, size));
+    }
+
+    @GetMapping("/api/v1/projects/{projectId}/graph/my-curation-requests/{requestId}")
+    public ApiResponse<CurationService.RequestView> getMine(
+            @Parameter(hidden = true) @CurrentUserId UUID actorId,
+            @PathVariable UUID projectId,
+            @PathVariable UUID requestId) {
+        return ApiResponse.of(
+                200,
+                "My curation request retrieved",
+                service.getMine(actorId, projectId, requestId));
+    }
+
     @PostMapping("/api/v1/projects/{projectId}/graph/curation-requests/{requestId}/decision")
     public ApiResponse<CurationService.Result> decide(
             @Parameter(hidden = true) @CurrentUserId UUID actorId,

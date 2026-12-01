@@ -606,7 +606,15 @@ def _qa_schema() -> JsonObject:
                 "qualifiers": {"type": "array", "items": {"type": "string"}},
                 "uncertainty": {"type": "string"},
             },
-            "required": ["outcome"],
+            "required": [
+                "outcome",
+                "answer",
+                "metrics",
+                "datasets",
+                "experimentalConditions",
+                "qualifiers",
+                "uncertainty",
+            ],
             "additionalProperties": False,
         },
     }
@@ -620,6 +628,9 @@ def _project_qa_schema() -> JsonObject:
             "type": "array",
             "items": {"type": "string"},
         }
+    required = schema["schema"]["required"]
+    if isinstance(required, list):
+        required.append("sourcePaperIds")
     return {
         **schema,
         "name": "project_context_qa",

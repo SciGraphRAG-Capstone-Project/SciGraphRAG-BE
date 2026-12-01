@@ -113,6 +113,42 @@ class Neo4jGraphImporter:
         ).consume()
         tx.run(
             """
+            UNWIND $mentions AS item
+            MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId}),
+                  (entity:Entity {projectId: $projectId, buildId: $buildId,
+                   entityId: item.entityId})
+            CREATE (evidence:Evidence {projectId: $projectId, buildId: $buildId,
+                   evidenceId: item.evidenceId, paperId: item.paperId,
+                   processingVersionId: item.processingVersionId, chunkId: item.chunkId,
+                   text: item.text, checksum: item.checksum, page: item.page,
+                   section: item.section, startOffset: item.startOffset,
+                   endOffset: item.endOffset, evidenceKind: 'ENTITY_MENTION'})
+            CREATE (entity)-[:MENTIONED_IN]->(evidence)
+            CREATE (evidence)-[:RECORDED_IN]->(build)
+            SET entity.paperMentions = reduce(
+                papers = coalesce(entity.paperMentions, []), paperId IN [item.paperId] |
+                CASE WHEN paperId IN papers THEN papers ELSE papers + paperId END)
+            """,
+            **scope,
+            mentions=[
+                {
+                    "entityId": str(item.entity_id),
+                    "evidenceId": str(item.evidence.evidence_id),
+                    "paperId": str(item.evidence.paper_id),
+                    "processingVersionId": str(item.evidence.processing_version_id),
+                    "chunkId": item.evidence.chunk_id,
+                    "text": item.evidence.text,
+                    "checksum": item.evidence.checksum,
+                    "page": item.evidence.page,
+                    "section": item.evidence.section,
+                    "startOffset": item.evidence.start_offset,
+                    "endOffset": item.evidence.end_offset,
+                }
+                for item in package.entity_mentions
+            ],
+        ).consume()
+        tx.run(
+            """
             UNWIND $evidence AS item
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
             CREATE (evidence:Evidence {projectId: $projectId, buildId: $buildId,

@@ -3,6 +3,8 @@ package com.scigraphrag.core.modules.graph.service.impl;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -79,6 +81,65 @@ public class GraphBuildCandidateJpaRepository {
                         .setParameter("projectId", projectId)
                         .getResultList();
         return rows.isEmpty() ? null : (UUID) rows.getFirst();
+    }
+
+    public OntologySnapshot ontologySnapshot(UUID projectId, UUID releaseId) {
+        var releaseRows =
+                em.createNativeQuery(
+                                "SELECT r.release_version, r.research_domain_id FROM projects p "
+                                        + "JOIN domain_ontology_releases r ON r.research_domain_id=p.research_domain_id "
+                                        + "WHERE p.id=:projectId AND r.id=:releaseId AND r.status='PUBLISHED'")
+                        .setParameter("projectId", projectId)
+                        .setParameter("releaseId", releaseId)
+                        .getResultList();
+        if (releaseRows.size() != 1) return null;
+        Object[] release = (Object[]) releaseRows.getFirst();
+        String releaseVersion = (String) release[0];
+        UUID domainId = (UUID) release[1];
+        List<OntologyTerm> domains =
+                terms(
+                        em.createNativeQuery(
+                                        "WITH RECURSIVE domain_path AS ("
+                                                + "SELECT d.id,d.parent_id,d.code,d.name,d.description,0 AS depth "
+                                                + "FROM research_domains d WHERE d.id=:domainId UNION ALL "
+                                                + "SELECT parent.id,parent.parent_id,parent.code,parent.name,parent.description,"
+                                                + "child.depth+1 FROM research_domains parent JOIN domain_path child "
+                                                + "ON child.parent_id=parent.id) SELECT code,name,description "
+                                                + "FROM domain_path ORDER BY depth DESC")
+                                .setParameter("domainId", domainId)
+                                .getResultList());
+        List<OntologyTerm> entityTypes =
+                terms(
+                        em.createNativeQuery(
+                                        "SELECT code,name,description FROM domain_entity_types "
+                                                + "WHERE research_domain_id=:domainId AND release_version=:version "
+                                                + "AND status='ACTIVE' ORDER BY code")
+                                .setParameter("domainId", domainId)
+                                .setParameter("version", releaseVersion)
+                                .getResultList());
+        List<OntologyTerm> relationTypes =
+                terms(
+                        em.createNativeQuery(
+                                        "SELECT code,name,description FROM domain_relation_types "
+                                                + "WHERE research_domain_id=:domainId AND release_version=:version "
+                                                + "AND status='ACTIVE' ORDER BY code")
+                                .setParameter("domainId", domainId)
+                                .setParameter("version", releaseVersion)
+                                .getResultList());
+        return new OntologySnapshot(releaseVersion, domains, entityTypes, relationTypes);
+    }
+
+    private static List<OntologyTerm> terms(List<?> rows) {
+        List<OntologyTerm> result = new ArrayList<>();
+        for (Object item : rows) {
+            Object[] row = (Object[]) item;
+            result.add(
+                    new OntologyTerm(
+                            (String) row[0],
+                            (String) row[1],
+                            row[2] == null ? null : (String) row[2]));
+        }
+        return List.copyOf(result);
     }
 
     public com.scigraphrag.core.modules.graph.service.CreateGraphBuildService.Job job(
@@ -166,6 +227,15 @@ public class GraphBuildCandidateJpaRepository {
                 .setParameter("configId", pipelineConfigId)
                 .setParameter("now", now)
                 .executeUpdate();
+        em.createNativeQuery(
+                        "INSERT INTO graph_build_status_history "
+                                + "(id,project_id,graph_build_id,status,entered_at) "
+                                + "VALUES (:id,:projectId,:buildId,'QUEUED',:now)")
+                .setParameter("id", UUID.randomUUID())
+                .setParameter("projectId", projectId)
+                .setParameter("buildId", buildId)
+                .setParameter("now", now)
+                .executeUpdate();
     }
 
     public void appendOutbox(UUID eventId, UUID buildId, String type, String payload, Instant now) {
@@ -205,4 +275,12 @@ public class GraphBuildCandidateJpaRepository {
     }
 
     public record Prior(String requestHash, UUID buildId, UUID jobId) {}
+
+    public record OntologyTerm(String code, String name, String description) {}
+
+    public record OntologySnapshot(
+            String releaseVersion,
+            List<OntologyTerm> domainPath,
+            List<OntologyTerm> entityTypes,
+            List<OntologyTerm> relationTypes) {}
 }

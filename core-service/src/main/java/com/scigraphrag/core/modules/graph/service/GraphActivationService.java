@@ -7,6 +7,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Applies a verified worker outcome inside the Core business transaction. */
@@ -15,7 +16,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class GraphActivationService {
     private final EntityManager em;
 
-    @Transactional
+    // Called from afterCommit: the original transaction's resources can still be bound
+    // to this thread. A new transaction is required for the activation to commit.
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean applyResult(
             UUID projectId, UUID buildId, UUID jobId, String manifestHash, GateResult gates) {
         // Serialize candidate/active transitions for this Project.
@@ -50,6 +53,14 @@ public class GraphActivationService {
                     .setParameter("projectId", projectId)
                     .executeUpdate();
             em.createNativeQuery(
+                            "INSERT INTO graph_build_status_history "
+                                    + "(id,project_id,graph_build_id,status,entered_at) "
+                                    + "VALUES (:id,:projectId,:buildId,'FAILED',now())")
+                    .setParameter("id", UUID.randomUUID())
+                    .setParameter("projectId", projectId)
+                    .setParameter("buildId", buildId)
+                    .executeUpdate();
+            em.createNativeQuery(
                             "UPDATE ai_jobs SET status = 'FAILED', updated_at = now(), completed_at = now() "
                                     + "WHERE id = :jobId AND project_id = :projectId")
                     .setParameter("jobId", jobId)
@@ -72,6 +83,14 @@ public class GraphActivationService {
         if (updated != 1) {
             throw conflict(ErrorCode.BUILD_VERSION_CONFLICT, "Graph activation conflicted");
         }
+        em.createNativeQuery(
+                        "INSERT INTO graph_build_status_history "
+                                + "(id,project_id,graph_build_id,status,entered_at) "
+                                + "VALUES (:id,:projectId,:buildId,'ACTIVE',now())")
+                .setParameter("id", UUID.randomUUID())
+                .setParameter("projectId", projectId)
+                .setParameter("buildId", buildId)
+                .executeUpdate();
         em.createNativeQuery(
                         "UPDATE ai_jobs SET status = 'SUCCEEDED', updated_at = now(), completed_at = now() "
                                 + "WHERE id = :jobId AND project_id = :projectId")
