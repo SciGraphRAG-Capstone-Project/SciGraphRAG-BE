@@ -28,6 +28,10 @@ from scigraphrag.application.ports.outbound.model_provider import (
     LlmProvider,
     StructuredGenerationRequest,
 )
+from scigraphrag.application.use_cases.project_paper_context import (
+    VerifiedArtifactReader,
+    prepare_project_papers,
+)
 from scigraphrag.pipeline.retrieval.planning import (
     QueryPlanError,
     compile_query_plan,
@@ -57,6 +61,7 @@ class GraphResearch:
         llm_max_output_tokens: int,
         qa_root_linking_method_id: str = "research-v1-verified-name-v1",
         qa_root_max_seeds: int = 1,
+        paper_artifacts: VerifiedArtifactReader | None = None,
     ) -> None:
         if (
             max_hops < 1
@@ -81,6 +86,7 @@ class GraphResearch:
         self._llm_max_output_tokens = llm_max_output_tokens
         self._qa_root_linking_method_id = qa_root_linking_method_id
         self._qa_root_max_seeds = qa_root_max_seeds
+        self._paper_artifacts = paper_artifacts
 
     def query(self, request: GraphQueryRequest) -> JsonObject:
         return self._repository.query(request)
@@ -236,16 +242,23 @@ class GraphResearch:
                 "PROJECT_CONTEXT_UNAVAILABLE",
                 "No authoritative Project metadata was supplied.",
             )
+        project_context, paper_excerpts = prepare_project_papers(
+            request.projectContext, request.question, self._paper_artifacts
+        )
         generated = self._llm.generate_structured(
             StructuredGenerationRequest(
                 messages=(
                     ChatMessage(
                         role="system",
                         content=(
-                            "Answer questions about the current research Project using only the "
-                            "supplied authoritative Project context. This mode does not inspect or "
-                            "infer scientific graph relations. If the question is outside this "
-                            "Project, or the context does not contain the answer, return "
+                            "Answer questions about the current research Project and every Paper "
+                            "in its Library using only the supplied Project metadata and verified "
+                            "Paper excerpts. inActiveBuild marks whether a Library Paper was used "
+                            "in the active build. This mode does not inspect or infer "
+                            "scientific graph relations. For Paper content claims, use only the "
+                            "provided excerpts; metadata alone does not prove Paper content. "
+                            "If the question is outside this Project, or the supplied context "
+                            "lacks the answer, return "
                             "INSUFFICIENT_EVIDENCE with a short helpful explanation; do not list "
                             "unrelated papers merely because they are available. Return only the "
                             "paper IDs that were directly needed for the answer in "
@@ -258,7 +271,9 @@ class GraphResearch:
                         role="user",
                         content=(
                             f"Question: {request.question}\nProject context: "
-                            f"{json.dumps(request.projectContext, ensure_ascii=False)}"
+                            f"{json.dumps(project_context, ensure_ascii=False)}\n"
+                            "Relevant Paper excerpts: "
+                            f"{json.dumps(paper_excerpts, ensure_ascii=False)}"
                         ),
                     ),
                 ),
@@ -269,7 +284,7 @@ class GraphResearch:
         outcome = generated.get("outcome")
         if outcome not in {"ANSWERED", "INSUFFICIENT_EVIDENCE"}:
             raise ValueError("LLM response has an unsupported QA outcome")
-        papers = request.projectContext.get("papers", [])
+        papers = project_context.get("papers", [])
         allowed_sources = (
             {
                 str(item.get("paperId")): item
@@ -285,6 +300,14 @@ class GraphResearch:
             if outcome == "ANSWERED" and isinstance(selected_ids, list)
             else []
         )
+        for source in selected_sources:
+            matched = [
+                excerpt
+                for excerpt in paper_excerpts
+                if excerpt.get("paperId") == source.get("paperId")
+            ]
+            if matched:
+                source["excerpts"] = matched
         result: JsonObject = {
             "resultId": str(request.resultId),
             "buildId": str(request.buildId),
@@ -293,7 +316,7 @@ class GraphResearch:
             "evidencePaths": [],
             "retrievalSummary": {
                 "planType": "PROJECT_CONTEXT",
-                "evidenceSource": "CORE_PROJECT_METADATA",
+                "evidenceSource": "PROJECT_LIBRARY_AND_VERIFIED_PAPER_CHUNKS",
             },
             "projectSources": selected_sources,
         }

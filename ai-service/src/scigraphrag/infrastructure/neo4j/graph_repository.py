@@ -267,12 +267,14 @@ class Neo4jGraphRepository(GraphRepository):
     ) -> tuple[JsonObject, ...]:
         self._assert_scope(project_id, build_id)
         cypher = """
-            CALL db.index.vector.queryNodes('triple_context_embedding', $overfetch, $vector)
-            YIELD node AS embedding, score
+            MATCH (embedding:TripleContextEmbedding {projectId: $projectId,
+                  buildId: $buildId, stale: false})
+            WHERE embedding.dimension = size($vector)
+            WITH embedding, vector.similarity.cosine(embedding.vector, $vector) AS score
+            ORDER BY score DESC LIMIT $overfetch
             MATCH (embedding)-[:EMBEDS_CLAIM]->(claim:Claim)-[:SUPPORTED_BY]->(evidence:Evidence)
-            WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
-              AND embedding.representation = 'TRIPLE_CONTEXT'
-              AND embedding.stale = false AND claim.projectId = $projectId
+            WHERE embedding.representation = 'TRIPLE_CONTEXT'
+              AND claim.projectId = $projectId
               AND claim.buildId = $buildId AND claim.status = 'ACCEPTED'
               AND claim.valid = true AND claim.active = true
             WITH claim, score, collect(DISTINCT evidence{.*}) AS evidence
@@ -536,17 +538,11 @@ class Neo4jGraphRepository(GraphRepository):
                 return (), "NO_SEED_ENTITY"
             candidates = list(
                 session.run(
-                    "CALL db.index.vector.queryNodes('triple_context_embedding', 30, $vector) "
-                    "YIELD node AS embedding MATCH (embedding)-[:EMBEDS_CLAIM]->(claim:Claim) "
-                    "MATCH (entity:Entity {projectId: $projectId, buildId: $buildId}) "
-                    "WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId "
-                    "AND embedding.model = $embeddingModel AND embedding.stale = false "
-                    "AND entity.entityId IN [claim.subjectEntityId, claim.objectEntityId] "
-                    "RETURN DISTINCT entity.entityId AS id, entity.canonicalName AS name, "
-                    "entity.aliases AS aliases",
+                    "MATCH (entity:Entity {projectId: $projectId, buildId: $buildId, "
+                    "active: true}) RETURN entity.entityId AS id, "
+                    "entity.canonicalName AS name, entity.aliases AS aliases "
+                    "ORDER BY entity.entityId",
                     **scope,
-                    vector=list(root_vector),
-                    embeddingModel=embedding_model,
                 )
             )
         scored: list[tuple[float, str]] = []

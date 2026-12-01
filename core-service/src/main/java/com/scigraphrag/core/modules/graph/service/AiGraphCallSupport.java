@@ -12,6 +12,18 @@ final class AiGraphCallSupport {
 
     static ApiException map(RuntimeException failure) {
         if (failure instanceof AiApiClientException rejected) {
+            if ("GRAPH_EMBEDDING_INCOMPATIBLE".equals(rejected.errorCode())) {
+                return new ApiException(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        ErrorCode.GRAPH_EMBEDDING_INCOMPATIBLE,
+                        "The active graph uses a different embedding model or vector size");
+            }
+            if ("AI_MODEL_PROVIDER_UNAVAILABLE".equals(rejected.errorCode())) {
+                return new ApiException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        ErrorCode.AI_MODEL_PROVIDER_UNAVAILABLE,
+                        "The configured AI model provider is unavailable");
+            }
             if (rejected.status() == 404) {
                 return new ApiException(
                         HttpStatus.NOT_FOUND,

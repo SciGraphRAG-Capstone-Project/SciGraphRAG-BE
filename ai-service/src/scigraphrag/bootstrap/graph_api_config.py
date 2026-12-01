@@ -10,6 +10,7 @@ from scigraphrag.infrastructure.model_providers.openai_compatible import (
     OpenAICompatibleLlmProvider,
 )
 from scigraphrag.infrastructure.neo4j.graph_repository import Neo4jGraphRepository
+from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,16 @@ def create_graph_research() -> tuple[GraphResearch, Neo4jGraphRepository]:
         max_attempts=models.llm_request_max_attempts,
         retry_base_seconds=models.llm_retry_base_seconds,
     )
+    artifact_bucket = os.environ.get("AI_ARTIFACT_S3_BUCKET", "").strip()
+    paper_artifacts = (
+        S3ArtifactStore(
+            bucket=artifact_bucket,
+            endpoint_url=os.environ.get("AI_S3_ENDPOINT_URL") or None,
+            region_name=os.environ.get("AWS_REGION") or None,
+        )
+        if artifact_bucket
+        else None
+    )
     return (
         GraphResearch(
             repository,
@@ -80,6 +91,7 @@ def create_graph_research() -> tuple[GraphResearch, Neo4jGraphRepository]:
             llm_max_output_tokens=models.llm_max_output_tokens,
             qa_root_linking_method_id=api.qa_root_linking_method_id,
             qa_root_max_seeds=api.qa_root_max_seeds,
+            paper_artifacts=paper_artifacts,
         ),
         repository,
     )

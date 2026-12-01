@@ -276,6 +276,58 @@ def test_legacy_root_linking_still_abstains_on_duplicate_exact_names() -> None:
 
 
 @pytest.mark.unit
+def test_root_linking_uses_build_scoped_names_when_vector_index_has_old_dimensions() -> None:
+    class NameSession(_RootSession):
+        def __init__(self) -> None:
+            super().__init__()
+            self.queries: list[str] = []
+
+        def run(self, query: str, **_params: Any) -> _Result:
+            self.queries.append(query)
+            if len(self.queries) == 1:
+                return _Result([])
+            return _Result(
+                [
+                    {"id": "scinets", "name": "SciNets", "aliases": []},
+                    {"id": "other", "name": "GraphRAG", "aliases": []},
+                ]
+            )
+
+    driver = _RootDriver()
+    driver.session_instance = NameSession()
+    repository = Neo4jGraphRepository(driver)  # type: ignore[arg-type]
+    step = CompiledStep(
+        step_id="s1",
+        from_variable="x0",
+        to_variable="x1",
+        semantic_search_text="SciNets",
+        candidate_predicates=("IMPROVES",),
+        direction=Direction.ANY,
+        target_entity_types=(),
+        polarity=None,
+        modality=None,
+        context_terms=(),
+    )
+
+    roots, failure = repository._resolve_roots(
+        UUID("10000000-0000-4000-8000-000000000001"),
+        UUID("10000000-0000-4000-8000-000000000002"),
+        "SciNet",
+        (0.1, 0.9),
+        step,
+        (0.1, 0.9),
+        "embedding-model",
+        1536,
+        "research-v2-triple-first-v1",
+        1,
+    )
+
+    assert roots == ("scinets",)
+    assert failure is None
+    assert all("db.index.vector" not in query for query in driver.session_instance.queries)
+
+
+@pytest.mark.unit
 def test_hidden_path_cursor_is_versioned_and_fail_closed() -> None:
     assert _decode_cursor(None) == 0
     assert _decode_cursor("v1:20") == 20

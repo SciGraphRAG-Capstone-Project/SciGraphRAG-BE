@@ -140,7 +140,15 @@ public class ChatSessionJpaRepository {
     }
 
     @Transactional
-    public void release(UUID sessionId, Instant now) {
+    public void release(UUID sessionId, UUID pendingMessageId, Instant now) {
+        em.createNativeQuery(
+                        "DELETE FROM llm_chat_messages WHERE id=:messageId AND session_id=:sessionId "
+                                + "AND role='USER' AND NOT EXISTS (SELECT 1 FROM llm_chat_messages "
+                                + "WHERE session_id=:sessionId AND sequence_number > "
+                                + "(SELECT sequence_number FROM llm_chat_messages WHERE id=:messageId))")
+                .setParameter("messageId", pendingMessageId)
+                .setParameter("sessionId", sessionId)
+                .executeUpdate();
         em.createNativeQuery(
                         "UPDATE llm_chat_sessions SET busy=false, updated_at=:now WHERE id=:id")
                 .setParameter("now", now)

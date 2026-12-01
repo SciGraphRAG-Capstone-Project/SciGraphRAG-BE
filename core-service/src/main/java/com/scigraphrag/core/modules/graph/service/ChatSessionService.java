@@ -16,9 +16,11 @@ import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -33,6 +35,7 @@ public class ChatSessionService {
     private final ResearchResultService research;
     private final GraphBuildQueryService builds;
     private final PaperLibraryService papers;
+    private final GraphProcessingInputRepository processing;
     private final ProjectService projects;
     private final ObjectMapper mapper;
     private final Clock clock;
@@ -122,8 +125,9 @@ public class ChatSessionService {
                     "Archived chat sessions are read-only");
         }
         String question = request.content().trim();
+        ChatSessionJpaRepository.Message pendingMessage;
         try {
-            repository.reserveUserMessage(sessionId, question, clock.instant());
+            pendingMessage = repository.reserveUserMessage(sessionId, question, clock.instant());
         } catch (IllegalStateException failure) {
             throw new ApiException(
                     HttpStatus.CONFLICT,
@@ -167,7 +171,7 @@ public class ChatSessionService {
                     scope.buildId(),
                     conversationMessages(require(projectId, scope.memberId(), sessionId)));
         } catch (RuntimeException failure) {
-            repository.release(sessionId, clock.instant());
+            repository.release(sessionId, pendingMessage.id(), clock.instant());
             throw failure;
         }
     }
@@ -199,20 +203,43 @@ public class ChatSessionService {
                 + currentQuestion;
     }
 
-    private Map<String, Object> projectContext(UUID actorId, UUID projectId, UUID buildId) {
+    Map<String, Object> projectContext(UUID actorId, UUID projectId, UUID buildId) {
         var project = projects.getProject(actorId, projectId);
         var build = builds.get(actorId, projectId, buildId);
+        Set<UUID> activePaperIds = new HashSet<>(build.paperIds());
         List<Map<String, Object>> sources = new ArrayList<>();
-        for (UUID paperId : build.paperIds()) {
-            var paper = papers.get(actorId, projectId, paperId);
-            Map<String, Object> source = new LinkedHashMap<>();
-            source.put("paperId", paper.id());
-            source.put("title", paper.title());
-            source.put("publicationYear", paper.publicationYear());
-            source.put("doi", paper.doi());
-            source.put("arxivId", paper.arxivId());
-            sources.add(source);
-        }
+        int page = 0;
+        PaperLibraryService.Page paperPage;
+        do {
+            paperPage =
+                    papers.list(
+                            actorId,
+                            projectId,
+                            page,
+                            100,
+                            new PaperLibraryService.Filter(
+                                    null, null, null, null, null, "TITLE", "ASC"));
+            for (var entry : paperPage.items()) {
+                var paper = entry.paper();
+                Map<String, Object> source = new LinkedHashMap<>();
+                source.put("paperId", paper.id());
+                source.put("title", paper.title());
+                source.put("publicationYear", paper.publicationYear());
+                source.put("doi", paper.doi());
+                source.put("arxivId", paper.arxivId());
+                source.put("sourceType", paper.sourceType());
+                source.put("status", entry.status());
+                source.put("inActiveBuild", activePaperIds.contains(paper.id()));
+                source.put("metadata", entry.provenance().metadataSnapshot());
+                var artifact = processing.latestLinked(projectId, paper.id());
+                if (artifact != null) {
+                    source.put("chunkArtifactKey", artifact.chunkObjectKey());
+                    source.put("chunkArtifactSha256", artifact.chunkSha256());
+                }
+                sources.add(source);
+            }
+            page++;
+        } while (page < paperPage.page().totalPages());
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("projectName", project.name());
         context.put("projectDescription", project.description());
@@ -220,6 +247,8 @@ public class ChatSessionService {
         context.put("buildStatus", build.status());
         context.put("buildCreatedAt", build.createdAt());
         context.put("buildCompletedAt", build.completedAt());
+        context.put("paperCount", sources.size());
+        context.put("activeBuildPaperCount", activePaperIds.size());
         context.put("papers", List.copyOf(sources));
         return context;
     }

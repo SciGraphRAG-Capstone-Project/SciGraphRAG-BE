@@ -161,10 +161,16 @@ def _translate(error: Exception) -> tuple[int, str, str]:
         return 404, "ACTIVE_BUILD_NOT_FOUND", str(error)
     if isinstance(error, GraphConflictError):
         return 409, "IDEMPOTENCY_CONFLICT", str(error)
+    if isinstance(error, GraphValidationError) and "embedding compatibility" in str(error):
+        return (
+            422,
+            "GRAPH_EMBEDDING_INCOMPATIBLE",
+            "The active graph uses a different embedding model or vector size",
+        )
     if isinstance(error, TraversalBudgetError | GraphValidationError | ValidationError):
         return 422, "VALIDATION_ERROR", str(error)
     if isinstance(error, ModelProviderError):
-        return 503, "AI_SERVICE_UNAVAILABLE", "Model provider is unavailable"
+        return 503, "AI_MODEL_PROVIDER_UNAVAILABLE", "Model provider is unavailable"
     return 500, "INTERNAL_ERROR", "Internal AI service error"
 
 

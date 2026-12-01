@@ -29,6 +29,16 @@ class AiGraphCallSupportTest {
         assertThat(mapped.errorCode()).isEqualTo(ErrorCode.AI_SERVICE_UNAVAILABLE);
     }
 
+    @Test
+    void preservesActionableEmbeddingMismatchWithoutLeakingProviderDetail() {
+        var mapped =
+                AiGraphCallSupport.map(
+                        new AiApiClientException(422, "graphQa", "GRAPH_EMBEDDING_INCOMPATIBLE"));
+
+        assertThat(mapped.status().value()).isEqualTo(422);
+        assertThat(mapped.errorCode()).isEqualTo(ErrorCode.GRAPH_EMBEDDING_INCOMPATIBLE);
+    }
+
     private static Stream<Arguments> providerErrors() {
         return Stream.of(
                 Arguments.of(404, 404, ErrorCode.RESOURCE_NOT_FOUND),

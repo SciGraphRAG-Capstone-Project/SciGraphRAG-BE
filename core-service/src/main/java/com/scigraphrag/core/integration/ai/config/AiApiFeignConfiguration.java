@@ -6,6 +6,7 @@ import feign.RequestInterceptor;
 import feign.codec.Decoder;
 import feign.codec.ErrorDecoder;
 import feign.jackson.JacksonDecoder;
+import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -31,7 +32,19 @@ public class AiApiFeignConfiguration {
 
     @Bean
     ErrorDecoder aiApiErrorDecoder() {
-        return (methodKey, response) -> new AiApiClientException(response.status(), methodKey);
+        return (methodKey, response) -> {
+            String errorCode = null;
+            if (response.body() != null) {
+                try {
+                    var body = response.body().asInputStream().readNBytes(2048);
+                    var code = new ObjectMapper().readTree(body).path("errorCode");
+                    if (code.isTextual()) errorCode = code.asText();
+                } catch (IOException ignored) {
+                    // Keep the upstream status when no structured error is available.
+                }
+            }
+            return new AiApiClientException(response.status(), methodKey, errorCode);
+        };
     }
 
     @Bean
