@@ -81,7 +81,7 @@ public class SemanticScholarPaperSourceAdapter implements PaperSourcePort {
                             paper.doi(),
                             paper.arxivId(),
                             paper.publicationYear(),
-                            paper.pdfUrl() == null
+                            paper.arxivId() == null
                                     ? FullTextAvailability.UNAVAILABLE
                                     : FullTextAvailability.UNKNOWN));
         }

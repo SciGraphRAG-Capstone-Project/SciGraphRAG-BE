@@ -49,7 +49,9 @@ class GraphAccessServiceTest {
         var access = service.require(actorId, projectId, ProjectPermissionCode.GRAPH_VIEW, false);
 
         assertThat(access)
-                .isEqualTo(new GraphAccessService.Access(actorId, projectId, memberId, buildId));
+                .isEqualTo(
+                        new GraphAccessService.Access(
+                                actorId, projectId, memberId, buildId, ProjectRole.RESEARCHER));
     }
 
     @Test

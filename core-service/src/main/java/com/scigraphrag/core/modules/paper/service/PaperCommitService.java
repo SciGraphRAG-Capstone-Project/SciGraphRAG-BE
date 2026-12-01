@@ -4,9 +4,9 @@ import java.util.UUID;
 
 /** Database transaction after validated S3 final object exists. */
 public interface PaperCommitService {
-    UUID commit(PreparedPaper paper);
+    CommitResult commit(PreparedPaper paper);
 
-    default UUID commit(PreparedPaper paper, PaperIngestionCheckpoint checkpoint) {
+    default CommitResult commit(PreparedPaper paper, PaperIngestionCheckpoint checkpoint) {
         checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
         return commit(paper);
     }
@@ -25,4 +25,6 @@ public interface PaperCommitService {
             String hash,
             String requestHash,
             long size) {}
+
+    record CommitResult(UUID paperId, String outcome) {}
 }

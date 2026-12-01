@@ -6,6 +6,7 @@ Dockerfile text eol=lf
 *.md text eol=lf
 *.py text eol=lf
 *.pyi text eol=lf
+*.sh text eol=lf
 py.typed text eol=lf
 *.toml text eol=lf
 *.lock text eol=lf

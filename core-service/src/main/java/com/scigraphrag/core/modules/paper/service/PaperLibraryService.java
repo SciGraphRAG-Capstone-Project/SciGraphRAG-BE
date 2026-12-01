@@ -1,5 +1,6 @@
 package com.scigraphrag.core.modules.paper.service;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +48,10 @@ public interface PaperLibraryService {
             String arxivId,
             String title,
             String contentSha256,
+            List<String> authors,
             Integer publicationYear,
+            String venue,
+            @JsonProperty("abstract") String abstractText,
             boolean sourceAvailable,
             Instant createdAt) {}
 

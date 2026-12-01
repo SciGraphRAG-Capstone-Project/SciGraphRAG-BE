@@ -16,14 +16,14 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
 public class ArxivPdfRightsVerifier {
-    private static final Pattern PDF_PATH =
-            Pattern.compile(
-                    "^/pdf/((?:\\d{4}\\.\\d{4,5}|[a-z][a-z.\\-]+/\\d{7})(?:v\\d+)?)(?:\\.pdf)?$");
+    private static final Pattern ARXIV_ID =
+            Pattern.compile("^(?:\\d{4}\\.\\d{4,5}|[a-z][a-z.\\-]+/\\d{7})(?:v\\d+)?$");
     private static final Pattern VERSIONED_ID =
             Pattern.compile("^(?:\\d{4}\\.\\d{4,5}|[a-z][a-z.\\-]+/\\d{7})v\\d+$");
     private static final Pattern LICENSE_LINK =
             Pattern.compile("(?is)<div\\s+class=\"abs-license\"[^>]*>\\s*<a\\s+href=\"([^\"]+)\"");
-    private final URI baseUri;
+    private final URI webBaseUri;
+    private final URI apiBaseUri;
     private final HttpClient client =
             HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(3))
@@ -31,39 +31,21 @@ public class ArxivPdfRightsVerifier {
                     .build();
 
     public ArxivPdfRightsVerifier(String baseUrl) {
-        baseUri = URI.create(baseUrl);
-        if (baseUri.getHost() == null
-                || !("https".equals(baseUri.getScheme())
-                        || ("http".equals(baseUri.getScheme())
-                                && "localhost".equals(baseUri.getHost())))) {
-            throw new IllegalArgumentException("Invalid arXiv endpoint");
-        }
+        this(baseUrl, apiBaseUrl(baseUrl));
+    }
+
+    ArxivPdfRightsVerifier(String webBaseUrl, String apiBaseUrl) {
+        webBaseUri = validatedEndpoint(webBaseUrl);
+        apiBaseUri = validatedEndpoint(apiBaseUrl);
     }
 
     public Optional<AllowedPdf> verify(PaperSourceRecord paper) {
-        if (paper.pdfUrl() == null || paper.arxivId() == null) return Optional.empty();
-        URI pdf;
-        try {
-            pdf = URI.create(paper.pdfUrl());
-        } catch (IllegalArgumentException invalid) {
-            return Optional.empty();
-        }
-        if (!"https".equals(pdf.getScheme())
-                || !"arxiv.org".equals(pdf.getHost())
-                || pdf.getPort() != -1
-                || pdf.getRawUserInfo() != null
-                || pdf.getRawQuery() != null
-                || pdf.getRawFragment() != null) return Optional.empty();
-        Matcher path = PDF_PATH.matcher(pdf.getPath());
-        if (!path.matches()) return Optional.empty();
-        String pdfId = path.group(1);
         String arxivId = paper.arxivId();
-        if (!pdfId.replaceFirst("v\\d+$", "").equals(arxivId.replaceFirst("v\\d+$", "")))
-            return Optional.empty();
+        if (arxivId == null || !ARXIV_ID.matcher(arxivId).matches()) return Optional.empty();
 
-        String requestedId = VERSIONED_ID.matcher(pdfId).matches() ? pdfId : arxivId;
-        String version = lookupVersion(requestedId);
-        if (version == null || (VERSIONED_ID.matcher(pdfId).matches() && !pdfId.equals(version)))
+        String version = lookupVersion(arxivId);
+        if (version == null
+                || (VERSIONED_ID.matcher(arxivId).matches() && !arxivId.equals(version)))
             return Optional.empty();
         String licenseUrl = readLicense(version);
         String license = classifyLicense(licenseUrl);
@@ -80,7 +62,7 @@ public class ArxivPdfRightsVerifier {
 
     private String lookupVersion(String id) {
         try {
-            byte[] feed = get("/api/query?id_list=" + id, 100_000);
+            byte[] feed = get(apiBaseUri, "/api/query?id_list=" + id, 100_000);
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
@@ -115,7 +97,7 @@ public class ArxivPdfRightsVerifier {
         try {
             String html =
                     new String(
-                            get("/abs/" + version, 250_000),
+                            get(webBaseUri, "/abs/" + version, 250_000),
                             java.nio.charset.StandardCharsets.UTF_8);
             Matcher match = LICENSE_LINK.matcher(html);
             return match.find() ? match.group(1) : null;
@@ -127,9 +109,10 @@ public class ArxivPdfRightsVerifier {
         }
     }
 
-    private byte[] get(String path, int maxBytes) throws IOException, InterruptedException {
+    private byte[] get(URI endpoint, String path, int maxBytes)
+            throws IOException, InterruptedException {
         HttpRequest request =
-                HttpRequest.newBuilder(baseUri.resolve(path))
+                HttpRequest.newBuilder(endpoint.resolve(path))
                         .timeout(Duration.ofSeconds(8))
                         .header("Accept", "application/atom+xml, text/html")
                         .GET()
@@ -161,6 +144,24 @@ public class ArxivPdfRightsVerifier {
             pause(attempt);
         }
         throw new IllegalStateException("arXiv rights retry exhausted");
+    }
+
+    private static String apiBaseUrl(String webBaseUrl) {
+        URI endpoint = validatedEndpoint(webBaseUrl);
+        return "https".equals(endpoint.getScheme()) && "arxiv.org".equals(endpoint.getHost())
+                ? "https://export.arxiv.org"
+                : webBaseUrl;
+    }
+
+    private static URI validatedEndpoint(String value) {
+        URI endpoint = URI.create(value);
+        if (endpoint.getHost() == null
+                || !("https".equals(endpoint.getScheme())
+                        || ("http".equals(endpoint.getScheme())
+                                && "localhost".equals(endpoint.getHost())))) {
+            throw new IllegalArgumentException("Invalid arXiv endpoint");
+        }
+        return endpoint;
     }
 
     private static void pause(int attempt) throws InterruptedException {

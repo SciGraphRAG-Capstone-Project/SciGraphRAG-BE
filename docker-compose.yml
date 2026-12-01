@@ -69,6 +69,7 @@ services:
 
   localstack:
     <<: *localstack-image
+    profiles: ["local-s3"]
     build:
       context: .docker/localstack
       dockerfile: Dockerfile
@@ -82,7 +83,7 @@ services:
       AWS_DEFAULT_REGION: us-east-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
-      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:?Set LOCALSTACK_AUTH_TOKEN in .env}
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
       S3_CORE_BUCKET: scigraphrag-core-local
       S3_AI_BUCKET: scigraphrag-ai-local
       S3_SKIP_SIGNATURE_VALIDATION: "0"
@@ -104,6 +105,7 @@ services:
 
   s3-init:
     <<: *localstack-image
+    profiles: ["local-s3"]
     restart: "no"
     depends_on:
       localstack:
@@ -156,11 +158,12 @@ services:
       CORE_RABBITMQ_PORT: 5672
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Set RABBITMQ_DEFAULT_PASS in .env}
-      AWS_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
-      CORE_S3_ENDPOINT_URL: http://localstack:4566
-      S3_CORE_BUCKET: scigraphrag-core-local
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in .env}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in .env}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      CORE_S3_ENDPOINT_URL: ${CORE_S3_ENDPOINT_URL:-}
+      S3_CORE_BUCKET: ${S3_CORE_BUCKET:?Set S3_CORE_BUCKET in .env}
       CORE_PAPER_SEMANTIC_SCHOLAR_BASE_URL: ${CORE_PAPER_SEMANTIC_SCHOLAR_BASE_URL:-https://api.semanticscholar.org}
       CORE_PAPER_SEMANTIC_SCHOLAR_API_KEY: ${CORE_PAPER_SEMANTIC_SCHOLAR_API_KEY:-}
       CORE_PAPER_SEMANTIC_SCHOLAR_MIN_REQUEST_INTERVAL: ${CORE_PAPER_SEMANTIC_SCHOLAR_MIN_REQUEST_INTERVAL:-1100ms}
@@ -214,8 +217,6 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      s3-init:
-        condition: service_completed_successfully
       jwt-key-init:
         condition: service_completed_successfully
     networks:
@@ -242,11 +243,12 @@ services:
       AI_NEO4J_USERNAME: ${NEO4J_USERNAME:?Set NEO4J_USERNAME in .env}
       AI_NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
       AI_NEO4J_DATABASE: neo4j
-      AI_S3_ENDPOINT_URL: http://localstack:4566
-      AI_ARTIFACT_S3_BUCKET: scigraphrag-ai-local
-      AWS_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
+      AI_S3_ENDPOINT_URL: ${AI_S3_ENDPOINT_URL:-}
+      AI_ARTIFACT_S3_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in .env}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in .env}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       AI_GRAPH_TRAVERSAL_MAX_HOPS: ${CORE_GRAPH_HIDDEN_MAX_HOPS:-4}
       AI_GRAPH_TRAVERSAL_MAX_PATHS: ${AI_GRAPH_TRAVERSAL_MAX_PATHS:-100}
       AI_GRAPH_TRAVERSAL_METHOD_ID: ${AI_GRAPH_TRAVERSAL_METHOD_ID:-research-v1-bounded-v1}
@@ -301,12 +303,13 @@ services:
       AI_NEO4J_USERNAME: ${NEO4J_USERNAME:?Set NEO4J_USERNAME in .env}
       AI_NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
       AI_NEO4J_DATABASE: neo4j
-      AI_S3_ENDPOINT_URL: http://localstack:4566
-      AI_SOURCE_S3_BUCKET: scigraphrag-core-local
-      AI_ARTIFACT_S3_BUCKET: scigraphrag-ai-local
-      AWS_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: test
-      AWS_SECRET_ACCESS_KEY: test
+      AI_S3_ENDPOINT_URL: ${AI_S3_ENDPOINT_URL:-}
+      AI_SOURCE_S3_BUCKET: ${S3_CORE_BUCKET:?Set S3_CORE_BUCKET in .env}
+      AI_ARTIFACT_S3_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in .env}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in .env}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
       AI_PIPELINE_CONFIG_ID: ${CORE_GRAPH_PIPELINE_CONFIG_ID:-research-v1-cloudflare-llama33-2026-11}
       AI_LLM_PROVIDER: ${CORE_GRAPH_LLM_PROVIDER:-cloudflare-workers-ai}
       AI_LLM_MODEL: ${CORE_GRAPH_LLM_MODEL:-@cf/meta/llama-3.3-70b-instruct-fp8-fast}
@@ -334,8 +337,6 @@ services:
         condition: service_healthy
       neo4j:
         condition: service_healthy
-      s3-init:
-        condition: service_completed_successfully
     networks:
       - backend
 

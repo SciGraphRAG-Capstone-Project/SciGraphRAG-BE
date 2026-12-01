@@ -30,9 +30,9 @@ class ArxivPdfRightsVerifierTest {
     }
 
     @Test
-    void verifiesExactVersionAndSourceLicenseBeforeAllowingPdf() {
+    void verifiesCanonicalArxivVersionAndLicenseWithoutTrustingProviderPdfUrl() {
         stubVersion("https://creativecommons.org/licenses/by/4.0/");
-        var allowed = verifier.verify(paper("https://arxiv.org/pdf/2401.00001", "CCBY"));
+        var allowed = verifier.verify(paper("https://publisher.example/paper.pdf", "CCBY"));
 
         assertThat(allowed).isPresent();
         assertThat(allowed.orElseThrow().url().toString())
@@ -42,14 +42,43 @@ class ArxivPdfRightsVerifierTest {
     }
 
     @Test
-    void rejectsHostVersionAndLicenseMismatchWithoutFetchingPdf() {
+    void usesDedicatedArxivApiEndpointWhileReadingLicenseFromTheWebEndpoint() {
+        WireMockServer api = new WireMockServer(options().dynamicPort());
+        api.start();
+        try {
+            api.stubFor(
+                    get(urlEqualTo("/api/query?id_list=2401.00001"))
+                            .willReturn(
+                                    aResponse()
+                                            .withBody(
+                                                    "<feed><entry><id>http://arxiv.org/abs/2401.00001v2</id></entry></feed>")));
+            server.stubFor(
+                    get(urlEqualTo("/abs/2401.00001v2"))
+                            .willReturn(
+                                    aResponse()
+                                            .withBody(
+                                                    "<html><div class=\"abs-license\"><a href=\"https://creativecommons.org/licenses/by/4.0/\">view license</a></div></html>")));
+
+            var splitVerifier = new ArxivPdfRightsVerifier(server.baseUrl(), api.baseUrl());
+
+            assertThat(splitVerifier.verify(paper(null, null))).isPresent();
+            assertThat(api.getAllServeEvents()).hasSize(1);
+            assertThat(server.getAllServeEvents()).hasSize(1);
+        } finally {
+            api.stop();
+        }
+    }
+
+    @Test
+    void ignoresMissingOrNonArxivProviderPdfHintButRejectsConflictingProviderLicense() {
         stubVersion("https://creativecommons.org/licenses/by/4.0/");
-        assertThat(verifier.verify(paper("https://example.org/pdf/2401.00001", "CCBY"))).isEmpty();
-        assertThat(verifier.verify(paper("https://arxiv.org.evil.org/pdf/2401.00001", "CCBY")))
-                .isEmpty();
-        assertThat(verifier.verify(paper("https://arxiv.org/pdf/2401.00002", "CCBY"))).isEmpty();
-        assertThat(verifier.verify(paper("https://arxiv.org/pdf/2401.00001v1", "CCBY"))).isEmpty();
-        assertThat(verifier.verify(paper("https://arxiv.org/pdf/2401.00001", "CC0"))).isEmpty();
+        assertThat(verifier.verify(paper(null, null))).isPresent();
+
+        server.resetRequests();
+        assertThat(verifier.verify(paper("not a URL", "CCBY"))).isPresent();
+
+        server.resetRequests();
+        assertThat(verifier.verify(paper("https://publisher.example/paper.pdf", "CC0"))).isEmpty();
     }
 
     @Test
@@ -73,18 +102,10 @@ class ArxivPdfRightsVerifierTest {
     }
 
     @Test
-    void rejectsUnsafeUrlsBeforeAnyNetworkRequest() {
-        String[] unsafe = {
-            "http://arxiv.org/pdf/2401.00001",
-            "https://user@arxiv.org/pdf/2401.00001",
-            "https://arxiv.org:8443/pdf/2401.00001",
-            "https://arxiv.org/pdf/2401.00001?download=1",
-            "https://arxiv.org/pdf/2401.00001#pdf",
-            "https://arxiv.org/abs/2401.00001",
-            "not a URL"
-        };
-        for (String url : unsafe) assertThat(verifier.verify(paper(url, "CCBY"))).isEmpty();
-        assertThat(verifier.verify(paper(null, "CCBY"))).isEmpty();
+    void rejectsMissingOrMalformedArxivIdBeforeAnyNetworkRequest() {
+        assertThat(verifier.verify(paper(null, "CCBY", null))).isEmpty();
+        assertThat(verifier.verify(paper(null, "CCBY", "../../etc"))).isEmpty();
+        assertThat(verifier.verify(paper(null, "CCBY", "2401.00001?download=1"))).isEmpty();
         assertThat(server.getAllServeEvents()).isEmpty();
     }
 
@@ -124,7 +145,7 @@ class ArxivPdfRightsVerifierTest {
                                 aResponse()
                                         .withBody(
                                                 "<feed><entry><id>http://arxiv.org/abs/2401.00001v2</id></entry></feed>")));
-        assertThat(verifier.verify(paper("https://arxiv.org/pdf/2401.00001v1", "CCBY"))).isEmpty();
+        assertThat(verifier.verify(paper(null, "CCBY", "2401.00001v1"))).isEmpty();
 
         server.resetAll();
         server.stubFor(
@@ -159,7 +180,11 @@ class ArxivPdfRightsVerifierTest {
     }
 
     private static PaperSourceRecord paper(String pdfUrl, String license) {
+        return paper(pdfUrl, license, "2401.00001");
+    }
+
+    private static PaperSourceRecord paper(String pdfUrl, String license, String arxivId) {
         return new PaperSourceRecord(
-                "paper-1", "Graph Study", null, "2401.00001", 2024, pdfUrl, license);
+                "paper-1", "Graph Study", null, arxivId, 2024, pdfUrl, license);
     }
 }
