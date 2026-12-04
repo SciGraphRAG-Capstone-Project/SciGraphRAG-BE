@@ -423,12 +423,12 @@ class PaperFinalizationIT {
                         project,
                         actor,
                         "Research paper",
-                        "10.777/reused",
+                        "10.7777/reused",
                         "2601.00001",
                         "SEMANTIC_SCHOLAR",
                         "provider-1",
                         "DOI",
-                        "10.777/reused",
+                        "10.7777/reused",
                         "SEMANTIC_SCHOLAR",
                         "https://arxiv.org/pdf/2601.00001",
                         "DOWNLOAD_ALLOWED",
@@ -449,7 +449,7 @@ class PaperFinalizationIT {
                 jdbc.queryForMap(
                         "SELECT normalized_doi,normalized_arxiv_id,provider,normalized_provider_id,publication_year FROM papers WHERE id=?",
                         paperId);
-        assertThat(row.get("normalized_doi")).isEqualTo("10.777/reused");
+        assertThat(row.get("normalized_doi")).isEqualTo("10.7777/reused");
         assertThat(row.get("normalized_arxiv_id")).isEqualTo("2601.00001");
         assertThat(row.get("provider")).isEqualTo("semantic_scholar");
         assertThat(row.get("normalized_provider_id")).isEqualTo("provider-1");

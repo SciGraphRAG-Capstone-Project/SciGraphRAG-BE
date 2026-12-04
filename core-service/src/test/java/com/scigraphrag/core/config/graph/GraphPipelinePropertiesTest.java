@@ -107,4 +107,65 @@ class GraphPipelinePropertiesTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cosine");
     }
+
+    @Test
+    void rejectsMissingDefaultAndInvalidRequestedConfigurations() {
+        var missing = properties(null, "cosine", "mean", 768, true, 2048);
+        assertThatThrownBy(() -> missing.resolveConfigId(null))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(missing.resolveConfigId("explicit-v1")).isEqualTo("explicit-v1");
+        assertThatThrownBy(
+                        () ->
+                                properties("approved-v1", "cosine", "mean", 768, true, 2048)
+                                        .resolveConfigId("other-v1"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void acceptsMeanPoolingAndRejectsMissingProviderPins() {
+        assertThat(properties("approved-v1", "COSINE", "mean", 768, false, 2048).pins())
+                .containsEntry("embedding.pooling", "mean")
+                .containsEntry("embedding.normalized", "false");
+        assertThatThrownBy(
+                        () -> properties("approved-v1", "cosine", "mean", 768, null, 2048).pins())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("not pinned");
+        assertThatThrownBy(() -> properties("approved-v1", "cosine", "mean", 768, true, 0).pins())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("not pinned");
+    }
+
+    @Test
+    void rejectsUnsupportedEmbeddingPooling() {
+        assertThatThrownBy(
+                        () ->
+                                properties("approved-v1", "cosine", "average", 768, true, 2048)
+                                        .pins())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("pooling");
+    }
+
+    private static GraphPipelineProperties properties(
+            String config,
+            String metric,
+            String pooling,
+            Integer dimensions,
+            Boolean normalized,
+            Integer outputTokens) {
+        return new GraphPipelineProperties(
+                config,
+                "llm-api",
+                "model",
+                "v1",
+                "low",
+                outputTokens,
+                "embedding-api",
+                "model",
+                "v1",
+                dimensions,
+                normalized,
+                metric,
+                pooling,
+                512);
+    }
 }

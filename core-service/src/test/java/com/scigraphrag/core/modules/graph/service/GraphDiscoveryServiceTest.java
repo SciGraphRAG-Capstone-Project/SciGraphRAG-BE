@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.graph.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -248,6 +249,49 @@ class GraphDiscoveryServiceTest {
                         error ->
                                 assertThat(error.errorCode())
                                         .isEqualTo(ErrorCode.AI_SERVICE_UNAVAILABLE));
+    }
+
+    @Test
+    void evidenceEnrichesNestedPaperReferencesOnceAndPreservesExistingTitles() throws Exception {
+        UUID targetId = UUID.randomUUID();
+        UUID paperId = UUID.randomUUID();
+        when(access.requireReadBuild(
+                        userId, projectId, ProjectPermissionCode.GRAPH_EVIDENCE_VIEW, null))
+                .thenReturn(
+                        new GraphAccessService.ReadAccess(
+                                new GraphAccessService.Access(userId, projectId, memberId, buildId),
+                                true,
+                                1));
+        var paper = mock(PaperLibraryService.Paper.class);
+        when(paper.title()).thenReturn("Verified paper");
+        when(papers.get(userId, projectId, paperId)).thenReturn(paper);
+        when(client.evidence(any()))
+                .thenReturn(
+                        new Envelope(
+                                200,
+                                "ok",
+                                mapper.readTree(
+                                        "{\"buildId\":\""
+                                                + buildId
+                                                + "\",\"targetType\":\"ENTITY\",\"targetId\":\""
+                                                + targetId
+                                                + "\",\"evidence\":[{\"paperId\":\""
+                                                + paperId
+                                                + "\"},{\"nested\":{\"paperId\":\""
+                                                + paperId
+                                                + "\"}},{\"paperId\":\"not-a-uuid\"}],\"assertions\":[{\"paperId\":\""
+                                                + paperId
+                                                + "\",\"paperTitle\":\"Provider title\"}]}")));
+
+        var result = service.evidence(userId, projectId, correlationId, "ENTITY", targetId);
+
+        assertThat(result.path("evidence").get(0).path("paperTitle").asText())
+                .isEqualTo("Verified paper");
+        assertThat(result.path("evidence").get(1).path("nested").path("paperTitle").asText())
+                .isEqualTo("Verified paper");
+        assertThat(result.path("assertions").get(0).path("paperTitle").asText())
+                .isEqualTo("Provider title");
+        verify(papers).get(userId, projectId, paperId);
     }
 
     @Test

@@ -511,6 +511,71 @@ class CurationServiceTest {
                 .finish(actionId, "FAILED_APPLICATION", Instant.parse("2026-11-27T00:00:00Z"));
     }
 
+    @Test
+    void researcherPendingFilterTargetsCuratorQueue() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, false))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.RESEARCHER));
+        when(repository.listByRequester(projectId, memberId, "PENDING_CURATOR", 0, 10))
+                .thenReturn(new CurationActionJpaRepository.RequestPage(List.of(), 0));
+
+        var page = service.listMine(userId, projectId, "PENDING", 0, 10);
+
+        assertThat(page.items()).isEmpty();
+        assertThat(page.page().first()).isTrue();
+        assertThat(page.page().last()).isTrue();
+        verify(repository).listByRequester(projectId, memberId, "PENDING_CURATOR", 0, 10);
+    }
+
+    @Test
+    void curatorPendingFilterTargetsOwnerQueue() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATE, true))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.CURATOR));
+        when(repository.listForReviewer(projectId, "CURATOR", "PENDING_CURATOR", 1, 10))
+                .thenReturn(new CurationActionJpaRepository.RequestPage(List.of(), 11));
+
+        var page = service.list(userId, projectId, "PENDING", 1, 10);
+
+        assertThat(page.page().first()).isFalse();
+        assertThat(page.page().last()).isTrue();
+        assertThat(page.page().totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void rejectsUnsupportedStatusBeforeRepositoryQuery() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, false))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.RESEARCHER));
+        assertThatThrownBy(() -> service.listMine(userId, projectId, "VALIDATING", 0, 10))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        error ->
+                                assertThat(error.errorCode())
+                                        .isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(repository, never())
+                .listByRequester(any(), any(), any(), any(Integer.class), any(Integer.class));
+    }
+
+    @Test
+    void missingOwnRequestIsNotFound() {
+        when(access.require(userId, projectId, ProjectPermissionCode.GRAPH_CURATION_REQUEST, false))
+                .thenReturn(
+                        new GraphAccessService.Access(
+                                userId, projectId, memberId, buildId, ProjectRole.RESEARCHER));
+        UUID requestId = UUID.randomUUID();
+        assertThatThrownBy(() -> service.getMine(userId, projectId, requestId))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        error ->
+                                assertThat(error.errorCode())
+                                        .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+        verify(repository).findByRequester(projectId, requestId, memberId);
+    }
+
     private CurationActionJpaRepository.RequestRecord requestRecord(
             UUID requestId,
             UUID requestBuildId,

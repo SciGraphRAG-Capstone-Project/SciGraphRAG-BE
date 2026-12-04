@@ -4,7 +4,7 @@ import logging
 import re
 from typing import Protocol
 
-from scigraphrag.pipeline.source.artifact import JsonObject
+from scigraphrag.pipeline.source.artifact import JsonObject, JsonValue
 
 LOGGER = logging.getLogger(__name__)
 _WORDS = re.compile(r"\w+", re.UNICODE)
@@ -46,7 +46,7 @@ def prepare_project_papers(
         if isinstance(raw_papers, list)
         else []
     )
-    public_papers: list[JsonObject] = []
+    public_papers: list[JsonValue] = []
     for paper in papers:
         public_papers.append(
             {

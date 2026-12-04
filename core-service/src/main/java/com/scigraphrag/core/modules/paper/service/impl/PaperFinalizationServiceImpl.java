@@ -113,6 +113,9 @@ public class PaperFinalizationServiceImpl implements PaperFinalizationService {
                                     metadata.venue(),
                                     metadata.abstractText())
                             : input;
+            if (finalizedInput.title() == null || finalizedInput.title().isBlank()) {
+                throw new IllegalArgumentException("Title metadata is required");
+            }
             String requestHash = requestHash(finalizedInput, hash);
             checkpoint.check(PaperIngestionCheckpoint.Stage.BEFORE_FINALIZATION);
             finalWritten = true;

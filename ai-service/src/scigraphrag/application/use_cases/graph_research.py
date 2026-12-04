@@ -37,6 +37,7 @@ from scigraphrag.pipeline.retrieval.planning import (
     compile_query_plan,
     query_plan_schema,
 )
+from scigraphrag.pipeline.source.artifact import JsonValue
 
 HIDDEN_PATH_SEMANTIC_QUERY = "scientific connections across active graph"
 
@@ -301,7 +302,7 @@ class GraphResearch:
             else []
         )
         for source in selected_sources:
-            matched = [
+            matched: list[JsonValue] = [
                 excerpt
                 for excerpt in paper_excerpts
                 if excerpt.get("paperId") == source.get("paperId")

@@ -1,6 +1,7 @@
 package com.scigraphrag.core.modules.paper.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -94,7 +95,94 @@ class PaperProcessingVersionServiceTest {
         assertThat(result.durationSeconds()).isEqualTo(125L);
     }
 
+    @Test
+    void deniesInactiveAccountBeforeProjectLookup() {
+        UUID actor = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        var projects = mock(ProjectService.class);
+        var service =
+                service(mock(EntityManager.class), mock(IdentityDirectoryService.class), projects);
+
+        assertThatThrownBy(() -> service.list(actor, projectId, UUID.randomUUID()))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class);
+        org.mockito.Mockito.verifyNoInteractions(projects);
+    }
+
+    @Test
+    void archivedProjectCanReadButCannotStartReprocessing() {
+        UUID actor = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID paperId = UUID.randomUUID();
+        var identities = mock(IdentityDirectoryService.class);
+        var projects = mock(ProjectService.class);
+        var em = mock(EntityManager.class);
+        Query linked = mock(Query.class);
+        when(identities.isActive(actor)).thenReturn(true);
+        when(projects.getProject(actor, projectId))
+                .thenReturn(
+                        project(
+                                actor,
+                                projectId,
+                                ProjectStatus.ARCHIVED,
+                                List.of("PROJECT_VIEW", "PAPER_REPROCESS")));
+        when(em.createNativeQuery(anyString())).thenReturn(linked);
+        when(linked.setParameter(anyString(), any())).thenReturn(linked);
+        when(linked.getResultList()).thenReturn(List.of());
+        var service = service(em, identities, projects);
+
+        assertThatThrownBy(() -> service.list(actor, projectId, paperId))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class)
+                .hasMessageContaining("Paper was not found");
+        assertThatThrownBy(
+                        () ->
+                                service.reprocess(
+                                        actor, projectId, paperId, UUID.randomUUID(), "key"))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class)
+                .hasMessageContaining("access denied");
+    }
+
+    @Test
+    void deniesMemberWithoutViewOrReprocessPermission() {
+        UUID actor = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID paperId = UUID.randomUUID();
+        var identities = mock(IdentityDirectoryService.class);
+        var projects = mock(ProjectService.class);
+        when(identities.isActive(actor)).thenReturn(true);
+        when(projects.getProject(actor, projectId))
+                .thenReturn(
+                        project(actor, projectId, ProjectStatus.ACTIVE, List.of()),
+                        project(actor, projectId, ProjectStatus.ACTIVE, List.of("PROJECT_VIEW")));
+        var service = service(mock(EntityManager.class), identities, projects);
+
+        assertThatThrownBy(() -> service.list(actor, projectId, paperId))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class)
+                .hasMessageContaining("access denied");
+        assertThatThrownBy(
+                        () ->
+                                service.reprocess(
+                                        actor, projectId, paperId, UUID.randomUUID(), "key"))
+                .isInstanceOf(com.scigraphrag.core.common.exception.ApiException.class)
+                .hasMessageContaining("access denied");
+    }
+
+    private static PaperProcessingVersionService service(
+            EntityManager em, IdentityDirectoryService identities, ProjectService projects) {
+        return new PaperProcessingVersionService(
+                em,
+                new ObjectMapper(),
+                identities,
+                projects,
+                mock(PaperProcessingCommandService.class),
+                mock(AuditService.class));
+    }
+
     private static ProjectService.ProjectView project(UUID actorId, UUID projectId) {
+        return project(actorId, projectId, ProjectStatus.ACTIVE, List.of("PROJECT_VIEW"));
+    }
+
+    private static ProjectService.ProjectView project(
+            UUID actorId, UUID projectId, ProjectStatus status, List<String> permissions) {
         var membership =
                 new ProjectService.MembershipView(
                         UUID.randomUUID(),
@@ -102,19 +190,10 @@ class PaperProcessingVersionServiceTest {
                         actorId,
                         ProjectRole.RESEARCHER,
                         MemberStatus.ACTIVE,
-                        List.of("PROJECT_VIEW"),
+                        permissions,
                         null,
                         null);
         return new ProjectService.ProjectView(
-                projectId,
-                "Project",
-                null,
-                ProjectStatus.ACTIVE,
-                actorId,
-                membership,
-                null,
-                null,
-                null,
-                null);
+                projectId, "Project", null, status, actorId, membership, null, null, null, null);
     }
 }

@@ -27,12 +27,16 @@ class FakeMessage:
 
 class FakeStore:
     def __init__(self) -> None:
+        self.started = 0
         self.completed = 0
         self.failed: list[str] = []
         self.deferred = 0
 
     def claim(self, command: Any, payload_hash: str) -> ClaimResult:
         return ClaimResult.CLAIMED
+
+    def mark_started(self, command: Any) -> None:
+        self.started += 1
 
     def complete(self, command: Any, outcome: GraphBuildOutcome) -> None:
         self.completed += 1
@@ -84,6 +88,7 @@ async def test_completes_durably_before_ack() -> None:
     await consumer.consume(cast(Any, message))
 
     assert store.completed == 1
+    assert store.started == 1
     assert message.acked == 1
     assert message.rejected == []
 

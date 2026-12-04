@@ -31,4 +31,33 @@ class PaperImportReferenceTest {
         assertThatThrownBy(() -> new PaperImportReference(PaperIngestionMethod.UPLOAD_PDF, "any"))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void rejectsMissingMethodAndInvalidReferenceLength() {
+        assertThatThrownBy(() -> new PaperImportReference(null, "10.1234/paper"))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (String reference : new String[] {null, "  ", "x".repeat(2001)}) {
+            assertThatThrownBy(() -> new PaperImportReference(PaperIngestionMethod.DOI, reference))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
+    void validatesSearchCandidateAndArxivUrl() {
+        assertThat(
+                        new PaperImportReference(PaperIngestionMethod.SEARCH_CANDIDATE, "  id-7  ")
+                                .reference())
+                .isEqualTo("id-7");
+        assertThatThrownBy(
+                        () ->
+                                new PaperImportReference(
+                                        PaperIngestionMethod.SEARCH_CANDIDATE, "x".repeat(256)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(
+                        new PaperImportReference(
+                                        PaperIngestionMethod.ARXIV_ID,
+                                        "https://arxiv.org/abs/2401.12345v2")
+                                .reference())
+                .isEqualTo("2401.12345v2");
+    }
 }

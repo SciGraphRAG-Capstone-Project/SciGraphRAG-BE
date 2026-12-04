@@ -162,6 +162,115 @@ class GraphBuildInputServiceTest {
         verifyNoInteractions(papers);
     }
 
+    @Test
+    void nullSelectionAndNullPaperIdFailBeforeReadingLibrary() {
+        owner();
+        assertThatThrownBy(() -> service.prepare(actor, project, null))
+                .isInstanceOf(ApiException.class);
+        assertThatThrownBy(
+                        () ->
+                                service.prepare(
+                                        actor, project, java.util.Arrays.asList(paperId, null)))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(papers);
+    }
+
+    @Test
+    void rejectsUnlinkedOrUnreadySourceOccurrences() {
+        owner();
+        ProjectPaperEntity occurrence = mock(ProjectPaperEntity.class);
+        PaperEntity paper = mock(PaperEntity.class);
+        PaperSourceEntity source = mock(PaperSourceEntity.class);
+        UUID sourceId = UUID.randomUUID();
+        String hash = "a".repeat(64);
+        when(occurrence.isLinked()).thenReturn(false);
+        when(occurrence.getStatus()).thenReturn("READY");
+        when(occurrence.getProjectId()).thenReturn(project);
+        when(occurrence.getPaperId()).thenReturn(paperId);
+        when(occurrence.getSourceId()).thenReturn(sourceId);
+        when(paper.getProjectId()).thenReturn(project);
+        when(paper.getContentSha256()).thenReturn(hash);
+        when(source.getProjectId()).thenReturn(project);
+        when(source.getPaperId()).thenReturn(paperId);
+        when(source.getId()).thenReturn(sourceId);
+        when(source.getSha256()).thenReturn(hash);
+        when(papers.find(project, paperId)).thenReturn(new Object[] {occurrence, paper, source});
+
+        assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))
+                .isInstanceOf(ApiException.class);
+        when(occurrence.isLinked()).thenReturn(true);
+        when(occurrence.getStatus()).thenReturn("FAILED");
+        assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))
+                .isInstanceOf(ApiException.class);
+        when(occurrence.getStatus()).thenReturn("READY");
+        when(occurrence.getProjectId()).thenReturn(UUID.randomUUID());
+        assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))
+                .isInstanceOf(ApiException.class);
+        when(occurrence.getProjectId()).thenReturn(project);
+        when(source.getProjectId()).thenReturn(UUID.randomUUID());
+        assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))
+                .isInstanceOf(ApiException.class);
+        when(source.getProjectId()).thenReturn(project);
+        when(source.getPaperId()).thenReturn(UUID.randomUUID());
+        assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))
+                .isInstanceOf(ApiException.class);
+        when(source.getPaperId()).thenReturn(paperId);
+        when(source.getSha256()).thenReturn("b".repeat(64));
+        assertThatThrownBy(() -> service.prepare(actor, project, List.of(paperId)))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(processing);
+    }
+
+    @Test
+    void authorizesOnlyActiveOwnerWithBuildPermission() {
+        assertThatThrownBy(() -> service.authorize(actor, project))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(projects, papers);
+
+        when(identities.isActive(actor)).thenReturn(true);
+        when(projects.getProject(actor, project))
+                .thenReturn(projectView(ProjectStatus.ACTIVE, null));
+        assertThatThrownBy(() -> service.authorize(actor, project))
+                .isInstanceOf(ApiException.class);
+
+        var ownerWithoutPermission =
+                new ProjectService.MembershipView(
+                        UUID.randomUUID(),
+                        project,
+                        actor,
+                        ProjectRole.OWNER,
+                        MemberStatus.ACTIVE,
+                        List.of("PROJECT_VIEW"),
+                        null,
+                        null);
+        when(projects.getProject(actor, project))
+                .thenReturn(projectView(ProjectStatus.ACTIVE, ownerWithoutPermission));
+        assertThatThrownBy(() -> service.authorize(actor, project))
+                .isInstanceOf(ApiException.class);
+
+        var owner =
+                new ProjectService.MembershipView(
+                        UUID.randomUUID(),
+                        project,
+                        actor,
+                        ProjectRole.OWNER,
+                        MemberStatus.ACTIVE,
+                        List.of("PROJECT_VIEW", "GRAPH_BUILD_INITIATE"),
+                        null,
+                        null);
+        when(projects.getProject(actor, project))
+                .thenReturn(projectView(ProjectStatus.ARCHIVED, owner));
+        assertThatThrownBy(() -> service.authorize(actor, project))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(papers, processing);
+    }
+
+    private ProjectService.ProjectView projectView(
+            ProjectStatus status, ProjectService.MembershipView member) {
+        return new ProjectService.ProjectView(
+                project, "Research", null, status, actor, member, null, null, null, null);
+    }
+
     private void owner() {
         access(ProjectRole.OWNER);
     }

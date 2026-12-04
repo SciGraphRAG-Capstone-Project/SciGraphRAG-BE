@@ -203,6 +203,68 @@ class GraphBuildResultServiceTest {
         verifyNoInteractions(activation);
     }
 
+    @Test
+    void rejectsResultWhenProjectNoLongerExists() throws Exception {
+        when(query.getResultList()).thenReturn(Collections.emptyList());
+        assertThatThrownBy(() -> service.accept(fixture("graph-built-v1.json")))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(activation);
+    }
+
+    @Test
+    void rejectsResultWhenCandidateIsMissingOrAlreadyFinished() throws Exception {
+        when(query.getResultList())
+                .thenReturn(Collections.singletonList(projectId), Collections.emptyList());
+        assertThatThrownBy(() -> service.accept(fixture("graph-built-v1.json")))
+                .isInstanceOf(ApiException.class);
+        when(query.getResultList())
+                .thenReturn(
+                        Collections.singletonList(projectId),
+                        Collections.singletonList(new Object[] {"FAILED", jobId, hash}));
+        assertThatThrownBy(() -> service.accept(fixture("graph-built-v1.json")))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(activation);
+    }
+
+    @Test
+    void rejectsCandidateWithDifferentJob() throws Exception {
+        when(query.getResultList())
+                .thenReturn(
+                        Collections.singletonList(projectId),
+                        Collections.singletonList(
+                                new Object[] {"RUNNING", UUID.randomUUID(), hash}));
+        assertThatThrownBy(() -> service.accept(fixture("graph-built-v1.json")))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(activation);
+    }
+
+    @Test
+    void validatesFailedEventCodeAndManifestHashBeforeDatabaseAccess() throws Exception {
+        byte[] failed = fixture("graph-build-failed-v1.json");
+        String text = new String(failed, StandardCharsets.UTF_8);
+        rejectBodyBeforeDatabase(text.replace("ARTIFACT_VALIDATION_FAILED", "x".repeat(121)));
+        rejectBodyBeforeDatabase(text.replace(hash, "not-a-hash"));
+    }
+
+    @Test
+    void rejectsMalformedStartedEventBeforeDatabaseAccess() throws Exception {
+        byte[] started = fixture("graph-build-started-v1.json");
+        String text = new String(started, StandardCharsets.UTF_8);
+        assertThatThrownBy(
+                        () ->
+                                service.started(
+                                        text.replace("GRAPH_BUILD_STARTED", "GRAPH_BUILT")
+                                                .getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(em, activation);
+    }
+
+    private void rejectBodyBeforeDatabase(String text) {
+        assertThatThrownBy(() -> service.accept(text.getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(ApiException.class);
+        verifyNoInteractions(em, activation);
+    }
+
     private void rejectBeforeDatabase(String oldText, String newText) throws Exception {
         byte[] body =
                 new String(fixture("graph-built-v1.json"), StandardCharsets.UTF_8)

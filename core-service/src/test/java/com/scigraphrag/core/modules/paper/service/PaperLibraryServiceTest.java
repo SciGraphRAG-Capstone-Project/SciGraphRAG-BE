@@ -130,6 +130,94 @@ class PaperLibraryServiceTest {
                 .isInstanceOf(ApiException.class);
     }
 
+    @Test
+    void externalContentPolicyDeniesMetadataOnlyAndPreviewDownload() {
+        authorize(
+                ProjectStatus.ACTIVE,
+                ProjectRole.RESEARCHER,
+                List.of("PROJECT_VIEW", "PAPER_CONTENT_VIEW", "PAPER_CONTENT_DOWNLOAD"));
+        PaperSourceEntity source = source(new byte[] {1});
+        when(source.getMethod()).thenReturn("ARXIV_ID");
+        when(source.getAccessLevel()).thenReturn("METADATA_ONLY");
+        Object[] entry = row(source);
+        when(library.find(project, paperId)).thenReturn(entry);
+        assertThatThrownBy(() -> service.content(actor, project, paperId, false))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("policy denies");
+
+        when(source.getAccessLevel()).thenReturn("PREVIEW_ONLY");
+        assertThatThrownBy(() -> service.content(actor, project, paperId, true))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("policy denies");
+        verifyNoInteractions(rights, storage);
+    }
+
+    @Test
+    void externalContentPolicyRequiresCompleteRightsMetadata() {
+        authorize(
+                ProjectStatus.ACTIVE,
+                ProjectRole.RESEARCHER,
+                List.of("PROJECT_VIEW", "PAPER_CONTENT_VIEW"));
+        PaperSourceEntity source = source(new byte[] {1});
+        when(source.getMethod()).thenReturn("ARXIV_ID");
+        when(source.getAccessLevel()).thenReturn("PREVIEW_ONLY");
+        Object[] entry = row(source);
+        when(library.find(project, paperId)).thenReturn(entry);
+        when(((PaperEntity) entry[1]).getNormalizedArxivId()).thenReturn("2501.12345");
+        assertThatThrownBy(() -> service.content(actor, project, paperId, false))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("policy denies");
+
+        when(source.getFullTextSource()).thenReturn("https://arxiv.org/pdf/2501.12345");
+        when(source.getSourceVersion()).thenReturn("2501.12345");
+        when(source.getLicenseId()).thenReturn("CC_BY");
+        assertThatThrownBy(() -> service.content(actor, project, paperId, false))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("policy denies");
+        verifyNoInteractions(rights, storage);
+    }
+
+    @Test
+    void externalContentPolicyRejectsChangedRightsEvidence() {
+        authorize(
+                ProjectStatus.ACTIVE,
+                ProjectRole.RESEARCHER,
+                List.of("PROJECT_VIEW", "PAPER_CONTENT_DOWNLOAD"));
+        PaperSourceEntity source = source(new byte[] {1});
+        when(source.getMethod()).thenReturn("ARXIV_ID");
+        when(source.getAccessLevel()).thenReturn("DOWNLOAD_ALLOWED");
+        when(source.getFullTextSource()).thenReturn("https://arxiv.org/pdf/2501.12345");
+        when(source.getSourceVersion()).thenReturn("2501.12345");
+        when(source.getLicenseId()).thenReturn("CC_BY");
+        when(source.getLicenseUrl()).thenReturn("https://license.example/by");
+        Object[] entry = row(source);
+        when(((PaperEntity) entry[1]).getNormalizedArxivId()).thenReturn("2501.12345");
+        when(library.find(project, paperId)).thenReturn(entry);
+        when(rights.verify(any()))
+                .thenReturn(
+                        Optional.of(
+                                new ArxivPdfRightsVerifier.AllowedPdf(
+                                        URI.create("https://arxiv.org/pdf/2501.12345"),
+                                        "changed",
+                                        "CC_BY",
+                                        "https://license.example/by")));
+        assertThatThrownBy(() -> service.content(actor, project, paperId, true))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("policy denies");
+        when(rights.verify(any()))
+                .thenReturn(
+                        Optional.of(
+                                new ArxivPdfRightsVerifier.AllowedPdf(
+                                        URI.create("https://arxiv.org/pdf/2501.12345"),
+                                        "2501.12345",
+                                        "OTHER",
+                                        "https://license.example/by")));
+        assertThatThrownBy(() -> service.content(actor, project, paperId, true))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("policy denies");
+        verifyNoInteractions(storage);
+    }
+
     private void authorize(ProjectStatus status, ProjectRole role, List<String> permissions) {
         when(identities.isActive(actor)).thenReturn(true);
         var member =
