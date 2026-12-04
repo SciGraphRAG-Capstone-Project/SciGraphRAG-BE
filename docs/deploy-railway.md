@@ -11,6 +11,8 @@ This guide describes the production topology. `docker-compose.yml` remains the l
 
 ## Railway project
 
+This topology needs seven Railway services: four application processes plus PostgreSQL, RabbitMQ, and Neo4j. Railway Trial currently allows at most five services per project, and its resource limits are too small for this full stack. Use a plan that permits all seven services and sufficient RAM, or host some databases elsewhere before creating the project. Check the current Railway limits and expected usage before choosing a paid plan.
+
 Create one Railway project and select one region for its services and databases. For users in Thailand, start with Railway's Southeast Asia (Singapore) region. Connect `SciGraphRAG-BE` from GitHub. Create these services from the same repository, each with the indicated root directory and Dockerfile:
 
 | Service | Root directory | Source | Start command | Exposure |
