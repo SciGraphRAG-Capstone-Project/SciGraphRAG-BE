@@ -3,11 +3,15 @@ package com.scigraphrag.core.config.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.scigraphrag.core.integration.email.ResendEmailClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.context.properties.ConfigurationPropertiesBindException;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
 
 class ProductionSecurityConfigurationTest {
 
@@ -30,7 +34,10 @@ class ProductionSecurityConfigurationTest {
     @Test
     void acceptsProductionStartupWhenSecurityConfigurationIsPresent() {
         try (ConfigurableApplicationContext context =
-                new SpringApplicationBuilder(ProductionSecurityConfiguration.class)
+                new SpringApplicationBuilder(
+                                ProductionSecurityConfiguration.class,
+                                ResendEmailClient.class,
+                                TestRestClientBuilder.class)
                         .profiles("prod")
                         .web(WebApplicationType.NONE)
                         .properties(
@@ -53,6 +60,15 @@ class ProductionSecurityConfigurationTest {
                                 "--core.email.from=no-reply@example.test")) {
             assertThat(context.getBean(CoreSecurityProperties.class).jwtAudience())
                     .isEqualTo("scigraphrag");
+            assertThat(context.getBean(ResendEmailClient.class)).isNotNull();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class TestRestClientBuilder {
+        @Bean
+        RestClient.Builder restClientBuilder() {
+            return RestClient.builder();
         }
     }
 }
