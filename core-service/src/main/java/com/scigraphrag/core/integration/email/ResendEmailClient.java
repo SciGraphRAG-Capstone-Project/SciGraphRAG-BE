@@ -19,9 +19,9 @@ public final class ResendEmailClient {
     private final CoreEmailProperties properties;
     private final RestClient client;
 
-    public ResendEmailClient(CoreEmailProperties properties, RestClient.Builder clientBuilder) {
+    public ResendEmailClient(CoreEmailProperties properties) {
         this.properties = properties;
-        this.client = defaultClient(clientBuilder, properties.resendApiBaseUrl());
+        this.client = defaultClient(properties.resendApiBaseUrl());
     }
 
     void send(String recipient, String subject, String text, String html) {
@@ -46,11 +46,11 @@ public final class ResendEmailClient {
         }
     }
 
-    private static RestClient defaultClient(RestClient.Builder clientBuilder, String apiBaseUrl) {
+    private static RestClient defaultClient(String apiBaseUrl) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(10000);
-        return clientBuilder.baseUrl(apiBaseUrl).requestFactory(factory).build();
+        return RestClient.builder().baseUrl(apiBaseUrl).requestFactory(factory).build();
     }
 
     public static final class EmailDeliveryException extends RuntimeException {
