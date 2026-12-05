@@ -22,6 +22,12 @@ springdoc:
     enabled: false
 
 core:
+  admin:
+    seed:
+      enabled: ${CORE_ADMIN_SEED_ENABLED:false}
+      email: ${CORE_ADMIN_SEED_EMAIL:}
+      password: ${CORE_ADMIN_SEED_PASSWORD:}
+      display-name: ${CORE_ADMIN_SEED_DISPLAY_NAME:}
   ai:
     base-url: ${CORE_AI_API_BASE_URL}
     service-token: ${CORE_AI_SERVICE_TOKEN}
