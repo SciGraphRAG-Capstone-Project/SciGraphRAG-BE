@@ -18,12 +18,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 @Component
-@Profile("local")
+@Profile({"local", "prod"})
+@ConditionalOnProperty(prefix = "core.admin.seed", name = "enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class AdminSeedRunner implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(AdminSeedRunner.class);
@@ -68,7 +70,7 @@ public class AdminSeedRunner implements ApplicationRunner {
                         passwords.encode(properties.password()),
                         now));
         audit.record(null, null, null, "ADMIN_SEED_ACCOUNT_CREATED", "USER", user.getId(), null);
-        log.info("Created the explicitly enabled local admin seed account");
+        log.info("Created the explicitly enabled admin seed account");
     }
 
     private void ensureExistingAdmin(UserEntity user, String email) {
