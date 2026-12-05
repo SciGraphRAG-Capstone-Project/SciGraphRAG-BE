@@ -4,7 +4,6 @@ import com.scigraphrag.core.config.email.CoreEmailProperties;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -20,14 +19,9 @@ public final class ResendEmailClient {
     private final CoreEmailProperties properties;
     private final RestClient client;
 
-    @Autowired
-    public ResendEmailClient(CoreEmailProperties properties) {
-        this(properties, defaultClient());
-    }
-
-    ResendEmailClient(CoreEmailProperties properties, RestClient client) {
+    public ResendEmailClient(CoreEmailProperties properties, RestClient.Builder clientBuilder) {
         this.properties = properties;
-        this.client = client;
+        this.client = defaultClient(clientBuilder, properties.resendApiBaseUrl());
     }
 
     void send(String recipient, String subject, String text, String html) {
@@ -52,14 +46,11 @@ public final class ResendEmailClient {
         }
     }
 
-    private static RestClient defaultClient() {
+    private static RestClient defaultClient(RestClient.Builder clientBuilder, String apiBaseUrl) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);
         factory.setReadTimeout(10000);
-        return RestClient.builder()
-                .baseUrl("https://api.resend.com")
-                .requestFactory(factory)
-                .build();
+        return clientBuilder.baseUrl(apiBaseUrl).requestFactory(factory).build();
     }
 
     public static final class EmailDeliveryException extends RuntimeException {

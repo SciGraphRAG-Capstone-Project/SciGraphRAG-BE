@@ -9,6 +9,9 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.context.properties.ConfigurationPropertiesBindException;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
 
 class ProductionSecurityConfigurationTest {
 
@@ -32,7 +35,9 @@ class ProductionSecurityConfigurationTest {
     void acceptsProductionStartupWhenSecurityConfigurationIsPresent() {
         try (ConfigurableApplicationContext context =
                 new SpringApplicationBuilder(
-                                ProductionSecurityConfiguration.class, ResendEmailClient.class)
+                                ProductionSecurityConfiguration.class,
+                                ResendEmailClient.class,
+                                TestRestClientBuilder.class)
                         .profiles("prod")
                         .web(WebApplicationType.NONE)
                         .properties(
@@ -56,6 +61,14 @@ class ProductionSecurityConfigurationTest {
             assertThat(context.getBean(CoreSecurityProperties.class).jwtAudience())
                     .isEqualTo("scigraphrag");
             assertThat(context.getBean(ResendEmailClient.class)).isNotNull();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class TestRestClientBuilder {
+        @Bean
+        RestClient.Builder restClientBuilder() {
+            return RestClient.builder();
         }
     }
 }

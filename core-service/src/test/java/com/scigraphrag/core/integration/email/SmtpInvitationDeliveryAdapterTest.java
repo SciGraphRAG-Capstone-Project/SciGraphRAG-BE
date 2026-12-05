@@ -32,6 +32,7 @@ class SmtpInvitationDeliveryAdapterTest {
                         "password",
                         true,
                         "noreply@example.test",
+                        null,
                         null);
         SmtpInvitationDeliveryAdapter adapter =
                 new SmtpInvitationDeliveryAdapter(

@@ -16,10 +16,14 @@ public record CoreEmailProperties(
         String password,
         boolean authenticationRequired,
         @NotBlank @Email String from,
-        String resendApiKey) {
+        String resendApiKey,
+        String resendApiBaseUrl) {
 
     public CoreEmailProperties {
         if (transport == null || transport.isBlank()) transport = "smtp";
+        if (resendApiBaseUrl == null || resendApiBaseUrl.isBlank()) {
+            resendApiBaseUrl = "https://api.resend.com";
+        }
     }
 
     @AssertTrue(message = "Email transport credentials are missing or invalid") public boolean isCredentialConfigurationValid() {

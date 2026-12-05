@@ -38,10 +38,9 @@ class ResendEmailDeliveryTest {
                         null,
                         false,
                         "no-reply@example.test",
-                        "test-key");
-        client =
-                new ResendEmailClient(
-                        properties, RestClient.builder().baseUrl(server.baseUrl()).build());
+                        "test-key",
+                        server.baseUrl());
+        client = new ResendEmailClient(properties, RestClient.builder());
         server.stubFor(post(urlEqualTo("/emails")).willReturn(aResponse().withStatus(200)));
     }
 
@@ -138,7 +137,8 @@ class ResendEmailDeliveryTest {
                                         null,
                                         false,
                                         "no-reply@example.test",
-                                        "test-key")
+                                        "test-key",
+                                        null)
                                 .isCredentialConfigurationValid())
                 .isTrue();
         assertThat(
@@ -150,6 +150,7 @@ class ResendEmailDeliveryTest {
                                         null,
                                         false,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -166,6 +167,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isTrue();
@@ -178,6 +180,7 @@ class ResendEmailDeliveryTest {
                                         null,
                                         false,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isTrue();
@@ -190,6 +193,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -202,6 +206,7 @@ class ResendEmailDeliveryTest {
                                         null,
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -214,6 +219,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -226,6 +232,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -238,6 +245,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -250,6 +258,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
@@ -262,6 +271,7 @@ class ResendEmailDeliveryTest {
                                         "password",
                                         true,
                                         "no-reply@example.test",
+                                        null,
                                         null)
                                 .isCredentialConfigurationValid())
                 .isFalse();
