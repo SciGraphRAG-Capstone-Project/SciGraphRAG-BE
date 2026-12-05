@@ -10,6 +10,15 @@ spring:
       server:
         webflux:
           routes:
+            - id: core-paper-upload
+              uri: ${CORE_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/projects/{projectId}/papers/upload
+                - Method=POST
+              metadata:
+                response-timeout: 105000
+              filters:
+                - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin, RETAIN_UNIQUE
             - id: core-public-api
               uri: ${CORE_SERVICE_URL:http://localhost:8081}
               predicates:
