@@ -4,6 +4,7 @@ import com.scigraphrag.core.config.email.CoreEmailProperties;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -19,6 +20,7 @@ public final class ResendEmailClient {
     private final CoreEmailProperties properties;
     private final RestClient client;
 
+    @Autowired
     public ResendEmailClient(CoreEmailProperties properties) {
         this(properties, defaultClient());
     }

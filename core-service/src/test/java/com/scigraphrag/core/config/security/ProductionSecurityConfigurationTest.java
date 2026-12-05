@@ -3,6 +3,7 @@ package com.scigraphrag.core.config.security;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.scigraphrag.core.integration.email.ResendEmailClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -30,7 +31,8 @@ class ProductionSecurityConfigurationTest {
     @Test
     void acceptsProductionStartupWhenSecurityConfigurationIsPresent() {
         try (ConfigurableApplicationContext context =
-                new SpringApplicationBuilder(ProductionSecurityConfiguration.class)
+                new SpringApplicationBuilder(
+                                ProductionSecurityConfiguration.class, ResendEmailClient.class)
                         .profiles("prod")
                         .web(WebApplicationType.NONE)
                         .properties(
@@ -53,6 +55,7 @@ class ProductionSecurityConfigurationTest {
                                 "--core.email.from=no-reply@example.test")) {
             assertThat(context.getBean(CoreSecurityProperties.class).jwtAudience())
                     .isEqualTo("scigraphrag");
+            assertThat(context.getBean(ResendEmailClient.class)).isNotNull();
         }
     }
 }
