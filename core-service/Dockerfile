@@ -3,8 +3,7 @@ FROM maven:3.9.11-eclipse-temurin-21 AS build
 WORKDIR /workspace
 COPY pom.xml .
 COPY src ./src
-RUN --mount=type=cache,id=core-maven-cache,target=/root/.m2 \
-    sed -i 's/\r$//' pom.xml \
+RUN sed -i 's/\r$//' pom.xml \
     && find src -type f -name '*.java' -exec sed -i 's/\r$//' {} + \
     && mvn -B -Dmaven.test.skip=true package
 
