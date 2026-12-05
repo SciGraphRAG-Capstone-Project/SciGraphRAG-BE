@@ -48,11 +48,8 @@ class ProductionSecurityConfigurationTest {
                                 "--core.security.google-client-id=test-client.apps.googleusercontent.com",
                                 "--core.security.google-jwks-uri=https://google.example/jwks",
                                 "--core.security.web-origin=https://app.example.test",
-                                "--core.email.host=smtp.example.test",
-                                "--core.email.port=587",
-                                "--core.email.username=test-user",
-                                "--core.email.password=test-password",
-                                "--core.email.authentication-required=true",
+                                "--core.email.transport=resend",
+                                "--core.email.resend-api-key=test-resend-key",
                                 "--core.email.from=no-reply@example.test")) {
             assertThat(context.getBean(CoreSecurityProperties.class).jwtAudience())
                     .isEqualTo("scigraphrag");

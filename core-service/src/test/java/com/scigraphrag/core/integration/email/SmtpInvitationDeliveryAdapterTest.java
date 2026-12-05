@@ -25,7 +25,14 @@ class SmtpInvitationDeliveryAdapterTest {
                 .thenReturn(new MimeMessage(Session.getInstance(new Properties())));
         CoreEmailProperties email =
                 new CoreEmailProperties(
-                        "smtp.example.test", 587, "user", "password", true, "noreply@example.test");
+                        "smtp",
+                        "smtp.example.test",
+                        587,
+                        "user",
+                        "password",
+                        true,
+                        "noreply@example.test",
+                        null);
         SmtpInvitationDeliveryAdapter adapter =
                 new SmtpInvitationDeliveryAdapter(
                         sender, email, SecurityTestProperties.security("http://localhost:5173/"));
