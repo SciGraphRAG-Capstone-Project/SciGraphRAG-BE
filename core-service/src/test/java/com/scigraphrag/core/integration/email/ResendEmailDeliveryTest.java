@@ -19,7 +19,6 @@ import java.time.Instant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.client.RestClient;
 
 class ResendEmailDeliveryTest {
     private WireMockServer server;
@@ -40,7 +39,7 @@ class ResendEmailDeliveryTest {
                         "no-reply@example.test",
                         "test-key",
                         server.baseUrl());
-        client = new ResendEmailClient(properties, RestClient.builder());
+        client = new ResendEmailClient(properties);
         server.stubFor(post(urlEqualTo("/emails")).willReturn(aResponse().withStatus(200)));
     }
 
