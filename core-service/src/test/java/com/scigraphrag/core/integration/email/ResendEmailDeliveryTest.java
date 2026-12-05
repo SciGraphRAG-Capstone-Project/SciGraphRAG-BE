@@ -90,6 +90,21 @@ class ResendEmailDeliveryTest {
     }
 
     @Test
+    void sendsPasswordResetOtpWithDistinctSubject() {
+        new ResendOtpDeliveryAdapter(client, SecurityTestProperties.authPolicy())
+                .deliver("reader@example.test", OtpPurpose.PASSWORD_RESET, "654321");
+
+        server.verify(
+                postRequestedFor(urlEqualTo("/emails"))
+                        .withRequestBody(
+                                matchingJsonPath(
+                                        "$.subject", equalTo("SciGraphRAG password reset")))
+                        .withRequestBody(
+                                matchingJsonPath(
+                                        "$.text", containing("password reset code is 654321"))));
+    }
+
+    @Test
     void doesNotLeakProviderResponseWhenRejected() {
         server.resetAll();
         server.stubFor(
@@ -101,6 +116,15 @@ class ResendEmailDeliveryTest {
                 .isInstanceOf(ResendEmailClient.EmailDeliveryException.class)
                 .hasMessage("Resend rejected email with HTTP 403")
                 .hasNoCause();
+    }
+
+    @Test
+    void reportsConnectionFailureWithoutLeakingRecipient() {
+        server.stop();
+
+        assertThatThrownBy(() -> client.send("reader@example.test", "Subject", "Body", null))
+                .isInstanceOf(ResendEmailClient.EmailDeliveryException.class)
+                .hasMessage("Resend email request failed");
     }
 
     @Test
@@ -125,6 +149,118 @@ class ResendEmailDeliveryTest {
                                         null,
                                         null,
                                         false,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+    }
+
+    @Test
+    void validatesSmtpAndRejectsUnknownTransport() {
+        assertThat(
+                        new CoreEmailProperties(
+                                        null,
+                                        "smtp.example.test",
+                                        587,
+                                        "user",
+                                        "password",
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isTrue();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        "smtp.example.test",
+                                        587,
+                                        null,
+                                        null,
+                                        false,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isTrue();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        "smtp.example.test",
+                                        587,
+                                        null,
+                                        "password",
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        "smtp.example.test",
+                                        587,
+                                        "user",
+                                        null,
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        null,
+                                        587,
+                                        "user",
+                                        "password",
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        "smtp.example.test",
+                                        null,
+                                        "user",
+                                        "password",
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        "smtp.example.test",
+                                        0,
+                                        "user",
+                                        "password",
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "smtp",
+                                        "smtp.example.test",
+                                        65536,
+                                        "user",
+                                        "password",
+                                        true,
+                                        "no-reply@example.test",
+                                        null)
+                                .isCredentialConfigurationValid())
+                .isFalse();
+        assertThat(
+                        new CoreEmailProperties(
+                                        "other",
+                                        "smtp.example.test",
+                                        587,
+                                        "user",
+                                        "password",
+                                        true,
                                         "no-reply@example.test",
                                         null)
                                 .isCredentialConfigurationValid())
