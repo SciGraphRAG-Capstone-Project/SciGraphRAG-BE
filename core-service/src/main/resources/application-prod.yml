@@ -15,18 +15,6 @@ spring:
     password: ${CORE_RABBITMQ_PASSWORD}
     ssl:
       enabled: ${CORE_RABBITMQ_SSL_ENABLED:true}
-  mail:
-    host: ${CORE_EMAIL_HOST}
-    port: ${CORE_EMAIL_PORT}
-    username: ${CORE_EMAIL_USERNAME}
-    password: ${CORE_EMAIL_PASSWORD}
-    properties:
-      mail.smtp.auth: true
-      mail.smtp.starttls.enable: true
-      mail.smtp.connectiontimeout: 5000
-      mail.smtp.timeout: 5000
-      mail.smtp.writetimeout: 5000
-
 springdoc:
   api-docs:
     enabled: false
@@ -63,9 +51,6 @@ core:
     google-jwks-uri: ${CORE_GOOGLE_JWKS_URI:https://www.googleapis.com/oauth2/v3/certs}
     web-origin: ${CORE_WEB_ORIGIN}
   email:
-    host: ${CORE_EMAIL_HOST}
-    port: ${CORE_EMAIL_PORT}
-    username: ${CORE_EMAIL_USERNAME}
-    password: ${CORE_EMAIL_PASSWORD}
-    authentication-required: true
+    transport: resend
+    resend-api-key: ${CORE_RESEND_API_KEY}
     from: ${CORE_EMAIL_FROM}

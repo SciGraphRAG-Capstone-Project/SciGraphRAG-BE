@@ -5,6 +5,7 @@ import com.scigraphrag.core.config.security.AuthPolicyProperties;
 import com.scigraphrag.core.modules.identity.otp.OtpDeliveryPort;
 import com.scigraphrag.core.modules.identity.otp.OtpPurpose;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
@@ -13,6 +14,11 @@ import org.springframework.stereotype.Component;
 
 @Component
 @Profile({"prod", "local"})
+@ConditionalOnProperty(
+        prefix = "core.email",
+        name = "transport",
+        havingValue = "smtp",
+        matchIfMissing = true)
 @RequiredArgsConstructor
 public final class SmtpOtpDeliveryAdapter implements OtpDeliveryPort {
     private final JavaMailSender mailSender;
