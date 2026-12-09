@@ -18,6 +18,18 @@ from scigraphrag.pipeline.retrieval.planning import CompiledPlan
 
 
 @dataclass(frozen=True, slots=True)
+class GraphPathCandidate:
+    root_entity_id: str
+    root_name: str
+    target_entity_id: str
+    target_name: str
+    claim_ids: tuple[str, ...]
+    predicate_keys: tuple[str, ...]
+    score: float
+    target_aliases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class PlanRetrievalResult:
     contexts: tuple[JsonObject, ...]
     root_entity_id: str | None
@@ -25,6 +37,7 @@ class PlanRetrievalResult:
     failure_code: str | None = None
     root_candidate_count: int = 0
     root_linking_method_id: str | None = None
+    paths: tuple[GraphPathCandidate, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +68,8 @@ class GraphValidationError(RuntimeError):
 
 
 class GraphRepository(Protocol):
+    def pipeline_config_id(self, project_id: UUID, build_id: UUID) -> str: ...
+
     def query(self, request: GraphQueryRequest) -> JsonObject: ...
 
     def evidence(self, request: EvidenceRequest) -> JsonObject: ...
@@ -64,6 +79,25 @@ class GraphRepository(Protocol):
     ) -> tuple[JsonObject, ...]: ...
 
     def predicate_registry(self, project_id: UUID, build_id: UUID) -> frozenset[str]: ...
+
+    def match_scigraph_predicates(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        relation_text: str,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        limit: int,
+    ) -> tuple[str, ...]: ...
+
+    def recover_scigraph_claims(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        limit: int,
+    ) -> tuple[JsonObject, ...]: ...
 
     def retrieve_linear_plan(
         self,
@@ -78,6 +112,7 @@ class GraphRepository(Protocol):
         candidate_budget: int,
         root_linking_method_id: str = "research-v1-verified-name-v1",
         root_max_seeds: int = 1,
+        question_vector: tuple[float, ...] | None = None,
     ) -> PlanRetrievalResult: ...
 
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str: ...

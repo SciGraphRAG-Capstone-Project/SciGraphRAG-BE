@@ -70,6 +70,11 @@ class BuildGraph:
                 "rejectedEntityMentions": package.rejected_entity_mention_count,
                 "eligibleClaims": eligible,
                 "tripleContextEmbeddings": len(package.embeddings),
+                "auxiliaryEmbeddings": len(package.auxiliary_embeddings),
+                "embeddingKinds": {
+                    kind: sum(1 for item in package.auxiliary_embeddings if item.kind == kind)
+                    for kind in ("ENTITY_PROFILE", "ENTITY_NAME", "CHUNK_TEXT")
+                },
                 "pipelineConfigId": package.pipeline_config_id,
             },
         )

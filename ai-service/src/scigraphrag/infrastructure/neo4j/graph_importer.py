@@ -50,8 +50,15 @@ class Neo4jGraphImporter:
             "CREATE CONSTRAINT triple_embedding_scope IF NOT EXISTS "
             "FOR (n:TripleContextEmbedding) REQUIRE "
             "(n.projectId, n.buildId, n.embeddingId) IS UNIQUE",
+            "CREATE CONSTRAINT graph_aux_embedding_scope IF NOT EXISTS "
+            "FOR (n:GraphAuxEmbedding) REQUIRE "
+            "(n.projectId, n.buildId, n.embeddingId) IS UNIQUE",
             "CREATE VECTOR INDEX triple_context_embedding IF NOT EXISTS "
             "FOR (n:TripleContextEmbedding) ON n.vector OPTIONS {indexConfig: {"
+            f"`vector.dimensions`: {self._dimensions}, `vector.similarity_function`: 'cosine'"
+            "}}",
+            "CREATE VECTOR INDEX graph_aux_embedding IF NOT EXISTS "
+            "FOR (n:GraphAuxEmbedding) ON n.vector OPTIONS {indexConfig: {"
             f"`vector.dimensions`: {self._dimensions}, `vector.similarity_function`: 'cosine'"
             "}}",
         )
@@ -192,8 +199,9 @@ class Neo4jGraphImporter:
                    polarity: item.polarity, modality: item.modality,
                    qualifiersJson: item.qualifiersJson, context: item.context,
                    quality: item.quality, status: item.status, valid: item.valid,
-                   active: item.active, evidenceCount: 1,
-                   evidenceIds: [item.evidenceId]})
+                   active: item.active, predicateKey: item.predicateKey,
+                   evidenceCount: size(item.evidenceIds),
+                   evidenceIds: item.evidenceIds})
             CREATE (subject)-[:SUBJECT_OF]->(claim)
             CREATE (object)-[:OBJECT_OF]->(claim)
             CREATE (claim)-[:SUPPORTED_BY]->(evidence)
@@ -206,7 +214,7 @@ class Neo4jGraphImporter:
                        polarity: item.polarity, modality: item.modality,
                        quality: item.quality, resourceFlow: 0.0,
                        status: item.status, valid: item.valid, active: item.active,
-                       evidenceCount: 1}]->(object)
+                       evidenceCount: size(item.evidenceIds)}]->(object)
             )
             """,
             **scope,
@@ -230,6 +238,29 @@ class Neo4jGraphImporter:
                     "valid": item.valid,
                     "active": item.active,
                     "evidenceId": str(item.evidence_id),
+                    "evidenceIds": [
+                        str(value) for value in (item.evidence_ids or (item.evidence_id,))
+                    ],
+                    "predicateKey": item.predicate_key,
+                }
+                for item in package.claims
+            ],
+        ).consume()
+        tx.run(
+            """
+            UNWIND $claims AS item
+            MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                  claimId: item.claimId})
+            UNWIND item.additionalEvidenceIds AS evidenceId
+            MATCH (evidence:Evidence {projectId: $projectId, buildId: $buildId,
+                  evidenceId: evidenceId})
+            CREATE (claim)-[:SUPPORTED_BY]->(evidence)
+            """,
+            **scope,
+            claims=[
+                {
+                    "claimId": str(item.claim_id),
+                    "additionalEvidenceIds": [str(value) for value in item.evidence_ids[1:]],
                 }
                 for item in package.claims
             ],
@@ -266,6 +297,38 @@ class Neo4jGraphImporter:
                 for item in package.embeddings
             ],
         ).consume()
+        tx.run(
+            """
+            UNWIND $embeddings AS item
+            MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
+            CREATE (embedding:GraphAuxEmbedding {projectId: $projectId,
+                   buildId: $buildId, embeddingId: item.embeddingId,
+                   ownerId: item.ownerId, kind: item.kind,
+                   representationVersion: item.representationVersion,
+                   inputHash: item.inputHash, inputText: item.inputText,
+                   vector: item.vector, provider: $embeddingProvider,
+                   model: $embeddingModel, revision: $embeddingRevision,
+                   dimension: size(item.vector), normalized: true,
+                   metric: 'cosine', stale: false})
+            CREATE (embedding)-[:RECORDED_IN]->(build)
+            """,
+            **scope,
+            embeddingProvider=package.model_pins["embedding.provider"],
+            embeddingModel=package.model_pins["embedding.model"],
+            embeddingRevision=package.model_pins["embedding.revision"],
+            embeddings=[
+                {
+                    "embeddingId": str(item.embedding_id),
+                    "ownerId": item.owner_id,
+                    "kind": item.kind,
+                    "representationVersion": item.representation_version,
+                    "inputHash": item.input_hash,
+                    "inputText": item.text,
+                    "vector": list(item.vector),
+                }
+                for item in package.auxiliary_embeddings
+            ],
+        ).consume()
         counts = tx.run(
             """
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
@@ -287,4 +350,19 @@ class Neo4jGraphImporter:
         )
         if int(counts["embeddingCount"]) != eligible_count:
             raise RuntimeError("persistent Triple Context vector completeness gate failed")
+        if package.pipeline_config_id.startswith("scigraph-v2-"):
+            expected = 2 * len(package.entities) + len(
+                {
+                    item.owner_id
+                    for item in package.auxiliary_embeddings
+                    if item.kind == "CHUNK_TEXT"
+                }
+            )
+            auxiliary_count = tx.run(
+                "MATCH (embedding:GraphAuxEmbedding {projectId: $projectId, "
+                "buildId: $buildId}) RETURN count(embedding) AS count",
+                **scope,
+            ).single(strict=True)["count"]
+            if len(package.auxiliary_embeddings) != expected or int(auxiliary_count) != expected:
+                raise RuntimeError("persistent SciGraph auxiliary vector completeness gate failed")
         return True

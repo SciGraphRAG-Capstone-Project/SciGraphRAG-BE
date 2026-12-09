@@ -98,6 +98,11 @@ class GraphResearch:
     def qa(self, request: QaRequest) -> JsonObject:
         if request.mode == "PROJECT":
             return self._answer_from_project_context(request)
+        config_id = getattr(self._repository, "pipeline_config_id", None)
+        if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
+            "scigraph-v2-"
+        ):
+            return self._qa_scigraph_v2(request)
         conversation_contexts = _conversation_contexts(request.conversationEvidence)
         if conversation_contexts and _is_conversation_synthesis(request.question):
             return self._answer_from_contexts(
@@ -236,6 +241,20 @@ class GraphResearch:
             },
         )
 
+    def _qa_scigraph_v2(self, request: QaRequest) -> JsonObject:
+        from scigraphrag.application.use_cases.scigraph_qa import run_scigraph_qa
+
+        return run_scigraph_qa(
+            request,
+            repository=self._repository,
+            embeddings=self._embeddings,
+            llm=self._llm,
+            max_hops=self._max_hops,
+            candidate_budget=self._traversal_candidate_budget,
+            max_output_tokens=self._llm_max_output_tokens,
+            answer_from_contexts=self._answer_from_contexts,
+        )
+
     def _answer_from_project_context(self, request: QaRequest) -> JsonObject:
         if not request.projectContext:
             return _insufficient(
@@ -342,6 +361,19 @@ class GraphResearch:
         grounded = json.dumps(
             _llm_grounding_contexts(contexts), ensure_ascii=False, separators=(",", ":")
         )
+        computed_line = (
+            "\nComputed graph result: "
+            + json.dumps(
+                {
+                    key: retrieval_summary.get(key)
+                    for key in ("computedStatus", "computedAnswer", "computedTrace")
+                    if key in retrieval_summary
+                },
+                ensure_ascii=False,
+            )
+            if retrieval_summary.get("pipeline") == "scigraph-v2"
+            else ""
+        )
         generated = self._llm.generate_structured(
             StructuredGenerationRequest(
                 messages=(
@@ -359,7 +391,10 @@ class GraphResearch:
                     ),
                     ChatMessage(
                         role="user",
-                        content=f"Question: {request.question}\nGrounded claims: {grounded}",
+                        content=(
+                            f"Question: {request.question}\n"
+                            f"Grounded claims: {grounded}{computed_line}"
+                        ),
                     ),
                 ),
                 json_schema=_qa_schema(),

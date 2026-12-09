@@ -1,4 +1,4 @@
-"""Research-v1 graph extraction and Triple Context embedding assembly."""
+"""Versioned graph extraction and embedding assembly."""
 
 import json
 import re
@@ -69,12 +69,25 @@ class GraphClaim:
     valid: bool
     active: bool
     evidence_id: UUID
+    evidence_ids: tuple[UUID, ...] = ()
+    predicate_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class TripleEmbedding:
     embedding_id: UUID
     claim_id: UUID
+    input_hash: str
+    text: str
+    vector: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GraphAuxEmbedding:
+    embedding_id: UUID
+    owner_id: str
+    kind: str
+    representation_version: str
     input_hash: str
     text: str
     vector: tuple[float, ...]
@@ -117,6 +130,7 @@ class BuildGraphPackage:
     entity_mentions: tuple[GraphEntityMention, ...] = ()
     rejected_claim_count: int = 0
     rejected_entity_mention_count: int = 0
+    auxiliary_embeddings: tuple[GraphAuxEmbedding, ...] = ()
 
 
 class GraphExtractor:
@@ -139,6 +153,10 @@ class GraphExtractor:
         manifest_hash: str,
         chunk_artifacts: tuple[JsonObject, ...],
     ) -> BuildGraphPackage:
+        if manifest.pipelineConfigId.startswith("scigraph-v2-"):
+            from scigraphrag.pipeline.graph.scigraph_v2 import build_scigraph_v2
+
+            return build_scigraph_v2(self, manifest, manifest_hash, chunk_artifacts)
         if len(chunk_artifacts) != len(manifest.papers):
             raise ValueError("one verified chunk artifact is required per manifest Paper")
         entities: dict[tuple[str, str], GraphEntity] = {}
