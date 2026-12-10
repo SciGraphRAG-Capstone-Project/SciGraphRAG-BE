@@ -93,6 +93,14 @@ class GraphAuxEmbedding:
     vector: tuple[float, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class GraphSynonymEdge:
+    synonym_id: UUID
+    entity_id_a: UUID
+    entity_id_b: UUID
+    weight: float
+
+
 class ClaimStageValidationError(ValueError):
     """A single model-produced Claim failed deterministic stage validation."""
 
@@ -131,6 +139,7 @@ class BuildGraphPackage:
     rejected_claim_count: int = 0
     rejected_entity_mention_count: int = 0
     auxiliary_embeddings: tuple[GraphAuxEmbedding, ...] = ()
+    synonym_edges: tuple[GraphSynonymEdge, ...] = ()
 
 
 class GraphExtractor:

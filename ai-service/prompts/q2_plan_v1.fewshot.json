@@ -1,0 +1,237 @@
+[
+ {
+  "question": "Who is the spouse of the composer of the opera Grey Lantern?",
+  "plan": {
+   "plan_type": "LINEAR",
+   "answer_variable": "?x2",
+   "steps": [
+    {
+     "step_id": "s1",
+     "source_entity_mention": "Grey Lantern",
+     "relation_text": "composer",
+     "target_variable": "?x1",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Grey Lantern was composed by ?x1"
+    },
+    {
+     "step_id": "s2",
+     "source_entity_mention": "?x1",
+     "relation_text": "spouse",
+     "target_variable": "?x2",
+     "depends_on": [
+      "s1"
+     ],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "?x1 is married to ?x2"
+    }
+   ]
+  }
+ },
+ {
+  "question": "Who is the maternal grandfather of Tomas Verhaal?",
+  "plan": {
+   "plan_type": "LINEAR",
+   "answer_variable": "?x2",
+   "steps": [
+    {
+     "step_id": "s1",
+     "source_entity_mention": "Tomas Verhaal",
+     "relation_text": "mother",
+     "target_variable": "?x1",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Tomas Verhaal is the son of his mother ?x1"
+    },
+    {
+     "step_id": "s2",
+     "source_entity_mention": "?x1",
+     "relation_text": "father",
+     "target_variable": "?x2",
+     "depends_on": [
+      "s1"
+     ],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "?x1 is the daughter of her father ?x2"
+    }
+   ]
+  }
+ },
+ {
+  "question": "Which film came out first, Salt Orchard or The Quiet Pier?",
+  "plan": {
+   "plan_type": "PARALLEL_COMPARE",
+   "compare_op": "ARGMIN",
+   "compare_attribute": "release date",
+   "steps": [
+    {
+     "step_id": "s1",
+     "branch": "a",
+     "source_entity_mention": "Salt Orchard",
+     "relation_text": "released in",
+     "target_variable": "?ya",
+     "depends_on": [],
+     "answer_kind": "value",
+     "constraints": [],
+     "semantic_search_text": "Salt Orchard was released in ?ya"
+    },
+    {
+     "step_id": "s2",
+     "branch": "b",
+     "source_entity_mention": "The Quiet Pier",
+     "relation_text": "released in",
+     "target_variable": "?yb",
+     "depends_on": [],
+     "answer_kind": "value",
+     "constraints": [],
+     "semantic_search_text": "The Quiet Pier was released in ?yb"
+    }
+   ]
+  }
+ },
+ {
+  "question": "Which film has the director who died later, Salt Orchard or The Quiet Pier?",
+  "plan": {
+   "plan_type": "PARALLEL_COMPARE",
+   "compare_op": "ARGMAX",
+   "compare_attribute": "director death date",
+   "steps": [
+    {
+     "step_id": "s1",
+     "branch": "a",
+     "source_entity_mention": "Salt Orchard",
+     "relation_text": "directed by",
+     "target_variable": "?xa",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Salt Orchard was directed by ?xa"
+    },
+    {
+     "step_id": "s2",
+     "branch": "a",
+     "source_entity_mention": "?xa",
+     "relation_text": "died",
+     "target_variable": "?ya",
+     "depends_on": [
+      "s1"
+     ],
+     "answer_kind": "value",
+     "constraints": [],
+     "semantic_search_text": "?xa died in ?ya"
+    },
+    {
+     "step_id": "s3",
+     "branch": "b",
+     "source_entity_mention": "The Quiet Pier",
+     "relation_text": "directed by",
+     "target_variable": "?xb",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "The Quiet Pier was directed by ?xb"
+    },
+    {
+     "step_id": "s4",
+     "branch": "b",
+     "source_entity_mention": "?xb",
+     "relation_text": "died",
+     "target_variable": "?yb",
+     "depends_on": [
+      "s3"
+     ],
+     "answer_kind": "value",
+     "constraints": [],
+     "semantic_search_text": "?xb died in ?yb"
+    }
+   ]
+  }
+ },
+ {
+  "question": "Are Mara Lind and Oskar Feld of the same nationality?",
+  "plan": {
+   "plan_type": "PARALLEL_COMPARE",
+   "compare_op": "EQUALS",
+   "compare_attribute": "nationality",
+   "steps": [
+    {
+     "step_id": "s1",
+     "branch": "a",
+     "source_entity_mention": "Mara Lind",
+     "relation_text": "nationality",
+     "target_variable": "?ya",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Mara Lind is a citizen of ?ya"
+    },
+    {
+     "step_id": "s2",
+     "branch": "b",
+     "source_entity_mention": "Oskar Feld",
+     "relation_text": "nationality",
+     "target_variable": "?yb",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Oskar Feld is a citizen of ?yb"
+    }
+   ]
+  }
+ },
+ {
+  "question": "Was the novel Iron Meadow written by Clara Voss?",
+  "plan": {
+   "plan_type": "VERIFY",
+   "answer_variable": "?x1",
+   "expected_entity_mention": "Clara Voss",
+   "steps": [
+    {
+     "step_id": "s1",
+     "source_entity_mention": "Iron Meadow",
+     "relation_text": "written by",
+     "target_variable": "?x1",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Iron Meadow was written by ?x1"
+    }
+   ]
+  }
+ },
+ {
+  "question": "Which actor starred in both Salt Orchard and The Quiet Pier?",
+  "plan": {
+   "plan_type": "CONVERGING",
+   "answer_variable": "?x",
+   "steps": [
+    {
+     "step_id": "s1",
+     "branch": "a",
+     "source_entity_mention": "Salt Orchard",
+     "relation_text": "starring",
+     "target_variable": "?x",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "Salt Orchard stars ?x"
+    },
+    {
+     "step_id": "s2",
+     "branch": "b",
+     "source_entity_mention": "The Quiet Pier",
+     "relation_text": "starring",
+     "target_variable": "?x",
+     "depends_on": [],
+     "answer_kind": "entity",
+     "constraints": [],
+     "semantic_search_text": "The Quiet Pier stars ?x"
+    }
+   ]
+  }
+ }
+]

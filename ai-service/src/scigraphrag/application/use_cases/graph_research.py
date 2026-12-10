@@ -32,6 +32,7 @@ from scigraphrag.application.use_cases.project_paper_context import (
     VerifiedArtifactReader,
     prepare_project_papers,
 )
+from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
 from scigraphrag.pipeline.retrieval.planning import (
     QueryPlanError,
     compile_query_plan,
@@ -63,6 +64,8 @@ class GraphResearch:
         qa_root_linking_method_id: str = "research-v1-verified-name-v1",
         qa_root_max_seeds: int = 1,
         paper_artifacts: VerifiedArtifactReader | None = None,
+        research_artifacts: S3ArtifactStore | None = None,
+        research_ollama_url: str | None = None,
     ) -> None:
         if (
             max_hops < 1
@@ -88,6 +91,8 @@ class GraphResearch:
         self._qa_root_linking_method_id = qa_root_linking_method_id
         self._qa_root_max_seeds = qa_root_max_seeds
         self._paper_artifacts = paper_artifacts
+        self._research_artifacts = research_artifacts
+        self._research_ollama_url = research_ollama_url
 
     def query(self, request: GraphQueryRequest) -> JsonObject:
         return self._repository.query(request)
@@ -99,6 +104,16 @@ class GraphResearch:
         if request.mode == "PROJECT":
             return self._answer_from_project_context(request)
         config_id = getattr(self._repository, "pipeline_config_id", None)
+        if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
+            "scigraph-v3-full"
+        ):
+            if self._research_artifacts is None or not self._research_ollama_url:
+                raise ValueError("full SciGraph online runtime is not configured")
+            from scigraphrag.application.use_cases.research_qa import run_research_qa
+
+            return run_research_qa(
+                request, self._research_artifacts, ollama_url=self._research_ollama_url
+            )
         if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
             "scigraph-v2-"
         ):

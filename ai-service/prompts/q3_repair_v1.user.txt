@@ -1,0 +1,9 @@
+Question: {question}
+
+Your previous plan:
+{previous_json_or_raw_text}
+
+It has these problems:
+{numbered_error_messages}
+
+Return a corrected plan as JSON only.

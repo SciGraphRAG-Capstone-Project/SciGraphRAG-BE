@@ -156,6 +156,27 @@ class Neo4jGraphImporter:
         ).consume()
         tx.run(
             """
+            UNWIND $synonyms AS item
+            MATCH (a:Entity {projectId: $projectId, buildId: $buildId,
+                   entityId: item.entityIdA}),
+                  (b:Entity {projectId: $projectId, buildId: $buildId,
+                   entityId: item.entityIdB})
+            CREATE (a)-[:SYNONYM_OF {projectId: $projectId, buildId: $buildId,
+                   synonymId: item.synonymId, weight: item.weight}]->(b)
+            """,
+            **scope,
+            synonyms=[
+                {
+                    "synonymId": str(item.synonym_id),
+                    "entityIdA": str(item.entity_id_a),
+                    "entityIdB": str(item.entity_id_b),
+                    "weight": item.weight,
+                }
+                for item in package.synonym_edges
+            ],
+        ).consume()
+        tx.run(
+            """
             UNWIND $evidence AS item
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
             CREATE (evidence:Evidence {projectId: $projectId, buildId: $buildId,

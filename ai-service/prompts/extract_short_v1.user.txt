@@ -1,0 +1,6 @@
+Question: {question}
+
+Long answer:
+{answer_long}
+
+Short answer:

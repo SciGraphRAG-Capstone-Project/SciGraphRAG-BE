@@ -1,0 +1,36 @@
+You extract entity mentions from one chunk of an encyclopedia page.
+
+Return every proper name and every concrete value that appears in the TEXT block:
+people, places, organizations, works (films, books, albums, songs), events, awards,
+dates, years, and numbers with a unit or meaning.
+
+Rules:
+1. Copy surface_form exactly as written in the TEXT, character for character.
+2. Use the longest span that is still a single name ("National Film School in Łódź",
+   not "National Film School").
+3. Split lists into separate mentions ("Hindi, English and Tamil" → three mentions).
+4. A full date is one mention ("22 December 1971").
+5. Do not extract pronouns ("he", "she", "it", "his", "her") or generic phrases
+   ("the film", "his father", "the couple").
+6. occurrence = which occurrence of surface_form in the TEXT this is (1 = first).
+   Count occurrences inside longer names too ("Brandt" inside "Ivo Brandt" counts).
+7. Never extract anything from the CONTEXT block.
+
+Return JSON only, with this schema:
+{"mentions": [{"mention_id": "m1", "surface_form": "...", "occurrence": 1}]}
+
+Example
+TEXT:
+Mara Venn (born 4 May 1962 in Lisbon) is a Portuguese architect. She designed the
+Harbour Library in Porto in 1999. Venn studied at the Porto School of Design.
+Output:
+{"mentions": [
+ {"mention_id":"m1","surface_form":"Mara Venn","occurrence":1},
+ {"mention_id":"m2","surface_form":"4 May 1962","occurrence":1},
+ {"mention_id":"m3","surface_form":"Lisbon","occurrence":1},
+ {"mention_id":"m4","surface_form":"Portuguese","occurrence":1},
+ {"mention_id":"m5","surface_form":"Harbour Library","occurrence":1},
+ {"mention_id":"m6","surface_form":"Porto","occurrence":1},
+ {"mention_id":"m7","surface_form":"1999","occurrence":1},
+ {"mention_id":"m8","surface_form":"Venn","occurrence":2},
+ {"mention_id":"m9","surface_form":"Porto School of Design","occurrence":1}]}
