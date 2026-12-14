@@ -224,7 +224,10 @@ public class ChatSessionService {
                 Map<String, Object> source = new LinkedHashMap<>();
                 source.put("paperId", paper.id());
                 source.put("title", paper.title());
+                source.put("authors", paper.authors());
                 source.put("publicationYear", paper.publicationYear());
+                source.put("venue", paper.venue());
+                source.put("abstract", paper.abstractText());
                 source.put("doi", paper.doi());
                 source.put("arxivId", paper.arxivId());
                 source.put("sourceType", paper.sourceType());

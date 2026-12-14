@@ -32,6 +32,7 @@ from scigraphrag.application.use_cases.project_paper_context import (
     VerifiedArtifactReader,
     prepare_project_papers,
 )
+from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
 from scigraphrag.pipeline.retrieval.planning import (
     QueryPlanError,
@@ -66,6 +67,7 @@ class GraphResearch:
         paper_artifacts: VerifiedArtifactReader | None = None,
         research_artifacts: S3ArtifactStore | None = None,
         research_ollama_url: str | None = None,
+        research_models: ModelProviderSettings | None = None,
     ) -> None:
         if (
             max_hops < 1
@@ -93,6 +95,7 @@ class GraphResearch:
         self._paper_artifacts = paper_artifacts
         self._research_artifacts = research_artifacts
         self._research_ollama_url = research_ollama_url
+        self._research_models = research_models
 
     def query(self, request: GraphQueryRequest) -> JsonObject:
         return self._repository.query(request)
@@ -107,12 +110,18 @@ class GraphResearch:
         if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
             "scigraph-v3-full"
         ):
-            if self._research_artifacts is None or not self._research_ollama_url:
+            if self._research_artifacts is None or (
+                not self._research_ollama_url and self._research_models is None
+            ):
                 raise ValueError("full SciGraph online runtime is not configured")
             from scigraphrag.application.use_cases.research_qa import run_research_qa
 
             return run_research_qa(
-                request, self._research_artifacts, ollama_url=self._research_ollama_url
+                request,
+                self._research_artifacts,
+                ollama_url=self._research_ollama_url or "",
+                models=self._research_models,
+                graph_repository=self._repository,
             )
         if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
             "scigraph-v2-"
@@ -290,8 +299,9 @@ class GraphResearch:
                             "in its Library using only the supplied Project metadata and verified "
                             "Paper excerpts. inActiveBuild marks whether a Library Paper was used "
                             "in the active build. This mode does not inspect or infer "
-                            "scientific graph relations. For Paper content claims, use only the "
-                            "provided excerpts; metadata alone does not prove Paper content. "
+                            "scientific graph relations. Paper abstracts may support a high-level "
+                            "description, but detailed scientific claims require the provided "
+                            "verified excerpts. Metadata alone does not prove Paper content. "
                             "If the question is outside this Project, or the supplied context "
                             "lacks the answer, return "
                             "INSUFFICIENT_EVIDENCE with a short helpful explanation; do not list "

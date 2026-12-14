@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import scigraph
 from scigraph.predicate_keys import PredicateKeyError
 
 
@@ -19,7 +20,12 @@ class IsolatedSpacyKeyRunner:
         if not self.python.is_file():
             raise PredicateKeyError(f"isolated spaCy interpreter is missing: {self.python}")
         environment = dict(os.environ)
-        environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[3])
+        # Expose only SciGraph source; the main venv contains NumPy 2, which
+        # is binary-incompatible with spaCy's isolated NumPy 1 environment.
+        source_root = Path("/app/src")
+        if not (source_root / "scigraph").is_dir():
+            source_root = Path(scigraph.__file__).resolve().parent.parent
+        environment["PYTHONPATH"] = str(source_root)
         result = subprocess.run(
             [str(self.python), *args],
             capture_output=True,

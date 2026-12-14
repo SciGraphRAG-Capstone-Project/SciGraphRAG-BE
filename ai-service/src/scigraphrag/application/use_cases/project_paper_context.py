@@ -102,8 +102,9 @@ def prepare_project_papers(
                 scored.append(candidate)
             elif chunk_index == 0:
                 introductions.append(candidate)
-    if not scored and any(marker in question.casefold() for marker in _SUMMARY_MARKERS):
-        # Introductory chunks give cross-language questions a small grounded fallback.
+    if not scored:
+        # Cross-language questions often have no exact token overlap with the papers.
+        # Offer introductory passages to the model; it must still decline unsupported claims.
         scored = introductions
     scored.sort(key=lambda item: (-item[0], item[1], item[2]))
     selected: list[JsonObject] = []

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.graph.service.impl.GraphBuildQueryJpaRepository;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
+import com.scigraphrag.core.modules.paper.entity.PaperEntity;
 import com.scigraphrag.core.modules.project.enums.MemberStatus;
 import com.scigraphrag.core.modules.project.enums.ProjectRole;
 import com.scigraphrag.core.modules.project.enums.ProjectStatus;
@@ -36,8 +37,46 @@ class GraphBuildQueryServiceTest {
         var result = service.get(actor, project, build);
         assertThat(result.id()).isEqualTo(build);
         assertThat(result.paperIds()).containsExactly(paper);
+        assertThat(result.papers()).hasSize(1);
+        assertThat(result.papers().getFirst().paperId()).isEqualTo(paper);
         assertThat(result.status()).isEqualTo("ACTIVE");
         assertThat(result.qualitySummary()).containsEntry("ready", true);
+    }
+
+    @Test
+    void buildDetailShowsSelectedPaperMetadataAndFrozenSource() {
+        member(ProjectStatus.ACTIVE, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
+        when(repository.find(project, build)).thenReturn(row());
+        PaperEntity selected = mock(PaperEntity.class);
+        when(selected.getId()).thenReturn(paper);
+        when(selected.getProjectId()).thenReturn(project);
+        when(selected.getCanonicalTitle()).thenReturn("Aspirin trial");
+        when(selected.getAuthors()).thenReturn(List.of("A. Scientist"));
+        when(selected.getPublicationYear()).thenReturn(2024);
+        when(selected.getNormalizedDoi()).thenReturn("10.1000/trial");
+        when(repository.paper(project, paper)).thenReturn(selected);
+
+        var detail = service.get(actor, project, build).papers().getFirst();
+
+        assertThat(detail.title()).isEqualTo("Aspirin trial");
+        assertThat(detail.authors()).containsExactly("A. Scientist");
+        assertThat(detail.publicationYear()).isEqualTo(2024);
+        assertThat(detail.doi()).isEqualTo("10.1000/trial");
+        assertThat(detail.sourceSha256()).isEqualTo("a".repeat(64));
+        assertThat(detail.processingConfigId()).isEqualTo("parse-v1");
+    }
+
+    @Test
+    void buildDetailRejectsPaperMetadataOutsideProjectScope() {
+        member(ProjectStatus.ACTIVE, List.of("PROJECT_VIEW", "GRAPH_VIEW"));
+        when(repository.find(project, build)).thenReturn(row());
+        PaperEntity other = mock(PaperEntity.class);
+        when(other.getId()).thenReturn(paper);
+        when(other.getProjectId()).thenReturn(UUID.randomUUID());
+        when(repository.paper(project, paper)).thenReturn(other);
+
+        assertThatThrownBy(() -> service.get(actor, project, build))
+                .isInstanceOf(ApiException.class);
     }
 
     @Test
@@ -203,7 +242,15 @@ class GraphBuildQueryServiceTest {
             true,
             OffsetDateTime.now(),
             OffsetDateTime.now(),
-            "[{\"paperId\":\"" + paper + "\"}]"
+            "[{\"paperId\":\""
+                    + paper
+                    + "\",\"sourceId\":\""
+                    + UUID.randomUUID()
+                    + "\",\"sha256\":\""
+                    + "a".repeat(64)
+                    + "\",\"processing\":{\"runId\":\""
+                    + UUID.randomUUID()
+                    + "\",\"configId\":\"parse-v1\"}}]"
         };
     }
 }

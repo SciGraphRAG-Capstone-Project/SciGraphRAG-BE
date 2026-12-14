@@ -3,6 +3,7 @@ package com.scigraphrag.core.modules.graph.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -180,10 +181,12 @@ class GraphDiscoveryServiceTest {
                                 List.of(),
                                 List.of(),
                                 1,
+                                500,
                                 500));
 
         assertThat(result.path("readOnly").asBoolean()).isTrue();
         assertThat(result.path("buildNumber").asInt()).isEqualTo(3);
+        verify(client).query(argThat(request -> Integer.valueOf(500).equals(request.offset())));
     }
 
     @Test

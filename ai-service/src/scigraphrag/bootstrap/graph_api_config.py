@@ -94,6 +94,7 @@ def create_graph_research() -> tuple[GraphResearch, Neo4jGraphRepository]:
             paper_artifacts=paper_artifacts,
             research_artifacts=paper_artifacts,
             research_ollama_url=os.environ.get("AI_SCIGRAPH_OLLAMA_URL"),
+            research_models=models,
         ),
         repository,
     )

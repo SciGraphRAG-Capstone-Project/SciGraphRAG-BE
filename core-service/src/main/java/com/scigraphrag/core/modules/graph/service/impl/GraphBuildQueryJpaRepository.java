@@ -1,5 +1,6 @@
 package com.scigraphrag.core.modules.graph.service.impl;
 
+import com.scigraphrag.core.modules.paper.entity.PaperEntity;
 import jakarta.persistence.EntityManager;
 import java.util.List;
 import java.util.UUID;
@@ -42,6 +43,17 @@ public class GraphBuildQueryJpaRepository {
                         .setParameter("buildId", buildId)
                         .getResultList();
         return rows.isEmpty() ? null : (Object[]) rows.getFirst();
+    }
+
+    public PaperEntity paper(UUID projectId, UUID paperId) {
+        return em.createQuery(
+                        "SELECT p FROM PaperEntity p WHERE p.projectId=:projectId AND p.id=:paperId",
+                        PaperEntity.class)
+                .setParameter("projectId", projectId)
+                .setParameter("paperId", paperId)
+                .getResultStream()
+                .findFirst()
+                .orElse(null);
     }
 
     public List<Object[]> stageHistory(UUID projectId, UUID buildId) {

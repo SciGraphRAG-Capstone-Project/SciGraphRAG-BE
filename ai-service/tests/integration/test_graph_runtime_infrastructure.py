@@ -338,6 +338,22 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert single_node_result["edges"] == []
         assert single_node_result["truncated"] is True
 
+        overview_request = bounded_request.model_copy(update={"maxDepth": 1, "offset": 0})
+        first_page = repository.query(overview_request)
+        second_page = repository.query(overview_request.model_copy(update={"offset": 2}))
+        assert [node["id"] for node in first_page["nodes"]] == expected_ids
+        assert [node["id"] for node in second_page["nodes"]] == [str(entities[2].entity_id)]
+        assert first_page["truncated"] is True
+        assert second_page["truncated"] is False
+        assert {
+            node["id"]: node["paperMentions"]
+            for page in (first_page, second_page)
+            for node in page["nodes"]
+        } == mentions_by_entity
+        assert {edge["id"] for page in (first_page, second_page) for edge in page["edges"]} == {
+            str(claim.claim_id) for claim in claims
+        }
+
         linear_plan = CompiledPlan(
             root_mention="A",
             root_variable="x0",

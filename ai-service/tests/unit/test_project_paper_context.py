@@ -70,3 +70,22 @@ def test_project_context_without_processed_artifacts_still_lists_paper_metadata(
     public, excerpts = prepare_project_papers(context, "Which paper is unused?", None)
     assert public["papers"] == context["papers"]
     assert excerpts == []
+
+
+@pytest.mark.unit
+def test_cross_language_question_receives_verified_introduction() -> None:
+    context: JsonObject = {
+        "papers": [
+            {
+                "paperId": "paper-1",
+                "title": "A study",
+                "inActiveBuild": False,
+                "chunkArtifactKey": "chunk.json",
+                "chunkArtifactSha256": "a" * 64,
+            }
+        ]
+    }
+    _, excerpts = prepare_project_papers(context, "Nghiên cứu này nói về điều gì?", FakeArtifacts())
+    assert len(excerpts) == 1
+    assert excerpts[0]["paperId"] == "paper-1"
+    assert "Community-GraphRAG" in excerpts[0]["text"]

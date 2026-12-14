@@ -13,6 +13,7 @@ from scigraph.online.scope import load_scope
 from scigraph.text.lemma import LookupLemmatizer
 from scigraphrag.application.dto.graph_api import QaRequest
 from scigraphrag.application.use_cases.research_qa import run_research_qa
+from scigraphrag.bootstrap.model_provider_config import ModelEndpointSettings, ModelProviderSettings
 from scigraphrag.pipeline.graph.research_build import build_pdf_with_scigraph
 from scigraphrag.pipeline.graph.research_bundle import bundle_research_artifact
 from scigraphrag.pipeline.graph.research_package import project_research_artifact
@@ -33,9 +34,38 @@ class _Encoder:
 
 
 @pytest.mark.unit
-def test_project_pdf_runs_original_k0_k8_and_projects_product_graph(tmp_path) -> None:
+@pytest.mark.parametrize("dimension", [768, 1536])
+def test_project_pdf_runs_original_k0_k8_and_projects_product_graph(tmp_path, dimension) -> None:
     source = _manifest()
-    pins = {**source.scientificConfig, "embedding.dimensions": "768"}
+    pins = {**source.scientificConfig, "embedding.dimensions": str(dimension)}
+    models = None
+    if dimension == 1536:
+        pins.update(
+            {
+                "llm.provider": "openai",
+                "llm.model": "product-llm",
+                "llm.revision": "product-1",
+                "embedding.provider": "openai",
+                "embedding.model": "product-embedding",
+                "embedding.revision": "product-1",
+            }
+        )
+        models = ModelProviderSettings(
+            pipeline_config_id="scigraph-v3-full-test",
+            llm=ModelEndpointSettings(
+                "openai", "https://example.test/v1", "test", "product-llm", "product-1"
+            ),
+            embedding=ModelEndpointSettings(
+                "openai", "https://example.test/v1", "test", "product-embedding", "product-1"
+            ),
+            embedding_dimensions=dimension,
+            embedding_normalized=True,
+            embedding_metric="cosine",
+            embedding_pooling="mean",
+            embedding_max_input_tokens=8192,
+            request_timeout_seconds=10,
+            llm_max_output_tokens=4096,
+        )
     manifest = source.model_copy(
         update={"pipelineConfigId": "scigraph-v3-full-test", "scientificConfig": pins}
     )
@@ -90,9 +120,18 @@ def test_project_pdf_runs_original_k0_k8_and_projects_product_graph(tmp_path) ->
         (parsed,),
         tmp_path / "artifact",
         ollama_url="http://localhost:11434",
-        encoder=_Encoder(),  # type: ignore[arg-type]
+        encoder=type(
+            "Encoder",
+            (_Encoder,),
+            {
+                "dimension": dimension,
+                "model_id": pins["embedding.model"],
+                "revision": pins["embedding.revision"],
+            },
+        )(),  # type: ignore[arg-type]
         transport=transport,
         lemmatizer=LookupLemmatizer(),
+        models=models,
     )
     package = project_research_artifact(manifest, "a" * 64, artifact, (parsed,))
 
@@ -124,7 +163,7 @@ def test_project_pdf_runs_original_k0_k8_and_projects_product_graph(tmp_path) ->
 
     class QueryEncoder:
         def encode(self, _text: str, instruction: str | None = None) -> np.ndarray:
-            vector = np.zeros(768, dtype=np.float32)
+            vector = np.zeros(dimension, dtype=np.float32)
             vector[0] = 1.0
             return vector
 
@@ -164,9 +203,11 @@ def test_project_pdf_runs_original_k0_k8_and_projects_product_graph(tmp_path) ->
         ollama_url="http://localhost:11434",
         encoder=QueryEncoder(),
         transport=online_transport,
+        models=models,
     )
     assert answer["outcome"] == "ANSWERED"
-    assert answer["answer"] == "fever"
+    assert answer["answer"].startswith("fever")
+    assert answer["evidencePaths"] == []
     assert answer["retrievalSummary"]["variant"] == "sg_triple"
     assert answer["citations"][0]["paperId"] == str(paper.paperId)
     assert not online_replies

@@ -117,7 +117,6 @@ class BuildGraph:
         if manifest.pipelineConfigId.startswith("scigraph-v3-full"):
             if manifest.pipelineConfigId != self._models.pipeline_config_id:
                 raise ValueError("pipeline configuration differs from immutable worker runtime")
-            return
         expected = {
             "llm.provider": self._models.llm.provider,
             "llm.model": self._models.llm.model,

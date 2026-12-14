@@ -21,7 +21,8 @@ public final class AiGraphDtos {
             java.util.List<String> entityTypes,
             java.util.List<String> relationTypes,
             Integer maxDepth,
-            Integer maxNodes) {}
+            Integer maxNodes,
+            Integer offset) {}
 
     public record EvidenceRequest(
             UUID correlationId,

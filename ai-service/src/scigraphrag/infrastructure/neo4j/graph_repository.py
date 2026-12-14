@@ -76,7 +76,16 @@ class Neo4jGraphRepository(GraphRepository):
                 "entityTypes": list(request.entityTypes),
                 "relationTypes": list(request.relationTypes),
                 "probeLimit": probe_limit,
+                "offset": request.offset,
             }
+        )
+        overview = (
+            request.queryType is GraphQueryType.SEARCH
+            and not (request.text or "").strip()
+            and not request.entityIds
+            and not request.entityTypes
+            and not request.relationTypes
+            and request.maxDepth == 1
         )
         if request.queryType is GraphQueryType.SEARCH:
             seed = (
@@ -86,21 +95,11 @@ class Neo4jGraphRepository(GraphRepository):
         else:
             seed = "e.entityId IN $entityIds"
         depth = request.maxDepth
-        node_cypher = f"""
-            MATCH (e:Entity {{projectId: $projectId, buildId: $buildId}})
-            WHERE coalesce(e.active, true) AND ({seed})
-              AND (size($entityTypes) = 0 OR e.entityType IN $entityTypes)
-            WITH DISTINCT e,
-                 CASE
-                   WHEN $text <> '' AND toLower(e.canonicalName) = $text THEN 0
-                   WHEN $text <> '' AND any(alias IN coalesce(e.aliases, [])
-                        WHERE toLower(alias) = $text) THEN 1
-                   ELSE 2
-                 END AS seedRank
-            ORDER BY seedRank, toLower(e.canonicalName), e.entityId
-            WITH collect({{node: e, rank: seedRank}})[..$probeLimit] AS seeds
-            UNWIND seeds AS selectedSeed
-            WITH selectedSeed.node AS seed, selectedSeed.rank AS seedRank
+        expansion = (
+            "WITH e AS node, seedRank, 0 AS hopDepth"
+            if overview
+            else f"""
+            WITH e AS seed, seedRank
             OPTIONAL MATCH path=(seed)-[links:CLAIM_LINK*0..{depth}]-(neighbor:Entity)
             WHERE all(link IN links WHERE link.projectId = $projectId AND link.buildId = $buildId
                       AND link.status = 'ACCEPTED' AND link.valid = true AND link.active = true
@@ -108,6 +107,9 @@ class Neo4jGraphRepository(GraphRepository):
             WITH neighbor AS node, min(seedRank) AS seedRank, min(length(path)) AS hopDepth
             ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
             LIMIT $probeLimit
+            """
+        )
+        paper_mentions = """
             OPTIONAL MATCH (node)-[:SUBJECT_OF|OBJECT_OF]->(claim:Claim)
                            -[:SUPPORTED_BY]->(evidence:Evidence)
             WHERE claim.projectId = $projectId AND claim.buildId = $buildId
@@ -122,11 +124,12 @@ class Neo4jGraphRepository(GraphRepository):
             WHERE mention.projectId = $projectId AND mention.buildId = $buildId
             WITH node, seedRank, hopDepth, claimPapers,
                  collect(DISTINCT mention.paperId) AS mentionPapers
-            OPTIONAL MATCH (inferred:Evidence {{projectId: $projectId, buildId: $buildId}})
-            WHERE (size(trim(node.canonicalName)) >= 4 AND
-                   toLower(inferred.text) CONTAINS toLower(node.canonicalName))
-               OR any(alias IN coalesce(node.aliases, []) WHERE size(trim(alias)) >= 4 AND
-                      toLower(inferred.text) CONTAINS toLower(alias))
+            OPTIONAL MATCH (inferred:Evidence {projectId: $projectId, buildId: $buildId})
+            WHERE size(claimPapers) + size(mentionPapers) = 0
+              AND ((size(trim(node.canonicalName)) >= 4 AND
+                    toLower(inferred.text) CONTAINS toLower(node.canonicalName))
+                   OR any(alias IN coalesce(node.aliases, []) WHERE size(trim(alias)) >= 4 AND
+                          toLower(inferred.text) CONTAINS toLower(alias)))
             WITH node, seedRank, hopDepth, claimPapers, mentionPapers,
                  collect(DISTINCT inferred.paperId) AS inferredPapers
             WITH node, seedRank, hopDepth,
@@ -135,6 +138,22 @@ class Neo4jGraphRepository(GraphRepository):
                                          THEN mentionPapers ELSE inferredPapers END |
                     CASE WHEN paperId IS NULL OR paperId IN papers
                          THEN papers ELSE papers + paperId END) AS paperMentions
+            """
+        node_cypher = f"""
+            MATCH (e:Entity {{projectId: $projectId, buildId: $buildId}})
+            WHERE coalesce(e.active, true) AND ({seed})
+              AND (size($entityTypes) = 0 OR e.entityType IN $entityTypes)
+            WITH DISTINCT e,
+                 CASE
+                   WHEN $text <> '' AND toLower(e.canonicalName) = $text THEN 0
+                   WHEN $text <> '' AND any(alias IN coalesce(e.aliases, [])
+                        WHERE toLower(alias) = $text) THEN 1
+                   ELSE 2
+                 END AS seedRank
+            ORDER BY seedRank, toLower(e.canonicalName), e.entityId
+            SKIP $offset LIMIT $probeLimit
+            {expansion}
+            {paper_mentions}
             RETURN node{{.entityId, .buildId, .entityType, .canonicalName,
                    .aliases, .status, paperMentions: paperMentions}} AS node
             ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
@@ -153,7 +172,9 @@ class Neo4jGraphRepository(GraphRepository):
                        entityId: claim.subjectEntityId}),
                       (target:Entity {projectId: $projectId, buildId: $buildId,
                        entityId: claim.objectEntityId})
-                WHERE source.entityId IN $nodeIds AND target.entityId IN $nodeIds
+                WHERE (($includeCrossPage AND source.entityId IN $nodeIds)
+                       OR (source.entityId IN $nodeIds AND target.entityId IN $nodeIds))
+                  AND coalesce(source.active, true) AND coalesce(target.active, true)
                   AND claim.valid = true
                   AND ((claim.status = 'ACCEPTED' AND claim.active = true)
                        OR claim.status = 'NEEDS_REVIEW')
@@ -171,6 +192,7 @@ class Neo4jGraphRepository(GraphRepository):
                     edge_cypher,
                     **self._scope(request.projectId, request.buildId),
                     nodeIds=node_ids,
+                    includeCrossPage=overview,
                     relationTypes=list(request.relationTypes),
                 )
                 if record["edge"]
@@ -887,6 +909,12 @@ class Neo4jGraphRepository(GraphRepository):
             )
             return tuple(context for context in contexts if context is not None)
 
+    def qa_path_contexts(
+        self, project_id: UUID, build_id: UUID, claim_ids: list[str]
+    ) -> tuple[JsonObject, ...]:
+        self._assert_scope(project_id, build_id)
+        return self._claim_contexts(project_id, build_id, claim_ids)
+
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
         self._assert_scope(request.projectId, request.buildId)
         with self._driver.session(database=self._database) as session:
@@ -1089,6 +1117,7 @@ class Neo4jGraphRepository(GraphRepository):
                   AND coalesce(link.evidenceCount, 0) > 0)
               AND all(node IN nodes(path) WHERE single(other IN nodes(path) WHERE other = node))
             WITH path, links, nodes(path) AS pathNodes
+            LIMIT $preFilterBudget
             UNWIND range(0, size(links)-1) AS position
             WITH path, links, pathNodes, position, links[position] AS link
             MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
@@ -1131,6 +1160,7 @@ class Neo4jGraphRepository(GraphRepository):
                     embeddingDimension=len(query_vector),
                     queryVector=list(query_vector),
                     candidateBudget=candidate_budget,
+                    preFilterBudget=max(1000, candidate_budget * 10),
                 )
             ]
         ranked = [

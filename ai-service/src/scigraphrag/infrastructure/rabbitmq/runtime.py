@@ -99,7 +99,7 @@ async def run_worker(settings: WorkerSettings) -> None:
                         manifest,
                         parsed,
                         directory,
-                        ollama_url=os.environ["AI_SCIGRAPH_OLLAMA_URL"],
+                        ollama_url=os.environ.get("AI_SCIGRAPH_OLLAMA_URL", ""),
                         key_runner=IsolatedSpacyKeyRunner(
                             Path(
                                 os.environ.get(
@@ -107,6 +107,7 @@ async def run_worker(settings: WorkerSettings) -> None:
                                 )
                             )
                         ),
+                        models=models,
                     )
                     if models.pipeline_config_id.startswith("scigraph-v3-full")
                     else None

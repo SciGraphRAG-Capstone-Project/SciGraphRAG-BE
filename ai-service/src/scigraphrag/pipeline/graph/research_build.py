@@ -12,6 +12,11 @@ from scigraph.io.artifact import Artifact, load_artifact
 from scigraph.llm.ollama_client import Transport
 from scigraph.predicate_keys import KeyRunner
 from scigraphrag.application.dto.graph_build_message import GraphBuildManifest
+from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
+from scigraphrag.infrastructure.model_providers.openai_compatible import (
+    OpenAICompatibleEmbeddingProvider,
+)
+from scigraphrag.pipeline.graph.research_models import ProductEncoder, product_transport
 from scigraphrag.pipeline.graph.research_sources import pdf_sources
 from scigraphrag.pipeline.source.artifact import JsonObject
 
@@ -21,31 +26,42 @@ def build_pdf_with_scigraph(
     parse_artifacts: tuple[JsonObject, ...],
     output_dir: Path,
     *,
-    ollama_url: str,
+    ollama_url: str = "",
     encoder: Encoder | None = None,
     transport: Transport | None = None,
     key_runner: KeyRunner | None = None,
     lemmatizer: Any = None,
+    models: ModelProviderSettings | None = None,
 ) -> Artifact:
     """Change K1's source only; K2-K8 execute from the pinned research package."""
     pins = manifest.scientificConfig
     if pins.get("embedding.normalized") != "true" or pins.get("embedding.metric") != "cosine":
-        raise ValueError("SciGraph requires normalized cosine BGE vectors")
+        raise ValueError("SciGraph requires normalized cosine vectors")
     try:
         dimension = int(pins["embedding.dimensions"])
         max_tokens = int(pins["embedding.maxInputTokens"])
     except (KeyError, ValueError) as error:
         raise ValueError("SciGraph build manifest lacks embedding pins") from error
-    if dimension != 768:
-        raise ValueError("SciGraph Q1 requires 768-dimensional BGE base vectors")
+    if models is not None and dimension != models.embedding_dimensions:
+        raise ValueError("SciGraph embedding dimensions differ from the configured model")
+    if models is not None:
+        encoder = encoder or ProductEncoder(
+            OpenAICompatibleEmbeddingProvider(
+                models.embedding,
+                dimensions=models.embedding_dimensions,
+                timeout_seconds=models.request_timeout_seconds,
+            ),
+            models,
+        )
+        transport = transport or product_transport(models)
     output_dir = output_dir.resolve()
     config = Config.model_validate(
         {
             "run": {"run_id": str(manifest.buildId), "output_dir": str(output_dir)},
             "data": {"dataset": "hotpotqa", "path": "product-pdf", "shared_kg": True},
             "llm": {
-                "provider": "ollama",
-                "base_url": ollama_url,
+                "provider": models.llm.provider if models else "ollama",
+                "base_url": models.llm.base_url if models else ollama_url,
                 "model": pins["llm.model"],
                 "cache_dir": str(output_dir.parent / "llm-cache"),
             },

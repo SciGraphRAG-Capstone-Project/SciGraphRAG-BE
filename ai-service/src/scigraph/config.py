@@ -34,7 +34,7 @@ class DataSection(_Section):
 
 
 class LLMSection(_Section):
-    provider: Literal["ollama"] = "ollama"
+    provider: Literal["ollama", "openai", "cloudflare-workers-ai"] = "ollama"
     base_url: str = "http://localhost:11434"
     model: str = "qwen3.5:9b"
     temperature: float = 0

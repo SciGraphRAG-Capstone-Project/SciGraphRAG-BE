@@ -34,7 +34,6 @@ from scigraph.online.vectors import (
     tables_from_artifacts,
 )
 
-EXPECTED_DIMENSION = 768  # BGE base (spec 02 Q1.5)
 NORM_TOLERANCE = 1e-3
 REBUILD_HINT = "dựng lại KG theo spec 19/11/2026"
 
@@ -134,6 +133,7 @@ def check_vectors(config: OnlineConfig, artifacts: list[Artifact]) -> None:
     tag = _model_tag(config)
     for a in artifacts:
         run_id = a.graph["run_id"]
+        expected_dimension = int((a.run_config.get("encoder") or {}).get("dimension") or 768)
         versions = expected_versions(artifact_chunk_mode(a))
         active = [
             (record, row)
@@ -171,8 +171,8 @@ def check_vectors(config: OnlineConfig, artifacts: list[Artifact]) -> None:
                     f"representation_version {record.representation_version} ({record.kind}), "
                     f"cần {versions.get(record.kind)}"
                 )
-            elif record.dimension != EXPECTED_DIMENSION or (
-                row is not None and a.vectors.shape[1] != EXPECTED_DIMENSION
+            elif record.dimension != expected_dimension or (
+                row is not None and a.vectors.shape[1] != expected_dimension
             ):
                 problem = f"dimension {record.dimension}"
             elif row is not None:
@@ -183,7 +183,7 @@ def check_vectors(config: OnlineConfig, artifacts: list[Artifact]) -> None:
                 raise OnlineStop(
                     "VECTOR_INCOMPATIBLE",
                     f"Embedding {record.embedding_id} ({record.kind}, owner {record.owner_id}): "
-                    f"{problem}; Online cần {tag}, dimension {EXPECTED_DIMENSION}\n"
+                    f"{problem}; Online cần {tag}, dimension {expected_dimension}\n"
                     f"→ chạy lại K8 cho artifact {run_id}",
                 )
 
@@ -276,7 +276,7 @@ def load_scope(
                 head = "; ".join(str(i) for i in issues[:5])
                 raise OnlineStop(
                     "ARTIFACT_INVALID",
-                    f"{len(issues)} lỗi kiểm tra V01–V14 trong {a.directory}: {head}",
+                    f"{len(issues)} lỗi kiểm tra V01-V14 trong {a.directory}: {head}",
                 )
     kg = build_kg_memory(artifacts)
     check_chunks(kg)
