@@ -977,18 +977,20 @@ class Neo4jGraphRepository(GraphRepository):
             WITH path, links, pathNodes, position, links[position] AS link
             MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
                   (claim:Claim {{projectId: $projectId, buildId: $buildId,
-                  claimId: link.claimId}})-[:SUPPORTED_BY]->(:Evidence)
+                  claimId: link.claimId}})
             WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
               AND embedding.model = $embeddingModel
               AND embedding.dimension = $embeddingDimension
               AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
               AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
+              AND EXISTS {{ MATCH (claim)-[:SUPPORTED_BY]->(:Evidence) }}
             WITH path, links, pathNodes, position, claim,
                  (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
                  AS semantic
             ORDER BY position
             WITH path, links, pathNodes, collect(semantic) AS semanticScores,
                  collect(claim.claimId) AS claimIds
+            WHERE size(claimIds) = size(links)
             RETURN claimIds, semanticScores,
                    [node IN pathNodes | node.entityId] AS entityIds,
                    [link IN links | link.predicate] AS predicates,
@@ -1122,18 +1124,20 @@ class Neo4jGraphRepository(GraphRepository):
             WITH path, links, pathNodes, position, links[position] AS link
             MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
                   (claim:Claim {{projectId: $projectId, buildId: $buildId,
-                  claimId: link.claimId}})-[:SUPPORTED_BY]->(:Evidence)
+                  claimId: link.claimId}})
             WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
               AND embedding.model = $embeddingModel
               AND embedding.dimension = $embeddingDimension
               AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
               AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
+              AND EXISTS {{ MATCH (claim)-[:SUPPORTED_BY]->(:Evidence) }}
             WITH path, links, pathNodes, position, claim,
                  (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
                  AS semantic
             ORDER BY position
             WITH path, links, pathNodes, collect(semantic) AS semanticScores,
                  collect(claim.claimId) AS claimIds
+            WHERE size(claimIds) = size(links)
             RETURN claimIds, semanticScores,
                    [node IN pathNodes | node.entityId] AS entityIds,
                    [link IN links | link.predicate] AS predicates,
