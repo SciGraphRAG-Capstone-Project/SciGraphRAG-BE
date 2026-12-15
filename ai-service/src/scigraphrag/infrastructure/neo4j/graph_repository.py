@@ -23,6 +23,7 @@ from scigraphrag.application.ports.outbound.graph_repository import (
     AcceptanceEmbedding,
     AcceptanceEmbeddingInput,
     GraphConflictError,
+    GraphPathCandidate,
     GraphRepository,
     GraphScopeNotFoundError,
     GraphValidationError,
@@ -75,7 +76,16 @@ class Neo4jGraphRepository(GraphRepository):
                 "entityTypes": list(request.entityTypes),
                 "relationTypes": list(request.relationTypes),
                 "probeLimit": probe_limit,
+                "offset": request.offset,
             }
+        )
+        overview = (
+            request.queryType is GraphQueryType.SEARCH
+            and not (request.text or "").strip()
+            and not request.entityIds
+            and not request.entityTypes
+            and not request.relationTypes
+            and request.maxDepth == 1
         )
         if request.queryType is GraphQueryType.SEARCH:
             seed = (
@@ -85,21 +95,11 @@ class Neo4jGraphRepository(GraphRepository):
         else:
             seed = "e.entityId IN $entityIds"
         depth = request.maxDepth
-        node_cypher = f"""
-            MATCH (e:Entity {{projectId: $projectId, buildId: $buildId}})
-            WHERE coalesce(e.active, true) AND ({seed})
-              AND (size($entityTypes) = 0 OR e.entityType IN $entityTypes)
-            WITH DISTINCT e,
-                 CASE
-                   WHEN $text <> '' AND toLower(e.canonicalName) = $text THEN 0
-                   WHEN $text <> '' AND any(alias IN coalesce(e.aliases, [])
-                        WHERE toLower(alias) = $text) THEN 1
-                   ELSE 2
-                 END AS seedRank
-            ORDER BY seedRank, toLower(e.canonicalName), e.entityId
-            WITH collect({{node: e, rank: seedRank}})[..$probeLimit] AS seeds
-            UNWIND seeds AS selectedSeed
-            WITH selectedSeed.node AS seed, selectedSeed.rank AS seedRank
+        expansion = (
+            "WITH e AS node, seedRank, 0 AS hopDepth"
+            if overview
+            else f"""
+            WITH e AS seed, seedRank
             OPTIONAL MATCH path=(seed)-[links:CLAIM_LINK*0..{depth}]-(neighbor:Entity)
             WHERE all(link IN links WHERE link.projectId = $projectId AND link.buildId = $buildId
                       AND link.status = 'ACCEPTED' AND link.valid = true AND link.active = true
@@ -107,6 +107,9 @@ class Neo4jGraphRepository(GraphRepository):
             WITH neighbor AS node, min(seedRank) AS seedRank, min(length(path)) AS hopDepth
             ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
             LIMIT $probeLimit
+            """
+        )
+        paper_mentions = """
             OPTIONAL MATCH (node)-[:SUBJECT_OF|OBJECT_OF]->(claim:Claim)
                            -[:SUPPORTED_BY]->(evidence:Evidence)
             WHERE claim.projectId = $projectId AND claim.buildId = $buildId
@@ -121,11 +124,12 @@ class Neo4jGraphRepository(GraphRepository):
             WHERE mention.projectId = $projectId AND mention.buildId = $buildId
             WITH node, seedRank, hopDepth, claimPapers,
                  collect(DISTINCT mention.paperId) AS mentionPapers
-            OPTIONAL MATCH (inferred:Evidence {{projectId: $projectId, buildId: $buildId}})
-            WHERE (size(trim(node.canonicalName)) >= 4 AND
-                   toLower(inferred.text) CONTAINS toLower(node.canonicalName))
-               OR any(alias IN coalesce(node.aliases, []) WHERE size(trim(alias)) >= 4 AND
-                      toLower(inferred.text) CONTAINS toLower(alias))
+            OPTIONAL MATCH (inferred:Evidence {projectId: $projectId, buildId: $buildId})
+            WHERE size(claimPapers) + size(mentionPapers) = 0
+              AND ((size(trim(node.canonicalName)) >= 4 AND
+                    toLower(inferred.text) CONTAINS toLower(node.canonicalName))
+                   OR any(alias IN coalesce(node.aliases, []) WHERE size(trim(alias)) >= 4 AND
+                          toLower(inferred.text) CONTAINS toLower(alias)))
             WITH node, seedRank, hopDepth, claimPapers, mentionPapers,
                  collect(DISTINCT inferred.paperId) AS inferredPapers
             WITH node, seedRank, hopDepth,
@@ -134,6 +138,22 @@ class Neo4jGraphRepository(GraphRepository):
                                          THEN mentionPapers ELSE inferredPapers END |
                     CASE WHEN paperId IS NULL OR paperId IN papers
                          THEN papers ELSE papers + paperId END) AS paperMentions
+            """
+        node_cypher = f"""
+            MATCH (e:Entity {{projectId: $projectId, buildId: $buildId}})
+            WHERE coalesce(e.active, true) AND ({seed})
+              AND (size($entityTypes) = 0 OR e.entityType IN $entityTypes)
+            WITH DISTINCT e,
+                 CASE
+                   WHEN $text <> '' AND toLower(e.canonicalName) = $text THEN 0
+                   WHEN $text <> '' AND any(alias IN coalesce(e.aliases, [])
+                        WHERE toLower(alias) = $text) THEN 1
+                   ELSE 2
+                 END AS seedRank
+            ORDER BY seedRank, toLower(e.canonicalName), e.entityId
+            SKIP $offset LIMIT $probeLimit
+            {expansion}
+            {paper_mentions}
             RETURN node{{.entityId, .buildId, .entityType, .canonicalName,
                    .aliases, .status, paperMentions: paperMentions}} AS node
             ORDER BY seedRank, hopDepth, toLower(node.canonicalName), node.entityId
@@ -152,7 +172,9 @@ class Neo4jGraphRepository(GraphRepository):
                        entityId: claim.subjectEntityId}),
                       (target:Entity {projectId: $projectId, buildId: $buildId,
                        entityId: claim.objectEntityId})
-                WHERE source.entityId IN $nodeIds AND target.entityId IN $nodeIds
+                WHERE (($includeCrossPage AND source.entityId IN $nodeIds)
+                       OR (source.entityId IN $nodeIds AND target.entityId IN $nodeIds))
+                  AND coalesce(source.active, true) AND coalesce(target.active, true)
                   AND claim.valid = true
                   AND ((claim.status = 'ACCEPTED' AND claim.active = true)
                        OR claim.status = 'NEEDS_REVIEW')
@@ -170,6 +192,7 @@ class Neo4jGraphRepository(GraphRepository):
                     edge_cypher,
                     **self._scope(request.projectId, request.buildId),
                     nodeIds=node_ids,
+                    includeCrossPage=overview,
                     relationTypes=list(request.relationTypes),
                 )
                 if record["edge"]
@@ -291,6 +314,101 @@ class Neo4jGraphRepository(GraphRepository):
             )
             return tuple(dict(record["context"]) for record in records)
 
+    def pipeline_config_id(self, project_id: UUID, build_id: UUID) -> str:
+        self._assert_scope(project_id, build_id)
+        with self._driver.session(database=self._database) as session:
+            record = session.run(
+                "MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId}) "
+                "RETURN build.pipelineConfigId AS configId",
+                **self._scope(project_id, build_id),
+            ).single(strict=True)
+        return str(record["configId"])
+
+    def recover_scigraph_claims(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        limit: int,
+    ) -> tuple[JsonObject, ...]:
+        self._assert_scope(project_id, build_id)
+        compatibility = self._embedding_compatibility(project_id, build_id)
+        if compatibility != (embedding_model, len(query_vector)):
+            raise GraphValidationError("Q8b query/document embedding compatibility failed")
+        with self._driver.session(database=self._database) as session:
+            records = session.run(
+                """
+                MATCH (claim:Claim {projectId: $projectId, buildId: $buildId,
+                      status: 'ACCEPTED', valid: true, active: true})
+                MATCH (triple:TripleContextEmbedding {projectId: $projectId,
+                      buildId: $buildId, stale: false, model: $model})-[:EMBEDS_CLAIM]->(claim)
+                OPTIONAL MATCH (profile:GraphAuxEmbedding {projectId: $projectId,
+                      buildId: $buildId, kind: 'ENTITY_PROFILE', stale: false, model: $model})
+                WHERE profile.ownerId IN [claim.subjectEntityId, claim.objectEntityId]
+                  AND profile.dimension = $dimension
+                WITH claim, triple, max(
+                    vector.similarity.cosine(profile.vector, $vector)
+                ) AS profileScore
+                WITH claim, (vector.similarity.cosine(triple.vector, $vector) + 1.0) / 2.0
+                    AS tripleScore, coalesce((profileScore + 1.0) / 2.0, 0.0) AS profileScore
+                RETURN claim.claimId AS claimId,
+                       0.7 * tripleScore + 0.3 * profileScore AS score
+                ORDER BY score DESC, claimId ASC
+                LIMIT $limit
+                """,
+                **self._scope(project_id, build_id),
+                model=embedding_model,
+                dimension=len(query_vector),
+                vector=list(query_vector),
+                limit=limit,
+            )
+            claim_ids = [str(record["claimId"]) for record in records]
+        return self._claim_contexts(project_id, build_id, claim_ids)
+
+    def match_scigraph_predicates(
+        self,
+        project_id: UUID,
+        build_id: UUID,
+        relation_text: str,
+        query_vector: tuple[float, ...],
+        embedding_model: str,
+        limit: int,
+    ) -> tuple[str, ...]:
+        self._assert_scope(project_id, build_id)
+        if self._embedding_compatibility(project_id, build_id) != (
+            embedding_model,
+            len(query_vector),
+        ):
+            raise GraphValidationError("SciGraph Q5 embedding compatibility preflight failed")
+        with self._driver.session(database=self._database) as session:
+            records = list(
+                session.run(
+                    """
+                MATCH (embedding:TripleContextEmbedding {projectId: $projectId,
+                      buildId: $buildId, stale: false, model: $model})
+                      -[:EMBEDS_CLAIM]->(claim:Claim {projectId: $projectId,
+                      buildId: $buildId, status: 'ACCEPTED', valid: true, active: true})
+                WITH claim.predicate AS predicate,
+                     max(vector.similarity.cosine(embedding.vector, $vector)) AS cosine
+                RETURN predicate, cosine
+                ORDER BY cosine DESC, predicate ASC
+                LIMIT $limit
+                """,
+                    **self._scope(project_id, build_id),
+                    model=embedding_model,
+                    vector=list(query_vector),
+                    limit=limit,
+                )
+            )
+        exact = [
+            str(row["predicate"])
+            for row in records
+            if str(row["predicate"]).casefold() == relation_text.casefold()
+        ]
+        semantic = [str(row["predicate"]) for row in records if float(row["cosine"]) >= 0.10]
+        return tuple(dict.fromkeys((*exact, *semantic)))
+
     def predicate_registry(self, project_id: UUID, build_id: UUID) -> frozenset[str]:
         self._assert_scope(project_id, build_id)
         with self._driver.session(database=self._database) as session:
@@ -315,6 +433,7 @@ class Neo4jGraphRepository(GraphRepository):
         candidate_budget: int,
         root_linking_method_id: str = "research-v1-verified-name-v1",
         root_max_seeds: int = 1,
+        question_vector: tuple[float, ...] | None = None,
     ) -> PlanRetrievalResult:
         self._assert_scope(project_id, build_id)
         if len(step_vectors) != len(plan.steps):
@@ -327,6 +446,8 @@ class Neo4jGraphRepository(GraphRepository):
             len(vector) != stored_dimension for vector in (root_vector, *step_vectors)
         ):
             raise GraphValidationError("query/document embedding compatibility preflight failed")
+        if question_vector is not None and len(question_vector) != stored_dimension:
+            raise GraphValidationError("SciGraph Q7 question vector dimension differs from build")
         root_ids, failure = self._resolve_roots(
             project_id,
             build_id,
@@ -386,6 +507,7 @@ class Neo4jGraphRepository(GraphRepository):
             params[f"polarity{index}"] = step.polarity
             params[f"modality{index}"] = step.modality
             params[f"contextTerms{index}"] = [term.casefold() for term in step.context_terms]
+            params[f"targetConstraints{index}"] = [value for _, value in step.target_constraints]
             params[f"vector{index}"] = list(vector)
             conditions.extend(
                 (
@@ -402,6 +524,8 @@ class Neo4jGraphRepository(GraphRepository):
                     f"($modality{index} IS NULL OR {claim}.modality = $modality{index})",
                     f"all(term IN $contextTerms{index} WHERE "
                     f"toLower(coalesce({claim}.context, '')) CONTAINS term)",
+                    f"all(value IN $targetConstraints{index} WHERE "
+                    f"toLower({right}.canonicalName) = toLower(value))",
                 )
             )
             semantic_terms.append(
@@ -411,6 +535,8 @@ class Neo4jGraphRepository(GraphRepository):
             flow_terms.append(f"coalesce({link}.resourceFlow, 0.0)")
         node_names = ", ".join(f"entity{index}" for index in range(len(plan.steps) + 1))
         claim_ids = ", ".join(f"link{index}.claimId" for index in range(len(plan.steps)))
+        predicate_keys = ", ".join(f"claim{index}.predicateKey" for index in range(len(plan.steps)))
+        terminal = f"entity{len(plan.steps)}"
         cypher = "\n".join(
             (
                 "MATCH (entity0:Entity {projectId: $projectId, buildId: $buildId, "
@@ -419,7 +545,11 @@ class Neo4jGraphRepository(GraphRepository):
                 "WITH * WHERE " + "\n  AND ".join(conditions),
                 f"AND all(node IN [{node_names}] WHERE "
                 f"single(other IN [{node_names}] WHERE other = node))",
-                f"RETURN entity0.entityId AS rootId, [{claim_ids}] AS claimIds, "
+                f"RETURN entity0.entityId AS rootId, entity0.canonicalName AS rootName, "
+                f"{terminal}.entityId AS targetId, "
+                f"{terminal}.canonicalName AS targetName, "
+                f"{terminal}.aliases AS targetAliases, "
+                f"[{claim_ids}] AS claimIds, [{predicate_keys}] AS predicateKeys, "
                 f"[{', '.join(semantic_terms)}] AS semanticScores, "
                 f"[{', '.join(quality_terms)}] AS qualityScores, "
                 f"reduce(flow = 0.0, value IN [{', '.join(flow_terms)}] | flow + value) "
@@ -440,7 +570,34 @@ class Neo4jGraphRepository(GraphRepository):
             )
         flow_values = [float(item["resourceFlow"]) for item in raw]
         flow_min, flow_max = min(flow_values), max(flow_values)
+        chunk_scores: dict[str, float] = {}
+        if question_vector is not None:
+            claim_ids_for_chunks = list(
+                dict.fromkeys(str(claim_id) for item in raw for claim_id in item["claimIds"])
+            )
+            with self._driver.session(database=self._database) as session:
+                scores = session.run(
+                    """
+                    MATCH (claim:Claim {projectId: $projectId, buildId: $buildId})
+                    WHERE claim.claimId IN $claimIds
+                    MATCH (claim)-[:SUPPORTED_BY]->(evidence:Evidence)
+                    MATCH (chunk:GraphAuxEmbedding {projectId: $projectId,
+                          buildId: $buildId, kind: 'CHUNK_TEXT', stale: false,
+                          model: $model, dimension: $dimension})
+                    WHERE chunk.ownerId = evidence.chunkId
+                    RETURN claim.claimId AS claimId,
+                           max((vector.similarity.cosine(chunk.vector, $vector) + 1.0) / 2.0)
+                           AS score
+                    """,
+                    **self._scope(project_id, build_id),
+                    claimIds=claim_ids_for_chunks,
+                    model=embedding_model,
+                    dimension=stored_dimension,
+                    vector=list(question_vector),
+                )
+                chunk_scores = {str(row["claimId"]): float(row["score"]) for row in scores}
         ranked: list[tuple[float, str, str, list[str]]] = []
+        path_by_key: dict[tuple[str, str], GraphPathCandidate] = {}
         for item in raw:
             flow = float(item["resourceFlow"])
             flow_norm = 0.5 if flow_max == flow_min else (flow - flow_min) / (flow_max - flow_min)
@@ -448,9 +605,26 @@ class Neo4jGraphRepository(GraphRepository):
             qualities = [float(value) for value in item["qualityScores"]]
             semantic = sum(semantics) / len(semantics)
             quality = min(qualities)
-            final = 0.25 * flow_norm + 0.50 * semantic + 0.25 * quality
             ids = [str(value) for value in item["claimIds"]]
-            ranked.append((final, str(item["rootId"]), "|".join(ids), ids))
+            if question_vector is None:
+                final = 0.25 * flow_norm + 0.50 * semantic + 0.25 * quality
+            else:
+                if any(claim_id not in chunk_scores for claim_id in ids):
+                    raise GraphValidationError("SciGraph Q7 is missing a Claim chunk vector")
+                chunk_sim = sum(chunk_scores[claim_id] for claim_id in ids) / len(ids)
+                final = 0.30 * flow_norm + 0.55 * semantic + 0.15 * chunk_sim
+            root_id, chain_key = str(item["rootId"]), "|".join(ids)
+            ranked.append((final, root_id, chain_key, ids))
+            path_by_key[(root_id, chain_key)] = GraphPathCandidate(
+                root_id,
+                str(item["rootName"]),
+                str(item["targetId"]),
+                str(item["targetName"]),
+                tuple(ids),
+                tuple(str(value or "") for value in item["predicateKeys"]),
+                final,
+                tuple(str(value) for value in (item["targetAliases"] or ())),
+            )
         ranked.sort(key=lambda item: (-item[0], item[1], item[2]))
         selected_ids: list[str] = []
         for _, _, _, ids in ranked:
@@ -468,6 +642,7 @@ class Neo4jGraphRepository(GraphRepository):
             len(raw),
             root_candidate_count=len(root_ids),
             root_linking_method_id=root_linking_method_id,
+            paths=tuple(path_by_key[(root, chain)] for _, root, chain, _ in ranked),
         )
 
     def _embedding_compatibility(self, project_id: UUID, build_id: UUID) -> tuple[str, int] | None:
@@ -518,45 +693,135 @@ class Neo4jGraphRepository(GraphRepository):
                     mention=mention,
                 )
             )
+            triple_candidates = (
+                self._triple_root_candidates(
+                    session,
+                    scope,
+                    mention,
+                    root_vector,
+                    first_step_vector,
+                    embedding_model,
+                    embedding_dimension,
+                )
+                if method_id == "research-v2-triple-first-v1"
+                else ()
+            )
             if len(exact) == 1:
                 return (str(exact[0]["id"]),), None
             if len(exact) > 1:
                 if method_id == "research-v1-verified-name-v1":
                     return (), "AMBIGUOUS_SEED_ENTITY"
                 exact_ids = tuple(sorted(str(item["id"]) for item in exact))
-                ranked = self._rank_exact_roots(
-                    session,
-                    scope,
+                claim_scores = {candidate[0]: candidate[1] for candidate in triple_candidates}
+                ranked = sorted(
                     exact_ids,
-                    first_step,
-                    first_step_vector,
-                    embedding_model,
-                    embedding_dimension,
+                    key=lambda entity_id: (
+                        entity_id not in claim_scores,
+                        -claim_scores.get(entity_id, 0.0),
+                        entity_id,
+                    ),
                 )
-                return ranked[:max_seeds], None
+                return tuple(ranked[:max_seeds]), None
+            if method_id == "research-v2-triple-first-v1":
+                soft = [candidate for candidate in triple_candidates if candidate[2] >= 0.75]
+                if soft:
+                    soft.sort(key=lambda item: (-item[1], -item[2], item[0]))
+                    return (soft[0][0],), None
             if len(_normalized_name(mention)) < 4:
                 return (), "NO_SEED_ENTITY"
             candidates = list(
                 session.run(
                     "MATCH (entity:Entity {projectId: $projectId, buildId: $buildId, "
-                    "active: true}) RETURN entity.entityId AS id, "
-                    "entity.canonicalName AS name, entity.aliases AS aliases "
+                    "active: true}) "
+                    "OPTIONAL MATCH (nameVector:GraphAuxEmbedding {projectId: $projectId, "
+                    "buildId: $buildId, kind: 'ENTITY_NAME', stale: false, "
+                    "model: $embeddingModel, dimension: $embeddingDimension}) "
+                    "WHERE nameVector.ownerId = entity.entityId "
+                    "RETURN entity.entityId AS id, entity.canonicalName AS name, "
+                    "entity.aliases AS aliases, "
+                    "max(vector.similarity.cosine(nameVector.vector, $rootVector)) AS cosine "
                     "ORDER BY entity.entityId",
                     **scope,
+                    embeddingModel=embedding_model,
+                    embeddingDimension=embedding_dimension,
+                    rootVector=list(root_vector),
                 )
             )
         scored: list[tuple[float, str]] = []
         normalized = _normalized_name(mention)
         for candidate in candidates:
             names = [str(candidate["name"]), *(candidate["aliases"] or [])]
-            score = max(_jaro_winkler(normalized, _normalized_name(name)) for name in names)
+            lexical = max(_jaro_winkler(normalized, _normalized_name(name)) for name in names)
+            cosine = candidate.get("cosine")
+            score = (
+                0.7 * ((float(cosine) + 1.0) / 2.0) + 0.3 * lexical
+                if method_id == "research-v2-triple-first-v1" and cosine is not None
+                else lexical
+            )
             scored.append((score, str(candidate["id"])))
         scored.sort(key=lambda item: (-item[0], item[1]))
-        if not scored or scored[0][0] < 0.82:
+        minimum = 0.75 if method_id == "research-v2-triple-first-v1" else 0.82
+        if not scored or scored[0][0] < minimum:
             return (), "NO_SEED_ENTITY"
-        if len(scored) > 1 and scored[0][0] == scored[1][0]:
+        margin = 0.0
+        if len(scored) > 1 and scored[0][0] - scored[1][0] <= margin:
             return (), "AMBIGUOUS_SEED_ENTITY"
         return (scored[0][1],), None
+
+    def _triple_root_candidates(
+        self,
+        session: Any,
+        scope: dict[str, str],
+        mention: str,
+        root_vector: tuple[float, ...],
+        step_vector: tuple[float, ...],
+        embedding_model: str,
+        embedding_dimension: int,
+    ) -> tuple[tuple[str, float, float], ...]:
+        """Q4: rank root endpoints of the top Triple Context claims before name fallback."""
+        records = session.run(
+            """
+            MATCH (embedding:TripleContextEmbedding {projectId: $projectId,
+                  buildId: $buildId, stale: false, representation: 'TRIPLE_CONTEXT',
+                  model: $model, dimension: $dimension})-[:EMBEDS_CLAIM]->
+                  (claim:Claim {projectId: $projectId, buildId: $buildId,
+                  status: 'ACCEPTED', valid: true, active: true})
+            WITH claim, (vector.similarity.cosine(embedding.vector, $stepVector) + 1.0) / 2.0
+                 AS claimScore ORDER BY claimScore DESC, claim.claimId LIMIT 20
+            MATCH (subject:Entity {projectId: $projectId, buildId: $buildId,
+                  entityId: claim.subjectEntityId, active: true})
+            MATCH (object:Entity {projectId: $projectId, buildId: $buildId,
+                  entityId: claim.objectEntityId, active: true})
+            UNWIND [subject, object] AS entity
+            OPTIONAL MATCH (nameVector:GraphAuxEmbedding {projectId: $projectId,
+                  buildId: $buildId, kind: 'ENTITY_NAME', stale: false,
+                  model: $model, dimension: $dimension})
+            WHERE nameVector.ownerId = entity.entityId
+            RETURN entity.entityId AS id, entity.canonicalName AS name,
+                   entity.aliases AS aliases, claimScore,
+                   max(vector.similarity.cosine(nameVector.vector, $rootVector)) AS nameCos
+            """,
+            **scope,
+            model=embedding_model,
+            dimension=embedding_dimension,
+            rootVector=list(root_vector),
+            stepVector=list(step_vector),
+        )
+        candidates: dict[str, tuple[float, float]] = {}
+        normalized = _normalized_name(mention)
+        for row in records:
+            entity_id = str(row["id"])
+            names = [str(row["name"]), *(row["aliases"] or [])]
+            lexical = max(_jaro_winkler(normalized, _normalized_name(name)) for name in names)
+            cosine = row["nameCos"]
+            name_score = (
+                0.7 * (float(cosine) + 1.0) / 2.0 + 0.3 * lexical if cosine is not None else lexical
+            )
+            claim_score = float(row["claimScore"])
+            previous = candidates.get(entity_id)
+            if previous is None or claim_score > previous[0]:
+                candidates[entity_id] = (claim_score, name_score)
+        return tuple((entity_id, *scores) for entity_id, scores in candidates.items())
 
     def _rank_exact_roots(
         self,
@@ -644,6 +909,12 @@ class Neo4jGraphRepository(GraphRepository):
             )
             return tuple(context for context in contexts if context is not None)
 
+    def qa_path_contexts(
+        self, project_id: UUID, build_id: UUID, claim_ids: list[str]
+    ) -> tuple[JsonObject, ...]:
+        self._assert_scope(project_id, build_id)
+        return self._claim_contexts(project_id, build_id, claim_ids)
+
     def hidden_path_query_text(self, request: HiddenPathRequest) -> str:
         self._assert_scope(request.projectId, request.buildId)
         with self._driver.session(database=self._database) as session:
@@ -706,18 +977,20 @@ class Neo4jGraphRepository(GraphRepository):
             WITH path, links, pathNodes, position, links[position] AS link
             MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
                   (claim:Claim {{projectId: $projectId, buildId: $buildId,
-                  claimId: link.claimId}})-[:SUPPORTED_BY]->(:Evidence)
+                  claimId: link.claimId}})
             WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
               AND embedding.model = $embeddingModel
               AND embedding.dimension = $embeddingDimension
               AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
               AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
+              AND EXISTS {{ MATCH (claim)-[:SUPPORTED_BY]->(:Evidence) }}
             WITH path, links, pathNodes, position, claim,
                  (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
                  AS semantic
             ORDER BY position
             WITH path, links, pathNodes, collect(semantic) AS semanticScores,
                  collect(claim.claimId) AS claimIds
+            WHERE size(claimIds) = size(links)
             RETURN claimIds, semanticScores,
                    [node IN pathNodes | node.entityId] AS entityIds,
                    [link IN links | link.predicate] AS predicates,
@@ -846,22 +1119,25 @@ class Neo4jGraphRepository(GraphRepository):
                   AND coalesce(link.evidenceCount, 0) > 0)
               AND all(node IN nodes(path) WHERE single(other IN nodes(path) WHERE other = node))
             WITH path, links, nodes(path) AS pathNodes
+            LIMIT $preFilterBudget
             UNWIND range(0, size(links)-1) AS position
             WITH path, links, pathNodes, position, links[position] AS link
             MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
                   (claim:Claim {{projectId: $projectId, buildId: $buildId,
-                  claimId: link.claimId}})-[:SUPPORTED_BY]->(:Evidence)
+                  claimId: link.claimId}})
             WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
               AND embedding.model = $embeddingModel
               AND embedding.dimension = $embeddingDimension
               AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
               AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
+              AND EXISTS {{ MATCH (claim)-[:SUPPORTED_BY]->(:Evidence) }}
             WITH path, links, pathNodes, position, claim,
                  (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
                  AS semantic
             ORDER BY position
             WITH path, links, pathNodes, collect(semantic) AS semanticScores,
                  collect(claim.claimId) AS claimIds
+            WHERE size(claimIds) = size(links)
             RETURN claimIds, semanticScores,
                    [node IN pathNodes | node.entityId] AS entityIds,
                    [link IN links | link.predicate] AS predicates,
@@ -888,6 +1164,7 @@ class Neo4jGraphRepository(GraphRepository):
                     embeddingDimension=len(query_vector),
                     queryVector=list(query_vector),
                     candidateBudget=candidate_budget,
+                    preFilterBudget=max(1000, candidate_budget * 10),
                 )
             ]
         ranked = [

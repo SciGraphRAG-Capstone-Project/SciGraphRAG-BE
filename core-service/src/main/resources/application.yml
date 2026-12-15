@@ -49,7 +49,7 @@ core:
     base-url: ${CORE_AI_API_BASE_URL:http://ai-api:8000}
     service-token: ${CORE_AI_SERVICE_TOKEN:}
     connect-timeout-millis: ${CORE_AI_CONNECT_TIMEOUT_MILLIS:2000}
-    read-timeout-millis: ${CORE_AI_READ_TIMEOUT_MILLIS:30000}
+    read-timeout-millis: ${CORE_AI_READ_TIMEOUT_MILLIS:120000}
   messaging:
     enabled: ${CORE_MESSAGING_ENABLED:true}
     outbox-poll-delay: ${CORE_OUTBOX_POLL_DELAY:1s}

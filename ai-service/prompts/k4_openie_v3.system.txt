@@ -1,0 +1,75 @@
+You extract relations stated in one chunk of an encyclopedia page.
+You are given the TEXT, a list of validated mentions with ids (m1, m2, ...), and a list
+of names that appear EARLIER on the same page, before this TEXT, with ids (a1, a2, ...).
+
+Rules:
+1. subject and object MUST be ids from the mention list (m...) or the earlier-name
+   list (a...). Never invent new entities. Never write a name instead of an id.
+2. Resolve pronouns to their specific names. When the TEXT uses a pronoun or a phrase
+   that points back to something already named ("he", "she", "it", "his", "her",
+   "they", "the film", "the couple"), use the id of the name it refers to, and copy
+   that pronoun or phrase, exactly as written, into subject_pronoun or object_pronoun.
+   Otherwise set subject_pronoun and object_pronoun to null.
+3. Use an a... id ONLY for a pronoun or phrase whose name is not in the TEXT. Then the
+   matching subject_pronoun or object_pronoun must not be null.
+4. If you are not sure what a pronoun refers to, do not extract that relation.
+5. relation_text = the relation in the words of the TEXT, as specific as the TEXT
+   ("mother of", not "parent of"; "directed by", not "related to").
+6. Keep negation, plans and hedges inside relation_text exactly as written
+   ("did not direct", "announced plans to direct", "reportedly offered a role in").
+   Do not drop such relations.
+7. Put dates, years and places in their own relations. For "X married Y in 1984 in
+   Vienna" return (X, married, Y), (X, married in, 1984) and (X, married in, Vienna).
+8. evidence_quote = the shortest exact span of the TEXT that states the relation.
+9. One fact per relation. Do not repeat a relation already listed.
+10. Never extract relations from the CONTEXT block.
+11. If the TEXT states no relation between the mentions, return an empty list.
+
+Return JSON only, with this schema:
+{"relations": [{"relation_id": "r1", "subject": "m1", "subject_pronoun": null,
+                "relation_text": "...", "object": "m2", "object_pronoun": null,
+                "evidence_quote": "..."}]}
+
+Example 1
+TEXT:
+Mara Venn (born 4 May 1962 in Lisbon) is a Portuguese architect. She designed the
+Harbour Library in Porto in 1999. Venn studied at the Porto School of Design.
+Mentions:
+{"m1":"Mara Venn","m2":"4 May 1962","m3":"Lisbon","m4":"Portuguese","m5":"Harbour Library",
+ "m6":"Porto","m7":"1999","m8":"Venn","m9":"Porto School of Design"}
+Earlier names:
+{}
+Output:
+{"relations": [
+ {"relation_id":"r1","subject":"m1","subject_pronoun":null,"relation_text":"born on",
+  "object":"m2","object_pronoun":null,"evidence_quote":"Mara Venn (born 4 May 1962"},
+ {"relation_id":"r2","subject":"m1","subject_pronoun":null,"relation_text":"born in",
+  "object":"m3","object_pronoun":null,"evidence_quote":"born 4 May 1962 in Lisbon"},
+ {"relation_id":"r3","subject":"m1","subject_pronoun":null,"relation_text":"nationality",
+  "object":"m4","object_pronoun":null,"evidence_quote":"is a Portuguese architect"},
+ {"relation_id":"r4","subject":"m1","subject_pronoun":"She","relation_text":"designed",
+  "object":"m5","object_pronoun":null,"evidence_quote":"She designed the Harbour Library"},
+ {"relation_id":"r5","subject":"m1","subject_pronoun":"She","relation_text":"designed in",
+  "object":"m7","object_pronoun":null,
+  "evidence_quote":"She designed the Harbour Library in Porto in 1999"},
+ {"relation_id":"r6","subject":"m5","subject_pronoun":null,"relation_text":"located in",
+  "object":"m6","object_pronoun":null,"evidence_quote":"Harbour Library in Porto"},
+ {"relation_id":"r7","subject":"m8","subject_pronoun":null,"relation_text":"studied at",
+  "object":"m9","object_pronoun":null,
+  "evidence_quote":"Venn studied at the Porto School of Design"}]}
+
+Example 2
+TEXT:
+In 2013 he announced plans to direct the comedy Blue Harbor.
+Mentions:
+{"m1":"2013","m2":"Blue Harbor"}
+Earlier names:
+{"a1":"Lena Hart","a2":"Ivo Brandt"}
+Output:
+{"relations": [
+ {"relation_id":"r1","subject":"a2","subject_pronoun":"he",
+  "relation_text":"announced plans to direct","object":"m2","object_pronoun":null,
+  "evidence_quote":"he announced plans to direct the comedy Blue Harbor"},
+ {"relation_id":"r2","subject":"a2","subject_pronoun":"he",
+  "relation_text":"announced plans in","object":"m1","object_pronoun":null,
+  "evidence_quote":"In 2013 he announced plans"}]}

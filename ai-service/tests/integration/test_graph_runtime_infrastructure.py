@@ -338,6 +338,22 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert single_node_result["edges"] == []
         assert single_node_result["truncated"] is True
 
+        overview_request = bounded_request.model_copy(update={"maxDepth": 1, "offset": 0})
+        first_page = repository.query(overview_request)
+        second_page = repository.query(overview_request.model_copy(update={"offset": 2}))
+        assert [node["id"] for node in first_page["nodes"]] == expected_ids
+        assert [node["id"] for node in second_page["nodes"]] == [str(entities[2].entity_id)]
+        assert first_page["truncated"] is True
+        assert second_page["truncated"] is False
+        assert {
+            node["id"]: node["paperMentions"]
+            for page in (first_page, second_page)
+            for node in page["nodes"]
+        } == mentions_by_entity
+        assert {edge["id"] for page in (first_page, second_page) for edge in page["edges"]} == {
+            str(claim.claim_id) for claim in claims
+        }
+
         linear_plan = CompiledPlan(
             root_mention="A",
             root_variable="x0",
@@ -426,6 +442,21 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         assert triple_first.root_candidate_count == 2
         assert triple_first.root_entity_id == str(entities[0].entity_id)
 
+        # A claim can cite several passages. Path ranking must still emit one hop
+        # for that claim, rather than duplicating it for each evidence node.
+        with driver.session(database=database) as session:
+            session.run(
+                "MATCH (claim:Claim {projectId: $projectId, buildId: $buildId, "
+                "claimId: $claimId}), "
+                "(evidence:Evidence {projectId: $projectId, buildId: $buildId, "
+                "evidenceId: $evidenceId}) "
+                "MERGE (claim)-[:SUPPORTED_BY]->(evidence)",
+                projectId=str(project_id),
+                buildId=str(build_id),
+                claimId=str(claims[0].claim_id),
+                evidenceId=str(evidence[2].evidence_id),
+            ).consume()
+
         paths = repository.hidden_paths(
             HiddenPathRequest(
                 correlationId=correlation_id,
@@ -446,6 +477,7 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
         )
         assert paths["outcome"] == "PATHS_FOUND"
         assert len(paths["paths"][0]["hops"]) == 2
+        assert len(paths["paths"][0]["hops"][0]["evidence"]) == 2
 
         overview = repository.hidden_path_overview(
             HiddenPathOverviewRequest(

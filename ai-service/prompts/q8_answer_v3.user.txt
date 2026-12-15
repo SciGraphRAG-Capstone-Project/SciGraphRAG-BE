@@ -1,0 +1,18 @@
+Answer the question using only the source passages and knowledge paths below.
+Each path step cites the passage it comes from, e.g. [P2]; read that passage for full context.
+Paths are ordered from least to most reliable; the last path is the most reliable.
+A partial path stops before the last step; its "Missing step" says what is still needed. Look for that fact in the passages.
+When no path was found from an entity, the passages listed for it describe that entity.
+Reply with the shortest possible answer (an entity name, date, or number).
+For yes/no questions reply exactly: yes or no.
+If the passages and paths are not sufficient, reply exactly: unknown
+
+Question: {question}
+
+Source passages:
+{passages}
+
+Knowledge paths:
+{paths}
+
+Answer:

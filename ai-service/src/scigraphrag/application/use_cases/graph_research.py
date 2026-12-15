@@ -32,6 +32,9 @@ from scigraphrag.application.use_cases.project_paper_context import (
     VerifiedArtifactReader,
     prepare_project_papers,
 )
+from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
+from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
+from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipeline
 from scigraphrag.pipeline.retrieval.planning import (
     QueryPlanError,
     compile_query_plan,
@@ -63,6 +66,9 @@ class GraphResearch:
         qa_root_linking_method_id: str = "research-v1-verified-name-v1",
         qa_root_max_seeds: int = 1,
         paper_artifacts: VerifiedArtifactReader | None = None,
+        research_artifacts: S3ArtifactStore | None = None,
+        research_ollama_url: str | None = None,
+        research_models: ModelProviderSettings | None = None,
     ) -> None:
         if (
             max_hops < 1
@@ -88,6 +94,9 @@ class GraphResearch:
         self._qa_root_linking_method_id = qa_root_linking_method_id
         self._qa_root_max_seeds = qa_root_max_seeds
         self._paper_artifacts = paper_artifacts
+        self._research_artifacts = research_artifacts
+        self._research_ollama_url = research_ollama_url
+        self._research_models = research_models
 
     def query(self, request: GraphQueryRequest) -> JsonObject:
         return self._repository.query(request)
@@ -98,6 +107,27 @@ class GraphResearch:
     def qa(self, request: QaRequest) -> JsonObject:
         if request.mode == "PROJECT":
             return self._answer_from_project_context(request)
+        config_id = getattr(self._repository, "pipeline_config_id", None)
+        if callable(config_id) and is_full_scigraph_pipeline(
+            config_id(request.projectId, request.buildId)
+        ):
+            if self._research_artifacts is None or (
+                not self._research_ollama_url and self._research_models is None
+            ):
+                raise ValueError("full SciGraph online runtime is not configured")
+            from scigraphrag.application.use_cases.research_qa import run_research_qa
+
+            return run_research_qa(
+                request,
+                self._research_artifacts,
+                ollama_url=self._research_ollama_url or "",
+                models=self._research_models,
+                graph_repository=self._repository,
+            )
+        if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
+            "scigraph-v2-"
+        ):
+            return self._qa_scigraph_v2(request)
         conversation_contexts = _conversation_contexts(request.conversationEvidence)
         if conversation_contexts and _is_conversation_synthesis(request.question):
             return self._answer_from_contexts(
@@ -236,6 +266,20 @@ class GraphResearch:
             },
         )
 
+    def _qa_scigraph_v2(self, request: QaRequest) -> JsonObject:
+        from scigraphrag.application.use_cases.scigraph_qa import run_scigraph_qa
+
+        return run_scigraph_qa(
+            request,
+            repository=self._repository,
+            embeddings=self._embeddings,
+            llm=self._llm,
+            max_hops=self._max_hops,
+            candidate_budget=self._traversal_candidate_budget,
+            max_output_tokens=self._llm_max_output_tokens,
+            answer_from_contexts=self._answer_from_contexts,
+        )
+
     def _answer_from_project_context(self, request: QaRequest) -> JsonObject:
         if not request.projectContext:
             return _insufficient(
@@ -256,8 +300,9 @@ class GraphResearch:
                             "in its Library using only the supplied Project metadata and verified "
                             "Paper excerpts. inActiveBuild marks whether a Library Paper was used "
                             "in the active build. This mode does not inspect or infer "
-                            "scientific graph relations. For Paper content claims, use only the "
-                            "provided excerpts; metadata alone does not prove Paper content. "
+                            "scientific graph relations. Paper abstracts may support a high-level "
+                            "description, but detailed scientific claims require the provided "
+                            "verified excerpts. Metadata alone does not prove Paper content. "
                             "If the question is outside this Project, or the supplied context "
                             "lacks the answer, return "
                             "INSUFFICIENT_EVIDENCE with a short helpful explanation; do not list "
@@ -342,6 +387,19 @@ class GraphResearch:
         grounded = json.dumps(
             _llm_grounding_contexts(contexts), ensure_ascii=False, separators=(",", ":")
         )
+        computed_line = (
+            "\nComputed graph result: "
+            + json.dumps(
+                {
+                    key: retrieval_summary.get(key)
+                    for key in ("computedStatus", "computedAnswer", "computedTrace")
+                    if key in retrieval_summary
+                },
+                ensure_ascii=False,
+            )
+            if retrieval_summary.get("pipeline") == "scigraph-v2"
+            else ""
+        )
         generated = self._llm.generate_structured(
             StructuredGenerationRequest(
                 messages=(
@@ -359,7 +417,10 @@ class GraphResearch:
                     ),
                     ChatMessage(
                         role="user",
-                        content=f"Question: {request.question}\nGrounded claims: {grounded}",
+                        content=(
+                            f"Question: {request.question}\n"
+                            f"Grounded claims: {grounded}{computed_line}"
+                        ),
                     ),
                 ),
                 json_schema=_qa_schema(),

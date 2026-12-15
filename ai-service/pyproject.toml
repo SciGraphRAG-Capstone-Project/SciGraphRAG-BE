@@ -14,9 +14,17 @@ dependencies = [
     "docling-parse==7.24.2",
     "fastapi>=0.115,<1",
     "httpx>=0.28,<1",
+    "ijson>=3.3,<4",
     "neo4j>=5.28,<7",
+    "numpy>=1.26",
     "pydantic>=2.10,<3",
+    "python-dateutil>=2.9,<3",
+    "PyYAML>=6.0,<7",
     "qwen-vl-utils==0.0.14",
+    "rapidfuzz>=3.14,<4",
+    "requests>=2.32,<3",
+    "sentence-transformers>=3.0,<6",
+    "spacy-lookups-data==1.0.5",
     "transformers==5.22.2",
     "uvicorn>=0.34,<1",
 ]
@@ -39,12 +47,13 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/scigraphrag"]
+packages = ["src/scigraphrag", "src/scigraph"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
 src = ["src", "tests"]
+extend-exclude = ["src/scigraph"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
@@ -58,6 +67,11 @@ line-ending = "lf"
 python_version = "3.12"
 strict = true
 files = ["src", "tests"]
+exclude = "^src/scigraph/"
+
+[[tool.mypy.overrides]]
+module = ["scigraph", "scigraph.*"]
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 addopts = "--strict-config --strict-markers --cov=scigraphrag --cov-branch --cov-report=term-missing --cov-fail-under=70"

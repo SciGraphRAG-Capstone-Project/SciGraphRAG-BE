@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -176,3 +177,54 @@ def test_rejects_model_pin_drift_before_reading_chunk_artifacts() -> None:
         use_case.execute(_command())
 
     assert len(store.requests) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("config_id", ["scigraph-v3-full-test", "prod-graph-gpt6-luna-v1"])
+def test_full_scigraph_build_uses_parse_artifact_and_publishes_k8_bundle(
+    monkeypatch: Any, config_id: str
+) -> None:
+    manifest = _manifest()
+    manifest["pipelineConfigId"] = config_id
+    models = replace(_models(), pipeline_config_id=config_id)
+
+    class ResearchStore(FakeStore):
+        def __init__(self) -> None:
+            super().__init__(manifest)
+            self.uploaded: list[tuple[str, dict[str, Any]]] = []
+
+        def put_json(self, key: str, value: dict[str, Any]) -> None:
+            self.uploaded.append((key, value))
+
+    store, importer = ResearchStore(), FakeImporter()
+    builder_calls: list[Any] = []
+
+    def research_builder(_manifest: Any, parsed: Any, _directory: Any) -> object:
+        builder_calls.append(parsed)
+        return object()
+
+    monkeypatch.setattr(
+        "scigraphrag.application.use_cases.build_graph.project_research_artifact",
+        lambda manifest, digest, _artifact, _parsed: FakeExtractor().build(manifest, digest, ()),
+    )
+    monkeypatch.setattr(
+        "scigraphrag.application.use_cases.build_graph.bundle_research_artifact",
+        lambda *_args: {"format": "test"},
+    )
+    use_case = BuildGraph(
+        cast(Any, store),
+        cast(Any, store),
+        cast(Any, FakeExtractor()),
+        cast(Any, importer),
+        models,
+        research_builder=cast(Any, research_builder),
+    )
+
+    outcome = use_case.execute(_command())
+
+    assert outcome.artifactGatePassed
+    assert builder_calls == [({"chunks": []},)]
+    assert len(store.requests) == 2
+    assert store.requests[1][0] == "parse.json"
+    assert store.uploaded[0][0].endswith("/scigraph-full/artifact.json")
+    assert importer.imported == 1

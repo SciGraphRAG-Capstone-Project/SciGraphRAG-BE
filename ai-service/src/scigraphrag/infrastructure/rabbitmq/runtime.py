@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+from pathlib import Path
 
 import aio_pika
 
@@ -27,6 +29,9 @@ from scigraphrag.infrastructure.rabbitmq.publisher import (
 )
 from scigraphrag.infrastructure.rabbitmq.topology import declare_topology
 from scigraphrag.pipeline.graph.build import GraphExtractor
+from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipeline
+from scigraphrag.pipeline.graph.research_build import build_pdf_with_scigraph
+from scigraphrag.pipeline.graph.research_keys import IsolatedSpacyKeyRunner
 
 LOGGER = logging.getLogger(__name__)
 
@@ -89,6 +94,26 @@ async def run_worker(settings: WorkerSettings) -> None:
             ),
             importer,
             models,
+            research_builder=(
+                lambda manifest, parsed, directory: (
+                    build_pdf_with_scigraph(
+                        manifest,
+                        parsed,
+                        directory,
+                        ollama_url=os.environ.get("AI_SCIGRAPH_OLLAMA_URL", ""),
+                        key_runner=IsolatedSpacyKeyRunner(
+                            Path(
+                                os.environ.get(
+                                    "AI_SCIGRAPH_SPACY_PYTHON", "/app/.spacy-venv/bin/python"
+                                )
+                            )
+                        ),
+                        models=models,
+                    )
+                    if is_full_scigraph_pipeline(models.pipeline_config_id)
+                    else None
+                )
+            ),
         )
         connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         async with connection:

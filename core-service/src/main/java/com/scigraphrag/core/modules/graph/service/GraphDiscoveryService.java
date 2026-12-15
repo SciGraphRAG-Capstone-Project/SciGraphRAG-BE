@@ -54,6 +54,14 @@ public class GraphDiscoveryService {
                     ErrorCode.VALIDATION_ERROR,
                     "Graph query filters must contain unique values");
         }
+        if (request.offset() != null
+                && (!isHistoricalOverview(request)
+                        || !Integer.valueOf(1).equals(request.maxDepth()))) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_ENTITY,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Graph pagination is only available for the full overview");
+        }
         try {
             Envelope response =
                     client.query(
@@ -70,7 +78,8 @@ public class GraphDiscoveryService {
                                     nullToEmpty(request.entityTypes()),
                                     nullToEmpty(request.relationTypes()),
                                     request.maxDepth() == null ? 2 : request.maxDepth(),
-                                    request.maxNodes() == null ? 100 : request.maxNodes()));
+                                    request.maxNodes() == null ? 100 : request.maxNodes(),
+                                    request.offset() == null ? 0 : request.offset()));
             JsonNode validated =
                     validate(response, scope.buildId(), null, "nodes", "edges", "truncated");
             if (validated instanceof ObjectNode object) {

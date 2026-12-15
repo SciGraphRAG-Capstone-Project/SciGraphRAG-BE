@@ -1,5 +1,10 @@
 """Validate immutable build inputs, extract graph, embed, and import atomically."""
 
+from collections.abc import Callable
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from scigraph.io.artifact import Artifact
 from scigraphrag.application.dto.graph_build_message import (
     GraphBuildCommand,
     GraphBuildManifest,
@@ -9,6 +14,13 @@ from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 from scigraphrag.infrastructure.neo4j.graph_importer import Neo4jGraphImporter
 from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
 from scigraphrag.pipeline.graph.build import GraphExtractor
+from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipeline
+from scigraphrag.pipeline.graph.research_bundle import (
+    bundle_research_artifact,
+    research_bundle_key,
+)
+from scigraphrag.pipeline.graph.research_package import project_research_artifact
+from scigraphrag.pipeline.source.artifact import JsonObject
 
 
 class BuildGraph:
@@ -19,12 +31,15 @@ class BuildGraph:
         extractor: GraphExtractor,
         importer: Neo4jGraphImporter,
         models: ModelProviderSettings,
+        research_builder: Callable[[GraphBuildManifest, tuple[JsonObject, ...], Path], Artifact]
+        | None = None,
     ) -> None:
         self._manifests = manifest_store
         self._artifacts = artifact_store
         self._extractor = extractor
         self._importer = importer
         self._models = models
+        self._research_builder = research_builder
 
     def execute(self, command: GraphBuildCommand) -> GraphBuildOutcome:
         data = command.data
@@ -40,13 +55,33 @@ class BuildGraph:
         ):
             raise ValueError("build command and immutable manifest lineage differ")
         self._validate_model_compatibility(manifest)
-        chunks = tuple(
-            self._artifacts.get_json_verified(
-                paper.processing.chunkObjectKey, paper.processing.chunkSha256
+        if is_full_scigraph_pipeline(manifest.pipelineConfigId):
+            if self._research_builder is None:
+                raise ValueError("full SciGraph runtime is not configured")
+            parsed = tuple(
+                self._artifacts.get_json_verified(
+                    paper.processing.parseObjectKey, paper.processing.parseSha256
+                )
+                for paper in manifest.papers
             )
-            for paper in manifest.papers
-        )
-        package = self._extractor.build(manifest, data.manifestHash, chunks)
+            with TemporaryDirectory(prefix="scigraph-full-") as temporary:
+                directory = Path(temporary) / "artifact"
+                artifact = self._research_builder(manifest, parsed, directory)
+                package = project_research_artifact(manifest, data.manifestHash, artifact, parsed)
+                bundle = bundle_research_artifact(
+                    directory, manifest.projectId, manifest.buildId, data.manifestHash
+                )
+                self._artifacts.put_json(
+                    research_bundle_key(manifest.projectId, manifest.buildId), bundle
+                )
+        else:
+            chunks = tuple(
+                self._artifacts.get_json_verified(
+                    paper.processing.chunkObjectKey, paper.processing.chunkSha256
+                )
+                for paper in manifest.papers
+            )
+            package = self._extractor.build(manifest, data.manifestHash, chunks)
         self._importer.import_package(package)
         eligible = sum(
             1
@@ -70,11 +105,19 @@ class BuildGraph:
                 "rejectedEntityMentions": package.rejected_entity_mention_count,
                 "eligibleClaims": eligible,
                 "tripleContextEmbeddings": len(package.embeddings),
+                "auxiliaryEmbeddings": len(package.auxiliary_embeddings),
+                "embeddingKinds": {
+                    kind: sum(1 for item in package.auxiliary_embeddings if item.kind == kind)
+                    for kind in ("ENTITY_PROFILE", "ENTITY_NAME", "CHUNK_TEXT")
+                },
                 "pipelineConfigId": package.pipeline_config_id,
             },
         )
 
     def _validate_model_compatibility(self, manifest: GraphBuildManifest) -> None:
+        if is_full_scigraph_pipeline(manifest.pipelineConfigId):
+            if manifest.pipelineConfigId != self._models.pipeline_config_id:
+                raise ValueError("pipeline configuration differs from immutable worker runtime")
         expected = {
             "llm.provider": self._models.llm.provider,
             "llm.model": self._models.llm.model,

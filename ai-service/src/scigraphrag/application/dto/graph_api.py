@@ -57,9 +57,19 @@ class GraphQueryRequest(ScopedRequest):
     relationTypes: Annotated[tuple[str, ...], Field(max_length=50)] = ()
     maxDepth: Annotated[int, Field(ge=1, le=5)] = 2
     maxNodes: Annotated[int, Field(ge=1, le=500)] = 100
+    offset: Annotated[int, Field(ge=0)] = 0
 
     @model_validator(mode="after")
     def validate_query_shape(self) -> "GraphQueryRequest":
+        if self.offset and (
+            self.queryType is not GraphQueryType.SEARCH
+            or self.text
+            or self.entityIds
+            or self.entityTypes
+            or self.relationTypes
+            or self.maxDepth != 1
+        ):
+            raise ValueError("offset is only supported for the full graph overview")
         if self.queryType is not GraphQueryType.SEARCH and not self.entityIds:
             raise ValueError(f"{self.queryType} requires entityIds")
         if len(set(self.entityIds)) != len(self.entityIds):

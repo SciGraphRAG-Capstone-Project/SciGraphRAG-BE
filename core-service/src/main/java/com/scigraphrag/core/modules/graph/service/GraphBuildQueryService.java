@@ -7,6 +7,7 @@ import com.scigraphrag.core.common.api.ErrorCode;
 import com.scigraphrag.core.common.exception.ApiException;
 import com.scigraphrag.core.modules.graph.service.impl.GraphBuildQueryJpaRepository;
 import com.scigraphrag.core.modules.identity.service.IdentityDirectoryService;
+import com.scigraphrag.core.modules.paper.entity.PaperEntity;
 import com.scigraphrag.core.modules.project.enums.ProjectStatus;
 import com.scigraphrag.core.modules.project.service.ProjectService;
 import java.time.Instant;
@@ -41,7 +42,8 @@ public class GraphBuildQueryService {
     @Transactional(readOnly = true)
     public Build get(UUID actorId, UUID projectId, UUID buildId) {
         authorize(actorId, projectId);
-        Build build = require(repository.find(projectId, buildId));
+        Object[] row = repository.find(projectId, buildId);
+        Build build = require(row);
         var history =
                 repository.stageHistory(projectId, buildId).stream()
                         .map(
@@ -64,7 +66,8 @@ public class GraphBuildQueryService {
                 build.activatedAt(),
                 build.createdAt(),
                 build.completedAt(),
-                history);
+                history,
+                paperDetails(projectId, row[row.length - 1]));
     }
 
     @Transactional(readOnly = true)
@@ -130,7 +133,8 @@ public class GraphBuildQueryService {
                     row[9] == null ? null : toInstant(row[9]),
                     toInstant(row[10]),
                     row.length > 12 && row[11] != null ? toInstant(row[11]) : null,
-                    List.of());
+                    List.of(),
+                    null);
         } catch (Exception ex) {
             throw new ApiException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
@@ -139,11 +143,70 @@ public class GraphBuildQueryService {
         }
     }
 
+    private List<BuildPaper> paperDetails(UUID projectId, Object manifestJson) {
+        try {
+            JsonNode manifest = mapper.readTree(manifestJson.toString());
+            if (!manifest.isArray() || manifest.isEmpty()) throw new IllegalStateException();
+            var result = new ArrayList<BuildPaper>();
+            for (JsonNode item : manifest) {
+                UUID paperId = UUID.fromString(item.required("paperId").asText());
+                PaperEntity paper = repository.paper(projectId, paperId);
+                if (paper != null
+                        && (!projectId.equals(paper.getProjectId())
+                                || !paperId.equals(paper.getId()))) {
+                    throw new IllegalStateException("Paper metadata is outside build scope");
+                }
+                JsonNode processing = item.path("processing");
+                result.add(
+                        new BuildPaper(
+                                paperId,
+                                paper == null ? null : paper.getCanonicalTitle(),
+                                paper == null ? null : paper.getAuthors(),
+                                paper == null ? null : paper.getPublicationYear(),
+                                paper == null ? null : paper.getVenue(),
+                                paper == null ? null : paper.getNormalizedDoi(),
+                                paper == null ? null : paper.getNormalizedArxivId(),
+                                uuidOrNull(item.path("sourceId")),
+                                textOrNull(item.path("sha256")),
+                                uuidOrNull(processing.path("runId")),
+                                textOrNull(processing.path("configId"))));
+            }
+            return List.copyOf(result);
+        } catch (Exception ex) {
+            throw new ApiException(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    ErrorCode.INTERNAL_ERROR,
+                    "Graph build Paper metadata is invalid");
+        }
+    }
+
+    private static UUID uuidOrNull(JsonNode node) {
+        return node.isTextual() ? UUID.fromString(node.asText()) : null;
+    }
+
+    private static String textOrNull(JsonNode node) {
+        return node.isTextual() && !node.asText().isBlank() ? node.asText() : null;
+    }
+
     private static Instant toInstant(Object value) {
         return value instanceof Instant instant ? instant : ((OffsetDateTime) value).toInstant();
     }
 
     public record Stage(String status, Instant enteredAt) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record BuildPaper(
+            UUID paperId,
+            String title,
+            List<String> authors,
+            Integer publicationYear,
+            String venue,
+            String doi,
+            String arxivId,
+            UUID sourceId,
+            String sourceSha256,
+            UUID processingRunId,
+            String processingConfigId) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Build(
@@ -160,7 +223,8 @@ public class GraphBuildQueryService {
             Instant activatedAt,
             Instant createdAt,
             Instant completedAt,
-            List<Stage> stageHistory) {
+            List<Stage> stageHistory,
+            List<BuildPaper> papers) {
         public Build(
                 UUID id,
                 UUID projectId,
@@ -189,7 +253,8 @@ public class GraphBuildQueryService {
                     activatedAt,
                     createdAt,
                     completedAt,
-                    List.of());
+                    List.of(),
+                    null);
         }
     }
 

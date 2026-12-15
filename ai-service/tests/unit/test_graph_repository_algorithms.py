@@ -70,7 +70,24 @@ class _RootSession:
         self.calls += 1
         if self.calls == 1:
             return _Result([{"id": "root-b"}, {"id": "root-a"}, {"id": "root-c"}])
-        return _Result([{"id": "root-c", "score": 0.95}, {"id": "root-a", "score": 0.80}])
+        return _Result(
+            [
+                {
+                    "id": "root-c",
+                    "name": "Knowledge Graphs",
+                    "aliases": [],
+                    "claimScore": 0.95,
+                    "nameCos": 1.0,
+                },
+                {
+                    "id": "root-a",
+                    "name": "Knowledge Graphs",
+                    "aliases": [],
+                    "claimScore": 0.80,
+                    "nameCos": 1.0,
+                },
+            ]
+        )
 
 
 class _RootDriver:
@@ -285,6 +302,8 @@ def test_root_linking_uses_build_scoped_names_when_vector_index_has_old_dimensio
         def run(self, query: str, **_params: Any) -> _Result:
             self.queries.append(query)
             if len(self.queries) == 1:
+                return _Result([])
+            if len(self.queries) == 2:
                 return _Result([])
             return _Result(
                 [

@@ -1,0 +1,11 @@
+{context_block}
+
+[TEXT]
+{chunk_text}
+[END TEXT]
+
+Mentions:
+{mentions_json}
+
+Earlier names:
+{candidates_json}

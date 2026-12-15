@@ -14,7 +14,19 @@ public record GraphQueryRequest(
         @Size(max = 50) List<@Size(max = 100) String> entityTypes,
         @Size(max = 50) List<@Size(max = 100) String> relationTypes,
         @Min(1) @Max(5) Integer maxDepth,
-        @Min(1) @Max(500) Integer maxNodes) {
+        @Min(1) @Max(500) Integer maxNodes,
+        @Min(0) Integer offset) {
+    public GraphQueryRequest(
+            QueryType queryType,
+            String text,
+            List<UUID> entityIds,
+            List<String> entityTypes,
+            List<String> relationTypes,
+            Integer maxDepth,
+            Integer maxNodes) {
+        this(queryType, text, entityIds, entityTypes, relationTypes, maxDepth, maxNodes, null);
+    }
+
     public enum QueryType {
         SEARCH,
         NEIGHBORHOOD,

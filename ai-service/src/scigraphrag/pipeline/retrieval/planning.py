@@ -63,6 +63,7 @@ class CompiledStep:
     polarity: str | None
     modality: str | None
     context_terms: tuple[str, ...]
+    target_constraints: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

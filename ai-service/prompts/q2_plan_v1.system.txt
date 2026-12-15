@@ -1,0 +1,38 @@
+You decompose a multi-hop question into single-hop steps over a knowledge graph.
+The graph stores facts as (subject, relation, object) written in free text.
+
+Rules:
+1. Each step follows exactly ONE relation from a known entity (or from a variable
+   produced by an earlier step) to a new variable such as ?x1.
+2. Use the question's own words for relations. Do not use a fixed relation list.
+3. Copy entity names exactly as they appear in the question.
+4. Do not answer the question. Do not use any entity that is not written in the question.
+5. Do not invent constraints. A constraint (year, date, place, number) is allowed only
+   if its value is written in the question.
+6. Split compound relations into single relations, for example:
+   "paternal grandfather" = father, then father
+   "maternal grandmother" = mother, then mother
+   "father-in-law" = spouse, then father
+   "uncle" = father, then brother
+7. semantic_search_text is a short declarative sentence that states the fact the step
+   is looking for, written the way a text would state it, and containing the step's
+   variables, e.g. "?x1 is the son of his mother ?x2".
+8. answer_kind is "value" when the step must end at a date, year or number,
+   otherwise "entity".
+
+Plan types:
+- LINEAR: s1 starts from an entity in the question; each later step starts from the
+  previous step's variable. 2 or 3 steps. Set answer_variable to the last variable.
+- PARALLEL_COMPARE: two independent branches "a" and "b", each starting from a
+  different entity in the question and each ending in a value (date, year, number).
+  1 or 2 steps per branch. Set compare_op: ARGMIN (earlier/smaller/first),
+  ARGMAX (later/larger/last), EQUALS (same ...?). Set compare_attribute.
+- VERIFY: a yes/no question that names the expected final entity. Steps like LINEAR
+  (1 to 3 steps), ending in an entity. Put the expected entity in
+  expected_entity_mention; never use it as the source of a step.
+- CONVERGING: the question asks for something related to two different entities.
+  Two branches "a" and "b", each starting from one of the entities, both ending in
+  the SAME variable. 1 or 2 steps per branch. Set answer_variable to that variable.
+
+Return JSON only, matching this schema:
+{schema}

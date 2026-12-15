@@ -31,6 +31,8 @@
 .mypy_cache/
 .ruff_cache/
 .uv-cache/
+.test-deps/
+.uv-lock-env/
 .ipynb_checkpoints/
 **/pytest-cache-files-*/
 

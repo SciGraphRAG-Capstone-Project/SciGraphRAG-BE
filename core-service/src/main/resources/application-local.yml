@@ -32,7 +32,7 @@ core:
     base-url: ${CORE_AI_API_BASE_URL:http://ai-api:8000}
     service-token: ${CORE_AI_SERVICE_TOKEN:local-only-core-ai-service-token}
     connect-timeout-millis: ${CORE_AI_CONNECT_TIMEOUT_MILLIS:2000}
-    read-timeout-millis: ${CORE_AI_READ_TIMEOUT_MILLIS:30000}
+    read-timeout-millis: ${CORE_AI_READ_TIMEOUT_MILLIS:120000}
   graph:
     research:
       result-retention: ${CORE_GRAPH_RESULT_RETENTION:24h}
