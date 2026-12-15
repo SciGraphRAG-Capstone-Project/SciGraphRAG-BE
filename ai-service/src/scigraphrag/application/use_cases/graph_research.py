@@ -34,6 +34,7 @@ from scigraphrag.application.use_cases.project_paper_context import (
 )
 from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
+from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipeline
 from scigraphrag.pipeline.retrieval.planning import (
     QueryPlanError,
     compile_query_plan,
@@ -107,8 +108,8 @@ class GraphResearch:
         if request.mode == "PROJECT":
             return self._answer_from_project_context(request)
         config_id = getattr(self._repository, "pipeline_config_id", None)
-        if callable(config_id) and config_id(request.projectId, request.buildId).startswith(
-            "scigraph-v3-full"
+        if callable(config_id) and is_full_scigraph_pipeline(
+            config_id(request.projectId, request.buildId)
         ):
             if self._research_artifacts is None or (
                 not self._research_ollama_url and self._research_models is None

@@ -180,10 +180,13 @@ def test_rejects_model_pin_drift_before_reading_chunk_artifacts() -> None:
 
 
 @pytest.mark.unit
-def test_full_scigraph_build_uses_parse_artifact_and_publishes_k8_bundle(monkeypatch: Any) -> None:
+@pytest.mark.parametrize("config_id", ["scigraph-v3-full-test", "prod-graph-gpt6-luna-v1"])
+def test_full_scigraph_build_uses_parse_artifact_and_publishes_k8_bundle(
+    monkeypatch: Any, config_id: str
+) -> None:
     manifest = _manifest()
-    manifest["pipelineConfigId"] = "scigraph-v3-full-test"
-    models = replace(_models(), pipeline_config_id="scigraph-v3-full-test")
+    manifest["pipelineConfigId"] = config_id
+    models = replace(_models(), pipeline_config_id=config_id)
 
     class ResearchStore(FakeStore):
         def __init__(self) -> None:

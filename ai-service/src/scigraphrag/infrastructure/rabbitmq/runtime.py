@@ -29,6 +29,7 @@ from scigraphrag.infrastructure.rabbitmq.publisher import (
 )
 from scigraphrag.infrastructure.rabbitmq.topology import declare_topology
 from scigraphrag.pipeline.graph.build import GraphExtractor
+from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipeline
 from scigraphrag.pipeline.graph.research_build import build_pdf_with_scigraph
 from scigraphrag.pipeline.graph.research_keys import IsolatedSpacyKeyRunner
 
@@ -109,7 +110,7 @@ async def run_worker(settings: WorkerSettings) -> None:
                         ),
                         models=models,
                     )
-                    if models.pipeline_config_id.startswith("scigraph-v3-full")
+                    if is_full_scigraph_pipeline(models.pipeline_config_id)
                     else None
                 )
             ),

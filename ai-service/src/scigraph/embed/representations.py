@@ -37,7 +37,9 @@ def _line(label: str, value: str) -> str:
 def fact_text(claim: Claim, entities: dict[str, Entity]) -> str:
     subject = entities[claim.subject_entity_id].canonical_name
     obj = entities[claim.object_entity_id].canonical_name
-    return f"{subject} {claim.predicate} {obj}"
+    # Profiles store one fact per line. PDF-derived names and model predicates can
+    # contain newlines, which otherwise create stray lines that fail V11 validation.
+    return " ".join(f"{subject} {claim.predicate} {obj}".split())
 
 
 def select_facts(

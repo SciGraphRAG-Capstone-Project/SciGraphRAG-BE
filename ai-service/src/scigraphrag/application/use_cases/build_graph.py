@@ -14,6 +14,7 @@ from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 from scigraphrag.infrastructure.neo4j.graph_importer import Neo4jGraphImporter
 from scigraphrag.infrastructure.object_storage.s3_artifact_store import S3ArtifactStore
 from scigraphrag.pipeline.graph.build import GraphExtractor
+from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipeline
 from scigraphrag.pipeline.graph.research_bundle import (
     bundle_research_artifact,
     research_bundle_key,
@@ -54,7 +55,7 @@ class BuildGraph:
         ):
             raise ValueError("build command and immutable manifest lineage differ")
         self._validate_model_compatibility(manifest)
-        if manifest.pipelineConfigId.startswith("scigraph-v3-full"):
+        if is_full_scigraph_pipeline(manifest.pipelineConfigId):
             if self._research_builder is None:
                 raise ValueError("full SciGraph runtime is not configured")
             parsed = tuple(
@@ -114,7 +115,7 @@ class BuildGraph:
         )
 
     def _validate_model_compatibility(self, manifest: GraphBuildManifest) -> None:
-        if manifest.pipelineConfigId.startswith("scigraph-v3-full"):
+        if is_full_scigraph_pipeline(manifest.pipelineConfigId):
             if manifest.pipelineConfigId != self._models.pipeline_config_id:
                 raise ValueError("pipeline configuration differs from immutable worker runtime")
         expected = {
