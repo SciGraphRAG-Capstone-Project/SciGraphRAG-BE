@@ -479,7 +479,7 @@ def _artifact_path_fallback(
 
     path: list[Any] = []
     for origin, target in pairwise(route):
-        queue = deque([(origin, [])])
+        queue: deque[tuple[str, list[Any]]] = deque([(origin, [])])
         seen = {origin}
         segment: list[Any] | None = None
         while queue:
