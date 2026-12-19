@@ -16,6 +16,8 @@ from scigraphrag.application.dto.graph_build_message import (
 )
 from scigraphrag.application.ports.outbound.execution_store import ClaimResult
 
+LEASE_SECONDS = 300
+
 
 class GraphBuildPayloadConflictError(RuntimeError):
     """A message identity was reused with different canonical bytes."""
@@ -35,7 +37,7 @@ class Neo4jGraphBuildStore:
     def close(self) -> None:
         self._driver.close()
 
-    def claim(self, command: GraphBuildCommand, payload_hash: str) -> ClaimResult:
+    def claim(self, command: GraphBuildCommand, payload_hash: str, owner: str) -> ClaimResult:
         with self._driver.session(database=self._database) as session:
             record = session.run(
                 """
@@ -48,13 +50,19 @@ class Neo4jGraphBuildStore:
                     task.commandHash = $payloadHash, task.status = 'NEW',
                     task.startedAt = datetime()
                 MERGE (inbox)-[:EXECUTES]->(task)
-                WITH inbox, task, task.status AS priorStatus
-                FOREACH (_ IN CASE WHEN priorStatus IN ['NEW', 'RETRYING']
+                WITH inbox, task, task.status AS priorStatus,
+                     coalesce(task.leaseUntil < datetime(), true) AS expired
+                FOREACH (_ IN CASE WHEN inbox.payloadHash = $payloadHash
+                                      AND task.commandHash = $payloadHash
+                                      AND (priorStatus IN ['NEW', 'RETRYING']
+                                           OR (priorStatus = 'RUNNING' AND expired))
                                    THEN [1] ELSE [] END |
                     SET task.status = 'RUNNING', task.attemptCount =
-                        coalesce(task.attemptCount, 0) + 1, inbox.status = 'CLAIMED')
+                        coalesce(task.attemptCount, 0) + 1, inbox.status = 'CLAIMED',
+                        task.owner = $owner, task.heartbeatAt = datetime(),
+                        task.leaseUntil = datetime() + duration({seconds: $leaseSeconds}))
                 RETURN inbox.payloadHash AS payloadHash, task.commandHash AS commandHash,
-                       priorStatus
+                       priorStatus, expired
                 """,
                 messageId=str(command.messageId),
                 payloadHash=payload_hash,
@@ -62,21 +70,39 @@ class Neo4jGraphBuildStore:
                 buildId=str(command.data.buildId),
                 projectId=str(command.data.projectId),
                 jobId=str(command.data.jobId),
+                owner=owner,
+                leaseSeconds=LEASE_SECONDS,
             ).single(strict=True)
         if record["payloadHash"] != payload_hash or record["commandHash"] != payload_hash:
             raise GraphBuildPayloadConflictError(
                 "graph build identity conflicts with prior payload"
             )
-        if record["priorStatus"] in {"NEW", "RETRYING"}:
+        if record["priorStatus"] in {"NEW", "RETRYING"} or (
+            record["priorStatus"] == "RUNNING" and record["expired"]
+        ):
             return ClaimResult.CLAIMED
         if record["priorStatus"] == "RUNNING":
             return ClaimResult.IN_PROGRESS
         return ClaimResult.COMPLETED
 
-    def complete(self, command: GraphBuildCommand, outcome: GraphBuildOutcome) -> None:
-        self._finish(command, "GRAPH_BUILT", outcome, "COMPLETED")
+    def heartbeat(self, command: GraphBuildCommand, owner: str) -> bool:
+        with self._driver.session(database=self._database) as session:
+            record = session.run(
+                "MATCH (task:GraphBuildExecution "
+                "{buildId: $buildId, status: 'RUNNING', owner: $owner}) "
+                "SET task.heartbeatAt = datetime(), "
+                "task.leaseUntil = datetime() + duration({seconds: $leaseSeconds}) "
+                "RETURN task.buildId AS buildId",
+                buildId=str(command.data.buildId),
+                owner=owner,
+                leaseSeconds=LEASE_SECONDS,
+            ).single()
+        return record is not None
 
-    def mark_started(self, command: GraphBuildCommand) -> None:
+    def complete(self, command: GraphBuildCommand, outcome: GraphBuildOutcome, owner: str) -> None:
+        self._finish(command, "GRAPH_BUILT", outcome, "COMPLETED", owner)
+
+    def mark_started(self, command: GraphBuildCommand, owner: str) -> None:
         event_id = uuid5(NAMESPACE_URL, f"{command.messageId}:GRAPH_BUILD_STARTED")
         event = {
             "messageId": str(event_id),
@@ -100,7 +126,7 @@ class Neo4jGraphBuildStore:
             session.run(
                 """
                 MATCH (inbox:IntegrationInbox {messageId: $messageId})-[:EXECUTES]->
-                      (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING'})
+                      (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING', owner: $owner})
                 MERGE (outbox:IntegrationOutbox {eventId: $eventId})
                 ON CREATE SET outbox.messageType = 'GRAPH_BUILD_STARTED',
                     outbox.payloadJson = $payload, outbox.payloadHash = $payloadHash,
@@ -109,12 +135,13 @@ class Neo4jGraphBuildStore:
                 """,
                 messageId=str(command.messageId),
                 buildId=str(command.data.buildId),
+                owner=owner,
                 eventId=str(event_id),
                 payload=payload,
                 payloadHash=sha256(payload.encode()).hexdigest(),
             ).consume()
 
-    def fail(self, command: GraphBuildCommand, code: str) -> None:
+    def fail(self, command: GraphBuildCommand, code: str, owner: str) -> None:
         self._finish(
             command,
             "OPERATION_FAILED",
@@ -126,14 +153,16 @@ class Neo4jGraphBuildStore:
                 failureCode=code[:120],
             ),
             "FAILED",
+            owner,
         )
 
-    def defer_retry(self, command: GraphBuildCommand) -> None:
+    def defer_retry(self, command: GraphBuildCommand, owner: str) -> None:
         with self._driver.session(database=self._database) as session:
             session.run(
-                "MATCH (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING'}) "
+                "MATCH (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING', owner: $owner}) "
                 "SET task.status = 'RETRYING', task.retryScheduledAt = datetime()",
                 buildId=str(command.data.buildId),
+                owner=owner,
             ).consume()
 
     def _finish(
@@ -142,6 +171,7 @@ class Neo4jGraphBuildStore:
         message_type: Literal["GRAPH_BUILT", "OPERATION_FAILED"],
         data: GraphBuildOutcome | GraphBuildFailure,
         status: str,
+        owner: str,
     ) -> None:
         event_id = uuid5(NAMESPACE_URL, f"{command.messageId}:{message_type}")
         event = GraphBuildResultEvent(
@@ -161,7 +191,7 @@ class Neo4jGraphBuildStore:
             session.run(
                 """
                 MATCH (inbox:IntegrationInbox {messageId: $messageId})-[:EXECUTES]->
-                      (task:GraphBuildExecution {buildId: $buildId})
+                      (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING', owner: $owner})
                 SET inbox.status = $status, inbox.processedAt = datetime(),
                     task.status = $status, task.finishedAt = datetime()
                 MERGE (outbox:IntegrationOutbox {eventId: $eventId})
@@ -172,6 +202,7 @@ class Neo4jGraphBuildStore:
                 """,
                 messageId=str(command.messageId),
                 buildId=str(command.data.buildId),
+                owner=owner,
                 status=status,
                 eventId=str(event_id),
                 messageType=message_type,

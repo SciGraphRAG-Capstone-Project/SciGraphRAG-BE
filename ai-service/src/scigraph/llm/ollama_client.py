@@ -235,9 +235,10 @@ class OllamaClient:
                 self._write_cache(key, response)
             with self._lock:
                 self.stats.cache_hits += int(cache_hit)
-                self.stats.prompt_tokens += int(response.get("prompt_eval_count") or 0)
-                self.stats.output_tokens += int(response.get("eval_count") or 0)
-                self.stats.eval_ns += int(response.get("eval_duration") or 0)
+                if not cache_hit:
+                    self.stats.prompt_tokens += int(response.get("prompt_eval_count") or 0)
+                    self.stats.output_tokens += int(response.get("eval_count") or 0)
+                    self.stats.eval_ns += int(response.get("eval_duration") or 0)
             parsed: dict[str, Any] | None = None
             try:
                 parsed = validate(json.loads(response["content"]))
@@ -294,9 +295,10 @@ class OllamaClient:
             self._write_cache(key, response)
         with self._lock:
             self.stats.cache_hits += int(cache_hit)
-            self.stats.prompt_tokens += int(response.get("prompt_eval_count") or 0)
-            self.stats.output_tokens += int(response.get("eval_count") or 0)
-            self.stats.eval_ns += int(response.get("eval_duration") or 0)
+            if not cache_hit:
+                self.stats.prompt_tokens += int(response.get("prompt_eval_count") or 0)
+                self.stats.output_tokens += int(response.get("eval_count") or 0)
+                self.stats.eval_ns += int(response.get("eval_duration") or 0)
         log = self._log(stage, chunk_id, prompt_version, key, cache_hit, 1, response, True, None)
         return LLMResult({"text": response["content"]}, True, None, None, [log])
 
@@ -348,9 +350,10 @@ class OllamaClient:
             self._write_cache(key, response)
         with self._lock:
             self.stats.cache_hits += int(cache_hit)
-            self.stats.prompt_tokens += int(response.get("prompt_eval_count") or 0)
-            self.stats.output_tokens += int(response.get("eval_count") or 0)
-            self.stats.eval_ns += int(response.get("eval_duration") or 0)
+            if not cache_hit:
+                self.stats.prompt_tokens += int(response.get("prompt_eval_count") or 0)
+                self.stats.output_tokens += int(response.get("eval_count") or 0)
+                self.stats.eval_ns += int(response.get("eval_duration") or 0)
         log = self._log(stage, chunk_id, prompt_version, key, cache_hit, 1, response, True, None)
         return LLMResult({"text": response["content"]}, True, None, None, [log])
 

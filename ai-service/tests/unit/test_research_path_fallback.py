@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from scigraph.llm.ollama_client import OllamaClient
 from scigraphrag.application.dto.graph_api import QaRequest
@@ -253,3 +253,94 @@ def test_explanation_uses_verified_hops_and_source_excerpts() -> None:
     assert "ASQA outperforms Self-RAG on the benchmark." in captured["user"]
     assert "CRAG uses a Self-RAG critic model." in captured["user"]
     assert captured["user"].index("ASQA outperforms") < captured["user"].index("CRAG uses")
+
+    def unrelated_answer(**_kwargs: Any) -> SimpleNamespace:
+        return SimpleNamespace(
+            ok=True,
+            parsed={"text": "ASQA connects through TriviaQA to CRAG."},
+        )
+
+    fallback, accepted = _explain_verified_path(
+        request, hops, cast(OllamaClient, SimpleNamespace(call_text=unrelated_answer))
+    )
+    assert not accepted
+    assert "Self-RAG" in fallback
+
+
+def test_short_acronyms_anchor_recovered_path_instead_of_unrelated_first_path() -> None:
+    request = QaRequest(
+        correlationId=uuid4(), projectId=uuid4(), requestedByUserId=uuid4(),
+        requestedByMemberId=uuid4(), buildId=uuid4(), resultId=uuid4(),
+        idempotencyKey="grape-mdr-path-test",
+        question="GRAPE dùng phương pháp nào để lấy đoạn liên quan, và MDR mở rộng phương pháp đó ra sao?",
+    )
+    names = {"grape": "GRAPE", "dpr": "DPR", "mdr": "MDR", "trivia": "TriviaQA"}
+    entities = [
+        SimpleNamespace(entity_id=entity_id, canonical_name=name, aliases=[])
+        for entity_id, name in names.items()
+    ]
+    edges = [
+        ("grape", "trivia"), ("trivia", "dpr"),
+        ("grape", "dpr"), ("dpr", "mdr"),
+    ]
+    claims = [
+        SimpleNamespace(
+            claim_id=f"c{index}", subject_entity_id=start, object_entity_id=end,
+            predicate="uses" if index == 2 else "extends", evidence_ids=[f"e{index}"],
+        )
+        for index, (start, end) in enumerate(edges)
+    ]
+    artifact = SimpleNamespace(
+        entities=entities, claims=claims,
+        evidence=[
+            SimpleNamespace(evidence_id=f"e{index}", source_id="s1", start=index, end=index + 1)
+            for index in range(len(edges))
+        ],
+        sources=[SimpleNamespace(source_id="s1", record_ids=[str(uuid4())])],
+    )
+    recovered = _artifact_path_fallback(request, artifact)
+    assert recovered is not None
+    assert len(recovered[0]) == 2
+    assert "DPR" in recovered[0][0]
+    assert "MDR" in recovered[0][1]
+
+    def contexts(_project_id, _build_id, claim_ids):
+        expected = [
+            str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c2")),
+            str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c3")),
+        ]
+        assert claim_ids == expected
+        return tuple(
+            {
+                "claimId": claim_id, "status": "ACCEPTED", "valid": True, "active": True,
+                "subjectEntityId": start, "subjectName": names[start],
+                "objectEntityId": end, "objectName": names[end],
+                "predicate": claims[index].predicate,
+                "evidence": [{
+                    "id": f"evidence-{index}", "paperId": artifact.sources[0].record_ids[0],
+                    "text": f"Source excerpt {index}", "sourceLocation": {"startOffset": index},
+                }],
+            }
+            for claim_id, index, (start, end) in zip(claim_ids, (2, 3), edges[2:], strict=True)
+        )
+
+    output = SimpleNamespace(
+        result=SimpleNamespace(
+            qwen_answer="GRAPE uses DPR, which MDR extends.",
+            top_paths=[{"claim_ids": ["c0", "c1"]}],
+            variant="sg_triple", plan_type="LINEAR", failure_code=None,
+            context_kind="seed", q8b_used=True, kg_scope_id="scope",
+        ),
+        cost=SimpleNamespace(llm_calls=2),
+    )
+    answer = _product_result(
+        request, artifact, output,
+        cast(Any, SimpleNamespace(qa_path_contexts=contexts)),
+    )
+    assert answer["outcome"] == "ANSWERED"
+    assert [(hop["fromEntity"], hop["toEntity"]) for hop in answer["evidencePaths"]] == [
+        ("GRAPE", "DPR"), ("DPR", "MDR")
+    ]
+    assert [citation["claimId"] for citation in answer["citations"]] == [
+        hop["claimId"] for hop in answer["evidencePaths"]
+    ]

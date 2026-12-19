@@ -42,6 +42,12 @@ class GraphRabbitRetryPublisher:
             _persistent(body, updated), graph_retry_routing_key(attempt)
         )
 
+    async def retry_in_progress(self, body: bytes, headers: dict[str, object]) -> None:
+        # Wait for the owner's lease without consuming a failure retry attempt.
+        await self._retry_exchange.publish(
+            _persistent(body, headers), graph_retry_routing_key(3)
+        )
+
 
 class OutboxPublisher:
     def __init__(self, store: ExecutionStore, exchange: AbstractExchange) -> None:

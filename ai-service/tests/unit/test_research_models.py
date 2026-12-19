@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -59,6 +60,29 @@ def test_hosted_chat_adapter_preserves_content_and_usage(fmt: str) -> None:
     assert result["prompt_eval_count"] == 7
     assert seen[0]["model"] == "product-llm"
     assert ("response_format" in seen[0]) == (fmt == "json")
+
+
+@pytest.mark.unit
+def test_hosted_encoder_windows_oversized_text_before_embedding() -> None:
+    models = replace(_models(), embedding_max_input_tokens=12, embedding_dimensions=2)
+    seen: list[str] = []
+
+    class Provider:
+        def embed(self, texts: tuple[str, ...]) -> EmbeddingResult:
+            seen.extend(texts)
+            return EmbeddingResult(
+                vectors=tuple((1.0, 0.0) for _ in texts),
+                response_model="product-embedding",
+                dimensions=2,
+            )
+
+    encoder = ProductEncoder(Provider(), models)  # type: ignore[arg-type]
+    vectors = encoder.encode(["word " * 10, "short"])
+
+    assert all(len(text.encode("utf-8")) <= 10 for text in seen)
+    assert len(seen) > 2
+    assert vectors.shape == (2, 2)
+    assert np.allclose(vectors, np.asarray([[1.0, 0.0], [1.0, 0.0]]))
 
 
 @pytest.mark.unit

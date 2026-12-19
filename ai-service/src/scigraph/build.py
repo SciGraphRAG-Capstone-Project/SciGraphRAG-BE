@@ -12,6 +12,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from scigraph import __version__, ids
 from scigraph.claims import KeySource, LemmatizerKeys, assemble_claims
 from scigraph.config import Config, config_hash, resolve_output_dir, resolve_run_id
@@ -34,7 +36,7 @@ from scigraph.io.artifact import (
 from scigraph.io.datasets import DatasetLoad, load_dataset, passages_sha256, split_ids
 from scigraph.llm.ollama_client import OllamaClient, Transport
 from scigraph.llm.prompts import load_prompt
-from scigraph.models import ErrorRecord
+from scigraph.models import ErrorRecord, Sentence
 from scigraph.predicate_keys import (
     KEYS_FILE,
     TEXTS_FILE,
@@ -263,8 +265,16 @@ def _run(
     log(f"[K1] {load.records_read} records -> {len(sources)} sources{skipped}")
 
     # K2 -------------------------------------------------------------------------------------
-    sentences = split_corpus_sentences(sources)
-    vectors = embed_sentences(sentences, encoder)
+    sentences = split_corpus_sentences(
+        sources,
+        max_sentence_bytes=(
+            config.embedding.max_tokens - 2 if config.data.path == "product-pdf" else None
+        ),
+    )
+    vectors = _sentence_vectors(
+        output_dir, outcome.config_hash, run_config["passages"]["sha256"],
+        sentences, encoder, cache=config.data.path == "product-pdf",
+    )
     chunking = chunk_corpus(sources, sentences, vectors, config.chunking, config.embedding)
     write_json_atomic(output_dir / FILES["chunk_stats"], chunking.stats, pretty=True)
     chunks = chunking.chunks
@@ -419,3 +429,43 @@ def _run(
     outcome.timings = timings
     log(f"[K8] artifact written; checks {'passed' if outcome.ok else 'FAILED'}")
     return outcome
+
+
+def _sentence_vectors(
+    output_dir: Path,
+    config_hash: str,
+    passages_hash: str,
+    sentences: list[Sentence],
+    encoder: Encoder,
+    *,
+    cache: bool,
+) -> np.ndarray:
+    """Reuse K2 embeddings only when the exact inputs and vector file still match."""
+    if not cache:
+        return embed_sentences(sentences, encoder)
+    vector_path = output_dir / "k2-sentence-vectors.npy"
+    marker_path = output_dir / "k2-sentence-vectors.json"
+    identity = {
+        "configHash": config_hash,
+        "passagesHash": passages_hash,
+        "sentenceIdsHash": ids.sha256_text(
+            ids.canonical_json([sentence.sentence_id for sentence in sentences])
+        ),
+    }
+    if marker_path.is_file() and vector_path.is_file():
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            if all(marker.get(key) == value for key, value in identity.items()):
+                if marker.get("vectorSha256") == ids.sha256_bytes(vector_path.read_bytes()):
+                    vectors = np.load(vector_path, allow_pickle=False)
+                    if vectors.shape == (len(sentences), encoder.dimension):
+                        return vectors
+        except (OSError, ValueError, TypeError):
+            pass
+    vectors = embed_sentences(sentences, encoder)
+    write_npy_atomic(vector_path, vectors)
+    write_json_atomic(
+        marker_path,
+        {**identity, "vectorSha256": ids.sha256_bytes(vector_path.read_bytes())},
+    )
+    return vectors

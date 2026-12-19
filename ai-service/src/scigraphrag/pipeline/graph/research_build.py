@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ def build_pdf_with_scigraph(
     key_runner: KeyRunner | None = None,
     lemmatizer: Any = None,
     models: ModelProviderSettings | None = None,
+    cache_root: Path | None = None,
 ) -> Artifact:
     """Change K1's source only; K2-K8 execute from the pinned research package."""
     pins = manifest.scientificConfig
@@ -63,7 +66,7 @@ def build_pdf_with_scigraph(
                 "provider": models.llm.provider if models else "ollama",
                 "base_url": models.llm.base_url if models else ollama_url,
                 "model": pins["llm.model"],
-                "cache_dir": str(output_dir.parent / "llm-cache"),
+                "cache_dir": str(llm_cache_directory(manifest, output_dir, cache_root)),
             },
             "embedding": {
                 "model": pins["embedding.model"],
@@ -78,14 +81,45 @@ def build_pdf_with_scigraph(
     loaded = pdf_sources(manifest, parse_artifacts)
     outcome = build(
         config,
-        force=True,
+        force=False,
         encoder=encoder,
         transport=transport,
         key_runner=key_runner,
         lemmatizer=lemmatizer,
         source_loader=lambda: loaded,
     )
+    if outcome.skipped:
+        try:
+            return load_artifact(outcome.output_dir)
+        except Exception:
+            # A partial or invalid artifact is not a safe checkpoint.
+            outcome = build(
+                config,
+                force=True,
+                encoder=encoder,
+                transport=transport,
+                key_runner=key_runner,
+                lemmatizer=lemmatizer,
+                source_loader=lambda: loaded,
+            )
     if not outcome.ok:
         head = "; ".join(str(item) for item in outcome.issues[:5])
         raise ValueError(f"SciGraph K8 V01-V14 validation failed: {head}")
     return load_artifact(outcome.output_dir)
+
+
+def llm_cache_directory(
+    manifest: GraphBuildManifest, output_dir: Path, cache_root: Path | None
+) -> Path:
+    if cache_root is None:
+        return output_dir.parent / "llm-cache"
+    configuration = json.dumps(
+        {
+            "pipelineConfigId": manifest.pipelineConfigId,
+            "scientificConfig": manifest.scientificConfig,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    fingerprint = sha256(configuration).hexdigest()
+    return cache_root / str(manifest.projectId) / fingerprint

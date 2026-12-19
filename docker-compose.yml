@@ -28,6 +28,8 @@ services:
 
   rabbitmq:
     image: rabbitmq:4.2.9-management-alpine
+    # Existing volumes must set this to their original RabbitMQ node hostname.
+    hostname: ${RABBITMQ_HOSTNAME:-rabbitmq}
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:?Set RABBITMQ_DEFAULT_USER in .env}
@@ -37,6 +39,7 @@ services:
       - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
     networks:
       - backend
     healthcheck:
@@ -317,6 +320,7 @@ services:
       AI_S3_ENDPOINT_URL: ${AI_S3_ENDPOINT_URL:-}
       AI_SOURCE_S3_BUCKET: ${S3_CORE_BUCKET:?Set S3_CORE_BUCKET in .env}
       AI_ARTIFACT_S3_BUCKET: ${S3_AI_BUCKET:?Set S3_AI_BUCKET in .env}
+      AI_BUILD_WORK_DIR: /var/lib/scigraphrag/builds
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in .env}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in .env}
@@ -349,6 +353,8 @@ services:
         condition: service_healthy
       neo4j:
         condition: service_healthy
+    volumes:
+      - ai-build-work:/var/lib/scigraphrag/builds
     networks:
       - backend
 
@@ -389,6 +395,7 @@ volumes:
   neo4j-data:
   localstack-data:
   jwt-key-data:
+  ai-build-work:
 
 networks:
   backend:

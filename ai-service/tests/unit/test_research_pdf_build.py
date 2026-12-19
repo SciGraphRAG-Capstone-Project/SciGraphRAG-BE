@@ -14,7 +14,10 @@ from scigraph.text.lemma import LookupLemmatizer
 from scigraphrag.application.dto.graph_api import QaRequest
 from scigraphrag.application.use_cases.research_qa import run_research_qa
 from scigraphrag.bootstrap.model_provider_config import ModelEndpointSettings, ModelProviderSettings
-from scigraphrag.pipeline.graph.research_build import build_pdf_with_scigraph
+from scigraphrag.pipeline.graph.research_build import (
+    build_pdf_with_scigraph,
+    llm_cache_directory,
+)
 from scigraphrag.pipeline.graph.research_bundle import bundle_research_artifact
 from scigraphrag.pipeline.graph.research_package import project_research_artifact
 
@@ -31,6 +34,24 @@ class _Encoder:
 
     def count_tokens(self, texts: list[str]) -> list[int]:
         return [len(text.split()) + 2 for text in texts]
+
+
+def test_rebuild_cache_is_shared_only_with_matching_project_and_model(tmp_path) -> None:
+    manifest = _manifest()
+    root = tmp_path / "shared"
+    original = llm_cache_directory(manifest, tmp_path / "first", root)
+    same_inputs = manifest.model_copy(update={"buildId": uuid4()})
+    assert llm_cache_directory(same_inputs, tmp_path / "second", root) == original
+
+    other_model = manifest.model_copy(
+        update={
+            "scientificConfig": {**manifest.scientificConfig, "llm.revision": "new-revision"}
+        }
+    )
+    assert llm_cache_directory(other_model, tmp_path / "second", root) != original
+    assert llm_cache_directory(
+        manifest.model_copy(update={"projectId": uuid4()}), tmp_path / "second", root
+    ) != original
 
 
 @pytest.mark.unit
@@ -115,27 +136,42 @@ def test_project_pdf_runs_original_k0_k8_and_projects_product_graph(tmp_path, di
     def transport(_payload: dict[str, Any], _timeout: float) -> dict[str, Any]:
         return {"message": {"content": json.dumps(replies.pop(0))}}
 
+    test_encoder = type(
+        "Encoder",
+        (_Encoder,),
+        {
+            "dimension": dimension,
+            "model_id": pins["embedding.model"],
+            "revision": pins["embedding.revision"],
+        },
+    )()
     artifact = build_pdf_with_scigraph(
         manifest,
         (parsed,),
         tmp_path / "artifact",
         ollama_url="http://localhost:11434",
-        encoder=type(
-            "Encoder",
-            (_Encoder,),
-            {
-                "dimension": dimension,
-                "model_id": pins["embedding.model"],
-                "revision": pins["embedding.revision"],
-            },
-        )(),  # type: ignore[arg-type]
+        encoder=test_encoder,  # type: ignore[arg-type]
         transport=transport,
         lemmatizer=LookupLemmatizer(),
         models=models,
+        cache_root=tmp_path / "shared-llm-cache",
     )
     package = project_research_artifact(manifest, "a" * 64, artifact, (parsed,))
 
     assert not replies
+    rebuilt = build_pdf_with_scigraph(
+        manifest.model_copy(update={"buildId": uuid4()}),
+        (parsed,),
+        tmp_path / "rebuilt-artifact",
+        ollama_url="http://localhost:11434",
+        encoder=test_encoder,  # type: ignore[arg-type]
+        transport=transport,
+        lemmatizer=LookupLemmatizer(),
+        models=models,
+        cache_root=tmp_path / "shared-llm-cache",
+    )
+    assert len(rebuilt.claims) == len(artifact.claims)
+    assert not replies  # K3/K4 responses came from the shared cache.
     assert len(artifact.chunks) == 1
     assert len(artifact.claims) == len(package.claims) == 1
     assert artifact.claims[0].predicate_key == package.claims[0].predicate_key

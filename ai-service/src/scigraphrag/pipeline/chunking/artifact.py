@@ -440,7 +440,7 @@ def _citation_attributions(
         numbers = tuple(int(value) for value in re.findall(r"\d+", match.group("numbers")))
         target = (
             references[numbers[0] - 1].element_id
-            if numbers and numbers[0] <= len(references)
+            if numbers and 1 <= numbers[0] <= len(references)
             else None
         )
         citations.append(

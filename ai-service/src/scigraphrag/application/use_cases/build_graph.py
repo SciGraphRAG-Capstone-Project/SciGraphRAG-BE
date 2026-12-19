@@ -1,6 +1,7 @@
 """Validate immutable build inputs, extract graph, embed, and import atomically."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -33,6 +34,7 @@ class BuildGraph:
         models: ModelProviderSettings,
         research_builder: Callable[[GraphBuildManifest, tuple[JsonObject, ...], Path], Artifact]
         | None = None,
+        build_work_dir: Path | None = None,
     ) -> None:
         self._manifests = manifest_store
         self._artifacts = artifact_store
@@ -40,6 +42,7 @@ class BuildGraph:
         self._importer = importer
         self._models = models
         self._research_builder = research_builder
+        self._build_work_dir = build_work_dir
 
     def execute(self, command: GraphBuildCommand) -> GraphBuildOutcome:
         data = command.data
@@ -64,7 +67,12 @@ class BuildGraph:
                 )
                 for paper in manifest.papers
             )
-            with TemporaryDirectory(prefix="scigraph-full-") as temporary:
+            work_context = (
+                nullcontext(str(self._persistent_work_directory(manifest, data.manifestHash)))
+                if self._build_work_dir is not None
+                else TemporaryDirectory(prefix="scigraph-full-")
+            )
+            with work_context as temporary:
                 directory = Path(temporary) / "artifact"
                 artifact = self._research_builder(manifest, parsed, directory)
                 package = project_research_artifact(manifest, data.manifestHash, artifact, parsed)
@@ -113,6 +121,18 @@ class BuildGraph:
                 "pipelineConfigId": package.pipeline_config_id,
             },
         )
+
+    def _persistent_work_directory(self, manifest: GraphBuildManifest, manifest_hash: str) -> Path:
+        assert self._build_work_dir is not None
+        directory = self._build_work_dir / str(manifest.buildId)
+        directory.mkdir(parents=True, exist_ok=True)
+        marker = directory / "manifest-hash"
+        if marker.exists():
+            if marker.read_text(encoding="ascii") != manifest_hash:
+                raise ValueError("persistent build cache belongs to a different manifest")
+        else:
+            marker.write_text(manifest_hash, encoding="ascii")
+        return directory
 
     def _validate_model_compatibility(self, manifest: GraphBuildManifest) -> None:
         if is_full_scigraph_pipeline(manifest.pipelineConfigId):

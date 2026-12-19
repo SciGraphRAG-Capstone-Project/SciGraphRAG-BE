@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import traceback
 from hashlib import sha256
 from typing import Protocol, cast
 
@@ -106,7 +107,15 @@ class PaperProcessingConsumer:
             )
             await message.ack()
             return
-        except Exception:
+        except Exception as error:
+            site = traceback.extract_tb(error.__traceback__)[-1]
+            LOGGER.error(
+                "Paper-processing attempt failed processing_run_id=%s error_type=%s error_site=%s:%s",
+                command.data.processingRunId,
+                type(error).__name__,
+                site.filename.rsplit("/", 1)[-1],
+                site.lineno,
+            )
             await self._route_transient(message, command)
             return
         await message.ack()
