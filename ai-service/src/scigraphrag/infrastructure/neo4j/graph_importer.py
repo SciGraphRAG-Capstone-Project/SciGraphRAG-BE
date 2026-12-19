@@ -1,15 +1,46 @@
-"""Atomic idempotent import of one validated build-scoped graph package."""
+"""Bounded, resumable import of one validated build-scoped graph package."""
 
 import json
 from typing import Any
 
-from neo4j import Driver, GraphDatabase, ManagedTransaction
+from neo4j import Driver, GraphDatabase, Result, Session
 
 from scigraphrag.pipeline.graph.build import BuildGraphPackage
 
 
 class GraphImportConflictError(RuntimeError):
     """A build identity already exists with different immutable lineage."""
+
+
+_BATCH_SIZE = 64
+
+
+class _BatchedWriter:
+    """Commit each bounded UNWIND batch; IMPORTING remains invisible until the final gate."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def run(self, query: str, **parameters: Any) -> Result:
+        row_keys = [
+            key
+            for key in ("entities", "mentions", "synonyms", "evidence", "claims", "embeddings")
+            if key in parameters
+        ]
+        if not row_keys:
+            return self._session.run(query, **parameters)
+        key = row_keys[0]
+        rows = parameters[key]
+        if not isinstance(rows, list):
+            raise TypeError("graph import rows must be a list")
+        result: Result | None = None
+        for offset in range(0, len(rows), _BATCH_SIZE):
+            if result is not None:
+                result.consume()
+            result = self._session.run(
+                query, **{**parameters, key: rows[offset : offset + _BATCH_SIZE]}
+            )
+        return result if result is not None else self._session.run(query, **parameters)
 
 
 class Neo4jGraphImporter:
@@ -68,10 +99,10 @@ class Neo4jGraphImporter:
 
     def import_package(self, package: BuildGraphPackage) -> bool:
         with self._driver.session(database=self._database) as session:
-            return bool(session.execute_write(self._import, package))
+            return self._import(_BatchedWriter(session), package)
 
     @staticmethod
-    def _import(tx: ManagedTransaction, package: BuildGraphPackage) -> bool:
+    def _import(tx: _BatchedWriter, package: BuildGraphPackage) -> bool:
         scope: dict[str, Any] = {
             "projectId": str(package.project_id),
             "buildId": str(package.build_id),
@@ -88,24 +119,26 @@ class Neo4jGraphImporter:
                 )
             if prior["status"] in {"READY", "ACTIVE"}:
                 return False
-            raise GraphImportConflictError("build import exists in a non-terminal state")
-        tx.run(
-            "CREATE (build:GraphBuild {projectId: $projectId, buildId: $buildId, "
-            "manifestHash: $manifestHash, pipelineConfigId: $pipelineConfigId, "
-            "status: 'IMPORTING', active: false, createdAt: datetime()})",
-            **scope,
-            manifestHash=package.manifest_hash,
-            pipelineConfigId=package.pipeline_config_id,
-        ).consume()
+            if prior["status"] != "IMPORTING":
+                raise GraphImportConflictError("build import exists in an unexpected state")
+        else:
+            tx.run(
+                "CREATE (build:GraphBuild {projectId: $projectId, buildId: $buildId, "
+                "manifestHash: $manifestHash, pipelineConfigId: $pipelineConfigId, "
+                "status: 'IMPORTING', active: false, createdAt: datetime()})",
+                **scope,
+                manifestHash=package.manifest_hash,
+                pipelineConfigId=package.pipeline_config_id,
+            ).consume()
         tx.run(
             """
             UNWIND $entities AS item
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
-            CREATE (entity:Entity {projectId: $projectId, buildId: $buildId,
-                   entityId: item.entityId, canonicalName: item.canonicalName,
-                   entityType: item.entityType, aliases: item.aliases,
-                   status: 'ACTIVE', active: true})
-            CREATE (entity)-[:RECORDED_IN]->(build)
+            MERGE (entity:Entity {projectId: $projectId, buildId: $buildId,
+                   entityId: item.entityId})
+            SET entity.canonicalName = item.canonicalName, entity.entityType = item.entityType,
+                entity.aliases = item.aliases, entity.status = 'ACTIVE', entity.active = true
+            MERGE (entity)-[:RECORDED_IN]->(build)
             """,
             **scope,
             entities=[
@@ -124,14 +157,16 @@ class Neo4jGraphImporter:
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId}),
                   (entity:Entity {projectId: $projectId, buildId: $buildId,
                    entityId: item.entityId})
-            CREATE (evidence:Evidence {projectId: $projectId, buildId: $buildId,
-                   evidenceId: item.evidenceId, paperId: item.paperId,
-                   processingVersionId: item.processingVersionId, chunkId: item.chunkId,
-                   text: item.text, checksum: item.checksum, page: item.page,
-                   section: item.section, startOffset: item.startOffset,
-                   endOffset: item.endOffset, evidenceKind: 'ENTITY_MENTION'})
-            CREATE (entity)-[:MENTIONED_IN]->(evidence)
-            CREATE (evidence)-[:RECORDED_IN]->(build)
+            MERGE (evidence:Evidence {projectId: $projectId, buildId: $buildId,
+                   evidenceId: item.evidenceId})
+            SET evidence.paperId = item.paperId,
+                evidence.processingVersionId = item.processingVersionId,
+                evidence.chunkId = item.chunkId, evidence.text = item.text,
+                evidence.checksum = item.checksum, evidence.page = item.page,
+                evidence.section = item.section, evidence.startOffset = item.startOffset,
+                evidence.endOffset = item.endOffset, evidence.evidenceKind = 'ENTITY_MENTION'
+            MERGE (entity)-[:MENTIONED_IN]->(evidence)
+            MERGE (evidence)-[:RECORDED_IN]->(build)
             SET entity.paperMentions = reduce(
                 papers = coalesce(entity.paperMentions, []), paperId IN [item.paperId] |
                 CASE WHEN paperId IN papers THEN papers ELSE papers + paperId END)
@@ -161,8 +196,9 @@ class Neo4jGraphImporter:
                    entityId: item.entityIdA}),
                   (b:Entity {projectId: $projectId, buildId: $buildId,
                    entityId: item.entityIdB})
-            CREATE (a)-[:SYNONYM_OF {projectId: $projectId, buildId: $buildId,
-                   synonymId: item.synonymId, weight: item.weight}]->(b)
+            MERGE (a)-[edge:SYNONYM_OF {projectId: $projectId, buildId: $buildId,
+                   synonymId: item.synonymId}]->(b)
+            SET edge.weight = item.weight
             """,
             **scope,
             synonyms=[
@@ -179,13 +215,15 @@ class Neo4jGraphImporter:
             """
             UNWIND $evidence AS item
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
-            CREATE (evidence:Evidence {projectId: $projectId, buildId: $buildId,
-                   evidenceId: item.evidenceId, paperId: item.paperId,
-                   processingVersionId: item.processingVersionId, chunkId: item.chunkId,
-                   text: item.text, checksum: item.checksum, page: item.page,
-                   section: item.section, startOffset: item.startOffset,
-                   endOffset: item.endOffset})
-            CREATE (evidence)-[:RECORDED_IN]->(build)
+            MERGE (evidence:Evidence {projectId: $projectId, buildId: $buildId,
+                   evidenceId: item.evidenceId})
+            SET evidence.paperId = item.paperId,
+                evidence.processingVersionId = item.processingVersionId,
+                evidence.chunkId = item.chunkId, evidence.text = item.text,
+                evidence.checksum = item.checksum, evidence.page = item.page,
+                evidence.section = item.section, evidence.startOffset = item.startOffset,
+                evidence.endOffset = item.endOffset
+            MERGE (evidence)-[:RECORDED_IN]->(build)
             """,
             **scope,
             evidence=[
@@ -214,28 +252,31 @@ class Neo4jGraphImporter:
                    entityId: item.objectEntityId}),
                   (evidence:Evidence {projectId: $projectId, buildId: $buildId,
                    evidenceId: item.evidenceId})
-            CREATE (claim:Claim {projectId: $projectId, buildId: $buildId,
-                   claimId: item.claimId, subjectEntityId: item.subjectEntityId,
-                   objectEntityId: item.objectEntityId, predicate: item.predicate,
-                   polarity: item.polarity, modality: item.modality,
-                   qualifiersJson: item.qualifiersJson, context: item.context,
-                   quality: item.quality, status: item.status, valid: item.valid,
-                   active: item.active, predicateKey: item.predicateKey,
-                   evidenceCount: size(item.evidenceIds),
-                   evidenceIds: item.evidenceIds})
-            CREATE (subject)-[:SUBJECT_OF]->(claim)
-            CREATE (object)-[:OBJECT_OF]->(claim)
-            CREATE (claim)-[:SUPPORTED_BY]->(evidence)
-            CREATE (claim)-[:RECORDED_IN]->(build)
+            MERGE (claim:Claim {projectId: $projectId, buildId: $buildId,
+                   claimId: item.claimId})
+            SET claim.subjectEntityId = item.subjectEntityId,
+                claim.objectEntityId = item.objectEntityId, claim.predicate = item.predicate,
+                claim.polarity = item.polarity, claim.modality = item.modality,
+                claim.qualifiersJson = item.qualifiersJson, claim.context = item.context,
+                claim.quality = item.quality, claim.status = item.status,
+                claim.valid = item.valid, claim.active = item.active,
+                claim.predicateKey = item.predicateKey,
+                claim.evidenceCount = size(item.evidenceIds), claim.evidenceIds = item.evidenceIds
+            MERGE (subject)-[:SUBJECT_OF]->(claim)
+            MERGE (object)-[:OBJECT_OF]->(claim)
+            MERGE (claim)-[:SUPPORTED_BY]->(evidence)
+            MERGE (claim)-[:RECORDED_IN]->(build)
             FOREACH (_ IN CASE WHEN item.status = 'ACCEPTED' AND item.valid AND item.active
                          THEN [1] ELSE [] END |
-                CREATE (subject)-[:CLAIM_LINK {projectId: $projectId, buildId: $buildId,
-                       claimId: item.claimId, sourceEntityId: item.subjectEntityId,
-                       targetEntityId: item.objectEntityId, predicate: item.predicate,
-                       polarity: item.polarity, modality: item.modality,
-                       quality: item.quality, resourceFlow: 0.0,
-                       status: item.status, valid: item.valid, active: item.active,
-                       evidenceCount: size(item.evidenceIds)}]->(object)
+                MERGE (subject)-[link:CLAIM_LINK {projectId: $projectId, buildId: $buildId,
+                       claimId: item.claimId}]->(object)
+                ON CREATE SET link.resourceFlow = 0.0
+                SET link.sourceEntityId = item.subjectEntityId,
+                    link.targetEntityId = item.objectEntityId, link.predicate = item.predicate,
+                    link.polarity = item.polarity, link.modality = item.modality,
+                    link.quality = item.quality, link.status = item.status,
+                    link.valid = item.valid, link.active = item.active,
+                    link.evidenceCount = size(item.evidenceIds)
             )
             """,
             **scope,
@@ -275,7 +316,7 @@ class Neo4jGraphImporter:
             UNWIND item.additionalEvidenceIds AS evidenceId
             MATCH (evidence:Evidence {projectId: $projectId, buildId: $buildId,
                   evidenceId: evidenceId})
-            CREATE (claim)-[:SUPPORTED_BY]->(evidence)
+            MERGE (claim)-[:SUPPORTED_BY]->(evidence)
             """,
             **scope,
             claims=[
@@ -292,16 +333,17 @@ class Neo4jGraphImporter:
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId}),
                   (claim:Claim {projectId: $projectId, buildId: $buildId,
                    claimId: item.claimId})
-            CREATE (embedding:TripleContextEmbedding {projectId: $projectId,
-                   buildId: $buildId, embeddingId: item.embeddingId,
-                   claimId: item.claimId, inputHash: item.inputHash,
-                   inputText: item.inputText, vector: item.vector,
-                   representation: 'TRIPLE_CONTEXT', provider: $embeddingProvider,
-                   model: $embeddingModel, revision: $embeddingRevision,
-                   dimension: size(item.vector), normalized: true,
-                   metric: 'cosine', stale: false})
-            CREATE (embedding)-[:EMBEDS_CLAIM]->(claim)
-            CREATE (embedding)-[:RECORDED_IN]->(build)
+            MERGE (embedding:TripleContextEmbedding {projectId: $projectId,
+                   buildId: $buildId, embeddingId: item.embeddingId})
+            SET embedding.claimId = item.claimId, embedding.inputHash = item.inputHash,
+                embedding.inputText = item.inputText, embedding.vector = item.vector,
+                embedding.representation = 'TRIPLE_CONTEXT',
+                embedding.provider = $embeddingProvider, embedding.model = $embeddingModel,
+                embedding.revision = $embeddingRevision,
+                embedding.dimension = size(item.vector), embedding.normalized = true,
+                embedding.metric = 'cosine', embedding.stale = false
+            MERGE (embedding)-[:EMBEDS_CLAIM]->(claim)
+            MERGE (embedding)-[:RECORDED_IN]->(build)
             """,
             **scope,
             embeddingProvider=package.model_pins["embedding.provider"],
@@ -322,16 +364,16 @@ class Neo4jGraphImporter:
             """
             UNWIND $embeddings AS item
             MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId})
-            CREATE (embedding:GraphAuxEmbedding {projectId: $projectId,
-                   buildId: $buildId, embeddingId: item.embeddingId,
-                   ownerId: item.ownerId, kind: item.kind,
-                   representationVersion: item.representationVersion,
-                   inputHash: item.inputHash, inputText: item.inputText,
-                   vector: item.vector, provider: $embeddingProvider,
-                   model: $embeddingModel, revision: $embeddingRevision,
-                   dimension: size(item.vector), normalized: true,
-                   metric: 'cosine', stale: false})
-            CREATE (embedding)-[:RECORDED_IN]->(build)
+            MERGE (embedding:GraphAuxEmbedding {projectId: $projectId,
+                   buildId: $buildId, embeddingId: item.embeddingId})
+            SET embedding.ownerId = item.ownerId, embedding.kind = item.kind,
+                embedding.representationVersion = item.representationVersion,
+                embedding.inputHash = item.inputHash, embedding.inputText = item.inputText,
+                embedding.vector = item.vector, embedding.provider = $embeddingProvider,
+                embedding.model = $embeddingModel, embedding.revision = $embeddingRevision,
+                embedding.dimension = size(item.vector), embedding.normalized = true,
+                embedding.metric = 'cosine', embedding.stale = false
+            MERGE (embedding)-[:RECORDED_IN]->(build)
             """,
             **scope,
             embeddingProvider=package.model_pins["embedding.provider"],
@@ -358,8 +400,6 @@ class Neo4jGraphImporter:
             OPTIONAL MATCH (embedding:TripleContextEmbedding {projectId: $projectId,
                            buildId: $buildId})
             WITH build, claimCount, count(embedding) AS embeddingCount
-            SET build.status = 'READY', build.readyAt = datetime(),
-                build.claimCount = claimCount, build.embeddingCount = embeddingCount
             RETURN claimCount, embeddingCount
             """,
             **scope,
@@ -386,4 +426,12 @@ class Neo4jGraphImporter:
             ).single(strict=True)["count"]
             if len(package.auxiliary_embeddings) != expected or int(auxiliary_count) != expected:
                 raise RuntimeError("persistent SciGraph auxiliary vector completeness gate failed")
+        tx.run(
+            "MATCH (build:GraphBuild {projectId: $projectId, buildId: $buildId}) "
+            "SET build.status = 'READY', build.readyAt = datetime(), "
+            "build.claimCount = $claimCount, build.embeddingCount = $embeddingCount",
+            **scope,
+            claimCount=int(counts["claimCount"]),
+            embeddingCount=int(counts["embeddingCount"]),
+        ).consume()
         return True

@@ -22,6 +22,7 @@ class GraphBuildData(StrictModel):
     requestedByMemberId: UUID
     manifestObjectKey: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
     manifestHash: Sha256
+    reuseArtifactFromBuildId: UUID | None = None
 
     @model_validator(mode="after")
     def validate_manifest_scope(self) -> "GraphBuildData":
@@ -47,6 +48,12 @@ class GraphBuildCommand(StrictModel):
     def validate_lineage(self) -> "GraphBuildCommand":
         if self.aggregateId != self.data.buildId:
             raise ValueError("aggregateId must equal data.buildId")
+        if self.data.reuseArtifactFromBuildId is not None:
+            if (
+                self.messageType != "REBUILD_GRAPH"
+                or self.data.reuseArtifactFromBuildId == self.data.buildId
+            ):
+                raise ValueError("artifact reuse requires a different failed REBUILD source")
         return self
 
 
