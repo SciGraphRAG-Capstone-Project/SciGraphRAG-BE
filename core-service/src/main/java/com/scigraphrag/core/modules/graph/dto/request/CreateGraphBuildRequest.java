@@ -10,4 +10,9 @@ import java.util.UUID;
 public record CreateGraphBuildRequest(
         @NotEmpty List<UUID> paperIds,
         @NotNull @Pattern(regexp = "BUILD|REBUILD") String buildMode,
-        @Size(max = 255) String pipelineConfigId) {}
+        @Size(max = 255) String pipelineConfigId,
+        UUID reuseArtifactFromBuildId) {
+    public CreateGraphBuildRequest(List<UUID> paperIds, String buildMode, String pipelineConfigId) {
+        this(paperIds, buildMode, pipelineConfigId, null);
+    }
+}

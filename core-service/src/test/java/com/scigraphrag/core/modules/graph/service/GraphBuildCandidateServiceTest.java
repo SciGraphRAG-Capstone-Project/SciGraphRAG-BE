@@ -125,6 +125,33 @@ class GraphBuildCandidateServiceTest {
     }
 
     @Test
+    void rebuildCommandCarriesCompletedSourceArtifactReference() throws Exception {
+        UUID sourceBuildId = UUID.randomUUID();
+        assertThat(
+                        service.commit(
+                                actor,
+                                project,
+                                "rebuild-request-1",
+                                List.of(paper),
+                                "REBUILD",
+                                "pipeline-v1",
+                                release,
+                                build,
+                                job,
+                                correlation,
+                                selected,
+                                manifest,
+                                sourceBuildId))
+                .isEqualTo(new GraphBuildCandidateService.Candidate(build, job, true));
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(repository)
+                .appendOutbox(any(), eq(build), eq("REBUILD_GRAPH"), payload.capture(), any());
+        var envelope = new ObjectMapper().readTree(payload.getValue());
+        assertThat(envelope.required("data").required("reuseArtifactFromBuildId").asText())
+                .isEqualTo(sourceBuildId.toString());
+    }
+
+    @Test
     void retryWithSameKeyReturnsExistingBuildWithoutNewEffect() {
         commit();
         ArgumentCaptor<String> requestHash = ArgumentCaptor.forClass(String.class);

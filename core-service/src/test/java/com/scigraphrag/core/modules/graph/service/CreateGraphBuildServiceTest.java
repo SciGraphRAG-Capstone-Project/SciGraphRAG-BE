@@ -57,6 +57,27 @@ class CreateGraphBuildServiceTest {
     }
 
     @Test
+    void artifactReuseRequiresRebuildMode() {
+        assertThatThrownBy(
+                        () ->
+                                service.create(
+                                        actorId,
+                                        projectId,
+                                        "request-1",
+                                        new CreateGraphBuildRequest(
+                                                List.of(paperId),
+                                                "BUILD",
+                                                null,
+                                                UUID.randomUUID())))
+                .isInstanceOfSatisfying(
+                        ApiException.class,
+                        error ->
+                                assertThat(error.errorCode())
+                                        .isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verifyNoInteractions(inputs, repository, manifests);
+    }
+
+    @Test
     void rejectsUnapprovedPipelineBeforeAccessingProject() {
         assertThatThrownBy(
                         () ->
