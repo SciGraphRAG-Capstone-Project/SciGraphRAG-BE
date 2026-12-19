@@ -20,8 +20,9 @@ class CountingEncoder:
 def test_k2_vectors_are_reused_only_for_matching_inputs(tmp_path) -> None:
     encoder = CountingEncoder()
     sentences = [
-        Sentence(sentence_id="sentence-1", source_id="source-1", index=0,
-                 start=0, end=5, text="hello")
+        Sentence(
+            sentence_id="sentence-1", source_id="source-1", index=0, start=0, end=5, text="hello"
+        )
     ]
 
     first = _sentence_vectors(tmp_path, "config-a", "passages-a", sentences, encoder, cache=True)

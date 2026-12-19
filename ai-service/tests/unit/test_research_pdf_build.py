@@ -44,14 +44,15 @@ def test_rebuild_cache_is_shared_only_with_matching_project_and_model(tmp_path) 
     assert llm_cache_directory(same_inputs, tmp_path / "second", root) == original
 
     other_model = manifest.model_copy(
-        update={
-            "scientificConfig": {**manifest.scientificConfig, "llm.revision": "new-revision"}
-        }
+        update={"scientificConfig": {**manifest.scientificConfig, "llm.revision": "new-revision"}}
     )
     assert llm_cache_directory(other_model, tmp_path / "second", root) != original
-    assert llm_cache_directory(
-        manifest.model_copy(update={"projectId": uuid4()}), tmp_path / "second", root
-    ) != original
+    assert (
+        llm_cache_directory(
+            manifest.model_copy(update={"projectId": uuid4()}), tmp_path / "second", root
+        )
+        != original
+    )
 
 
 @pytest.mark.unit

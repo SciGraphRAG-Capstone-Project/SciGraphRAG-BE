@@ -427,9 +427,7 @@ def _explain_verified_path(
         or generated.strip().lower() == "unknown"
         or any(
             name.casefold() not in generated.casefold()
-            for name in {
-                str(step["from"]) for step in steps
-            } | {str(step["to"]) for step in steps}
+            for name in {str(step["from"]) for step in steps} | {str(step["to"]) for step in steps}
         )
     ):
         return fallback, False

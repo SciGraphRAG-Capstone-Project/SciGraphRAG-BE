@@ -27,6 +27,7 @@ class GraphRetryPublisher(Protocol):
 
     async def retry_in_progress(self, body: bytes, headers: dict[str, object]) -> None: ...
 
+
 LOGGER = logging.getLogger(__name__)
 MAX_MESSAGE_BYTES = 256 * 1024
 

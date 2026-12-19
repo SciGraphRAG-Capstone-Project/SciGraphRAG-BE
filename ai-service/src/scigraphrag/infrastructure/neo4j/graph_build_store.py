@@ -126,7 +126,8 @@ class Neo4jGraphBuildStore:
             session.run(
                 """
                 MATCH (inbox:IntegrationInbox {messageId: $messageId})-[:EXECUTES]->
-                      (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING', owner: $owner})
+                      (task:GraphBuildExecution {
+                          buildId: $buildId, status: 'RUNNING', owner: $owner})
                 MERGE (outbox:IntegrationOutbox {eventId: $eventId})
                 ON CREATE SET outbox.messageType = 'GRAPH_BUILD_STARTED',
                     outbox.payloadJson = $payload, outbox.payloadHash = $payloadHash,
@@ -159,7 +160,8 @@ class Neo4jGraphBuildStore:
     def defer_retry(self, command: GraphBuildCommand, owner: str) -> None:
         with self._driver.session(database=self._database) as session:
             session.run(
-                "MATCH (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING', owner: $owner}) "
+                "MATCH (task:GraphBuildExecution {buildId: $buildId, "
+                "status: 'RUNNING', owner: $owner}) "
                 "SET task.status = 'RETRYING', task.retryScheduledAt = datetime()",
                 buildId=str(command.data.buildId),
                 owner=owner,
@@ -191,7 +193,8 @@ class Neo4jGraphBuildStore:
             session.run(
                 """
                 MATCH (inbox:IntegrationInbox {messageId: $messageId})-[:EXECUTES]->
-                      (task:GraphBuildExecution {buildId: $buildId, status: 'RUNNING', owner: $owner})
+                      (task:GraphBuildExecution {
+                          buildId: $buildId, status: 'RUNNING', owner: $owner})
                 SET inbox.status = $status, inbox.processedAt = datetime(),
                     task.status = $status, task.finishedAt = datetime()
                 MERGE (outbox:IntegrationOutbox {eventId: $eventId})
