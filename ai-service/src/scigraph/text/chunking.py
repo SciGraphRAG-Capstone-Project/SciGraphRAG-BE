@@ -11,6 +11,7 @@ K4.5 locates evidence by sentence. C1-C3 were removed (D-K2-5); the E1 modes ``p
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 import numpy as np
 
@@ -18,7 +19,7 @@ from scigraph import ids
 from scigraph.config import ChunkingSection, EmbeddingSection
 from scigraph.embed.encoder import Encoder
 from scigraph.models import Chunk, ErrorRecord, Sentence, Source
-from scigraph.text.sentences import split_sentences
+from scigraph.text.sentences import byte_bounded_spans, split_sentences
 
 
 @dataclass
@@ -37,10 +38,24 @@ def chunker_version(chunking: ChunkingSection, embedding: EmbeddingSection) -> s
     )
 
 
-def split_corpus_sentences(sources: list[Source]) -> list[Sentence]:
+def split_corpus_sentences(
+    sources: list[Source], *, max_sentence_bytes: int | None = None
+) -> list[Sentence]:
     sentences: list[Sentence] = []
     for source in sources:
-        for index, (start, end) in enumerate(split_sentences(source.text)):
+        spans: list[tuple[int, int]] = []
+        for start, end in split_sentences(source.text):
+            segment = source.text[start:end]
+            if max_sentence_bytes is not None and _is_decoration(segment):
+                continue
+            if max_sentence_bytes is not None and len(segment.encode("utf-8")) > max_sentence_bytes:
+                spans.extend(
+                    (start + left, start + right)
+                    for left, right in byte_bounded_spans(segment, max_sentence_bytes)
+                )
+            else:
+                spans.append((start, end))
+        for index, (start, end) in enumerate(spans):
             sentences.append(
                 Sentence(
                     sentence_id=ids.sentence_id(source.source_id, start, end),
@@ -52,6 +67,11 @@ def split_corpus_sentences(sources: list[Source]) -> list[Sentence]:
                 )
             )
     return sentences
+
+
+def _is_decoration(text: str) -> bool:
+    stripped = text.strip()
+    return len(stripped) >= 16 and all(character in "-|=_+—─" for character in stripped)
 
 
 def embed_sentences(sentences: list[Sentence], encoder: Encoder) -> np.ndarray:
@@ -79,7 +99,7 @@ def chunk_corpus(
         rows = by_source.get(source.source_id, [])
         if not rows:
             continue
-        sims = [float(np.dot(vectors[a], vectors[b])) for a, b in zip(rows, rows[1:], strict=False)]
+        sims = [float(np.dot(vectors[a], vectors[b])) for a, b in pairwise(rows)]
         groups = _group(rows, sentences, sims, threshold, chunking, source, errors)
         source_chunks: list[Chunk] = []
         for group in groups:

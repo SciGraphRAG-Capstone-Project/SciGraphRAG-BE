@@ -209,7 +209,8 @@ def _product_result(
     short_answer = len(answer.split()) <= 4
     path_fallback = answer.strip().casefold() == "unknown" and path_question and bool(links)
     entity_path_fallback = False
-    if path_question:
+    named_entity_count = _mentioned_entity_count(current_question, artifact)
+    if path_question or named_entity_count >= 2:
         recovered = _artifact_path_fallback(request, artifact)
         if recovered is not None:
             links, citations = recovered
@@ -220,7 +221,9 @@ def _product_result(
                 f"{'; '.join(links)}. Đây là các liên kết trong graph, "
                 "chưa đủ để khẳng định cơ chế hoặc quan hệ nhân quả."
             )
-        elif re.search(r"\b(?:qua|via|through)\b", current_question, re.IGNORECASE):
+        elif named_entity_count >= 2 or re.search(
+            r"\b(?:qua|via|through)\b", current_question, re.IGNORECASE
+        ):
             answer = "unknown"
             citations = []
             path_fallback = False
@@ -255,8 +258,19 @@ def _product_result(
         evidence_paths = _verified_hops(path_claim_ids, contexts)
         if entity_path_fallback and not evidence_paths:
             answered = False
-    if answered and evidence_paths and (entity_path_fallback or path_fallback):
+    if answered and evidence_paths:
         answer, explanation_generated = _explain_verified_path(request, evidence_paths, client)
+        citations = [
+            {
+                "claimId": hop["claimId"],
+                "evidenceUnitId": item["id"],
+                "paperId": item["paperId"],
+                "sourceLocation": item.get("sourceLocation"),
+            }
+            for hop in evidence_paths
+            for item in hop["evidence"]
+            if item.get("id") and item.get("paperId")
+        ] or citations
     return {
         "resultId": str(request.resultId),
         "buildId": str(request.buildId),
@@ -411,6 +425,10 @@ def _explain_verified_path(
         not isinstance(generated, str)
         or not generated.strip()
         or generated.strip().lower() == "unknown"
+        or any(
+            name.casefold() not in generated.casefold()
+            for name in {str(step["from"]) for step in steps} | {str(step["to"]) for step in steps}
+        )
     ):
         return fallback, False
     return generated.strip(), True
@@ -418,6 +436,25 @@ def _explain_verified_path(
 
 def _current_question(question: str) -> str:
     return question.rsplit("CURRENT USER QUESTION:", 1)[-1].strip()
+
+
+def _searchable_label(label: str) -> bool:
+    normalized = label.strip()
+    return len(normalized) >= 4 or (len(normalized) >= 3 and normalized.isupper())
+
+
+def _mentioned_entity_count(question: str, artifact: Any) -> int:
+    found: set[str] = set()
+    for entity in artifact.entities:
+        if any(
+            _searchable_label(label)
+            and re.search(r"(?<!\w)" + re.escape(label.strip()) + r"(?!\w)", question, re.I)
+            for label in (entity.canonical_name, *entity.aliases)
+        ):
+            found.add(entity.entity_id)
+            if len(found) >= 2:
+                return 2
+    return len(found)
 
 
 def _artifact_path_fallback(
@@ -430,7 +467,7 @@ def _artifact_path_fallback(
         labels = (entity.canonical_name, *entity.aliases)
         for label in labels:
             normalized = label.casefold().strip()
-            if len(normalized) < 4:
+            if not _searchable_label(label):
                 continue
             match = re.search(r"(?<!\w)" + re.escape(normalized) + r"(?!\w)", question)
             if match:

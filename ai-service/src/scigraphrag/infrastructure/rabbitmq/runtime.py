@@ -109,11 +109,19 @@ async def run_worker(settings: WorkerSettings) -> None:
                             )
                         ),
                         models=models,
+                        cache_root=(
+                            Path(os.environ["AI_BUILD_WORK_DIR"]) / "shared-llm-cache"
+                            if os.environ.get("AI_BUILD_WORK_DIR")
+                            else None
+                        ),
                     )
                     if is_full_scigraph_pipeline(models.pipeline_config_id)
                     else None
                 )
             ),
+            build_work_dir=Path(os.environ["AI_BUILD_WORK_DIR"])
+            if os.environ.get("AI_BUILD_WORK_DIR")
+            else None,
         )
         connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         async with connection:

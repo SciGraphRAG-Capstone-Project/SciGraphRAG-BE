@@ -31,29 +31,40 @@ class FakeStore:
         self.completed = 0
         self.failed: list[str] = []
         self.deferred = 0
+        self.claim_result = ClaimResult.CLAIMED
+        self.heartbeats = 0
 
-    def claim(self, command: Any, payload_hash: str) -> ClaimResult:
-        return ClaimResult.CLAIMED
+    def claim(self, command: Any, payload_hash: str, owner: str) -> ClaimResult:
+        assert owner
+        return self.claim_result
 
-    def mark_started(self, command: Any) -> None:
+    def mark_started(self, command: Any, owner: str) -> None:
         self.started += 1
 
-    def complete(self, command: Any, outcome: GraphBuildOutcome) -> None:
+    def complete(self, command: Any, outcome: GraphBuildOutcome, owner: str) -> None:
         self.completed += 1
 
-    def fail(self, command: Any, code: str) -> None:
+    def fail(self, command: Any, code: str, owner: str) -> None:
         self.failed.append(code)
 
-    def defer_retry(self, command: Any) -> None:
+    def defer_retry(self, command: Any, owner: str) -> None:
         self.deferred += 1
+
+    def heartbeat(self, command: Any, owner: str) -> bool:
+        self.heartbeats += 1
+        return True
 
 
 class FakeRetry:
     def __init__(self) -> None:
         self.attempts: list[int] = []
+        self.in_progress = 0
 
     async def retry(self, body: bytes, headers: dict[str, object], attempt: int) -> None:
         self.attempts.append(attempt)
+
+    async def retry_in_progress(self, body: bytes, headers: dict[str, object]) -> None:
+        self.in_progress += 1
 
 
 class SuccessfulBuild:
@@ -140,3 +151,18 @@ async def test_retry_exhaustion_emits_terminal_failure_then_dead_letters() -> No
     assert store.failed == ["RETRY_EXHAUSTED"]
     assert retry.attempts == []
     assert message.rejected == [False]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_in_progress_build_is_requeued_without_consuming_failure_retry() -> None:
+    store, retry, message = FakeStore(), FakeRetry(), FakeMessage(headers={})
+    store.claim_result = ClaimResult.IN_PROGRESS
+    consumer = GraphBuildConsumer(cast(Any, store), SuccessfulBuild(), cast(Any, retry))
+
+    await consumer.consume(cast(Any, message))
+
+    assert retry.in_progress == 1
+    assert retry.attempts == []
+    assert store.started == 0
+    assert message.acked == 1

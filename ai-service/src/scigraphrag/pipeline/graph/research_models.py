@@ -8,6 +8,7 @@ import httpx
 import numpy as np
 
 from scigraph.llm.ollama_client import TransientLLMError, Transport
+from scigraph.text.sentences import byte_bounded_spans
 from scigraphrag.bootstrap.model_provider_config import ModelProviderSettings
 from scigraphrag.infrastructure.model_providers.openai_compatible import (
     OpenAICompatibleEmbeddingProvider,
@@ -20,16 +21,38 @@ class ProductEncoder:
         self.model_id = models.embedding.model
         self.revision = models.embedding.revision
         self.dimension = models.embedding_dimensions
+        self.max_input_bytes = models.embedding_max_input_tokens - 2
+        if self.max_input_bytes < 4:
+            raise ValueError("embedding input token limit is too small")
 
     def encode(self, texts: list[str]) -> np.ndarray:
         if not texts:
             return np.zeros((0, self.dimension), dtype=np.float32)
-        batches = (texts[index : index + 64] for index in range(0, len(texts), 64))
+        windows: list[str] = []
+        owners: list[int] = []
+        for owner, value in enumerate(texts):
+            spans = (
+                [(0, len(value))]
+                if len(value.encode("utf-8")) <= self.max_input_bytes
+                else byte_bounded_spans(value, self.max_input_bytes)
+            )
+            if not spans:
+                raise ValueError("embedding input must contain non-empty text")
+            for start, end in spans:
+                windows.append(value[start:end])
+                owners.append(owner)
+        batches = (windows[index : index + 64] for index in range(0, len(windows), 64))
         vectors = [
             np.asarray(self.provider.embed(tuple(batch)).vectors, dtype=np.float32)
             for batch in batches
         ]
-        result = np.concatenate(vectors)
+        expanded = np.concatenate(vectors)
+        result = np.zeros((len(texts), self.dimension), dtype=np.float32)
+        counts = np.zeros(len(texts), dtype=np.int32)
+        for owner, vector in zip(owners, expanded, strict=True):
+            result[owner] += vector
+            counts[owner] += 1
+        result /= counts[:, None]
         norms = np.linalg.norm(result, axis=1, keepdims=True)
         if np.any(norms == 0):
             raise ValueError("embedding provider returned a zero vector")

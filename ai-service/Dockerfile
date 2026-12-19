@@ -37,7 +37,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1
 
 RUN groupadd --system scigraphrag \
-    && useradd --system --gid scigraphrag --create-home scigraphrag
+    && useradd --system --gid scigraphrag --create-home scigraphrag \
+    && mkdir -p /var/lib/scigraphrag/builds \
+    && chown -R scigraphrag:scigraphrag /var/lib/scigraphrag
 
 WORKDIR /app
 

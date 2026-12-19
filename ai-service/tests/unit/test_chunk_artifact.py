@@ -117,6 +117,22 @@ def test_marks_inline_citation_as_cited_work_and_resolves_reference() -> None:
 
 
 @pytest.mark.unit
+def test_zero_citation_marker_without_references_remains_unresolved() -> None:
+    parsed = _parse_artifact(
+        raw_elements=[RawParsedElement("text", "The measured value is [0].", (1,), "#/texts/0")]
+    )
+    artifact = build_chunk_artifact(
+        parsed,
+        configuration=ChunkingConfig(configuration_id="chunk-v1", max_characters=180),
+    )
+
+    citations = [citation for chunk in artifact.chunks for citation in chunk.citations]
+    assert len(citations) == 1
+    assert citations[0].marker == "[0]"
+    assert citations[0].target_reference_element_id is None
+
+
+@pytest.mark.unit
 def test_splits_oversized_element_at_source_boundaries_without_rewriting() -> None:
     parsed = _parse_artifact(
         raw_elements=[
