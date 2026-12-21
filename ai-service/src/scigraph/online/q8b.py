@@ -20,7 +20,9 @@ from typing import Any
 
 from scigraph.llm.ollama_client import OllamaClient
 from scigraph.online.ann import TripleANN, search_text
-from scigraph.online.answer import AnswerOutcome, answer_options, postprocess
+from scigraph.online.answer import (
+    AnswerOutcome, answer_options, postprocess, postprocess_long, product_answer_prompt,
+)
 from scigraph.online.config import OnlineConfig, read_prompt
 from scigraph.online.kg_memory import KGMemory
 from scigraph.online.llm_calls import CallInfo, call_text, fill
@@ -351,13 +353,14 @@ class Q8bRunner:
             stage=STAGE,
             question_id=question_id,
             prompt_version=version,
-            system=fill(system_t, **values),
+            system=product_answer_prompt(fill(system_t, **values), self.config.answer.product_long_form),
             user=fill(user_t, **values),
         )
         limit = self.config.llm.num_ctx - self.config.answer.overflow_margin_tokens
         overflow = any(int(row.get("prompt_eval_count") or 0) >= limit for row in call.logs)
         error = None if call.ok else "LLM_ERROR"
-        answer = postprocess(call.raw_output) if call.ok else "unknown"
+        parser = postprocess_long if self.config.answer.product_long_form else postprocess
+        answer = parser(call.raw_output) if call.ok else "unknown"
         trace = {
             "queries": queries,
             "entity_candidates": [[e, round(s, 6)] for e, s in entities],

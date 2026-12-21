@@ -84,7 +84,7 @@ def run_research_qa(
                     "revision": embedding["revision"],
                     "normalize": True,
                 },
-                "answer": {"q8b": {"enabled": True}},
+                "answer": {"product_long_form": True, "q8b": {"enabled": True}},
             }
         )
         prepare_run(config)  # Q0: model compatibility and prompt hashes
@@ -126,7 +126,6 @@ def _product_result(
 ) -> JsonObject:
     result = output.result
     claim_by_id = {claim.claim_id: claim for claim in artifact.claims}
-    entity_by_id = {entity.entity_id: entity.canonical_name for entity in artifact.entities}
     evidence_by_id = {item.evidence_id: item for item in artifact.evidence}
     source_by_id = {item.source_id: item for item in artifact.sources}
     citations: list[JsonObject] = []
@@ -169,125 +168,59 @@ def _product_result(
                         },
                     }
                 )
-        # SciGraph's path summaries have claim IDs and scores, but no hop labels or
-        # processing-version lineage. The UI's evidencePaths contract requires both.
-        # Expose the verified citations instead of rendering incomplete path hops.
-    answer = result.qwen_answer
-    cited_claims = {str(item["claimId"]) for item in citations}
-    links: list[str] = []
-    if result.top_paths:
-        first_claims = result.top_paths[0].get("claim_ids", [])
-        if isinstance(first_claims, list):
-            for research_id in first_claims[:3]:
-                claim = claim_by_id.get(research_id)
-                if claim is None:
-                    continue
-                claim_id = str(
-                    uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:{research_id}")
-                )
-                if claim_id not in cited_claims:
-                    continue
-                subject = entity_by_id.get(claim.subject_entity_id)
-                target = entity_by_id.get(claim.object_entity_id)
-                if subject and target:
-                    links.append(f"{subject} — {claim.predicate} — {target}")
-    current_question = _current_question(request.question)
-    path_question = any(
-        phrase in current_question.casefold()
-        for phrase in (
-            "liên hệ",
-            "kết nối",
-            "qua ",
-            "via ",
-            "through ",
-            "connect",
-            "relat",
-            "path",
-            "relationship",
-        )
-    )
-    short_answer = len(answer.split()) <= 4
-    path_fallback = answer.strip().casefold() == "unknown" and path_question and bool(links)
-    entity_path_fallback = False
-    named_entity_count = _mentioned_entity_count(current_question, artifact)
-    if path_question or named_entity_count >= 2:
-        recovered = _artifact_path_fallback(request, artifact)
-        if recovered is not None:
-            links, citations = recovered
-            entity_path_fallback = True
-            path_fallback = False
-            answer = (
-                "Graph tìm thấy đường kết nối có nguồn giữa các thực thể được hỏi: "
-                f"{'; '.join(links)}. Đây là các liên kết trong graph, "
-                "chưa đủ để khẳng định cơ chế hoặc quan hệ nhân quả."
-            )
-        elif named_entity_count >= 2 or re.search(
-            r"\b(?:qua|via|through)\b", current_question, re.IGNORECASE
-        ):
-            answer = "unknown"
-            citations = []
-            path_fallback = False
-    answered = bool(citations) and (answer.strip().casefold() != "unknown" or path_fallback)
-    if path_fallback:
-        answer = (
-            "Graph tìm thấy các liên kết có nguồn liên quan đến câu hỏi: "
-            f"{'; '.join(links)}. Đây là đường kết nối có bằng chứng cho từng bước, "
-            "chưa đủ để khẳng định một kết luận nhân quả hoặc cơ chế tổng hợp."
-        )
-    elif answered and short_answer and links and not entity_path_fallback:
-        answer = (
-            f"{answer}. Các liên kết có nguồn trong graph: {'; '.join(links)}. "
-            "Đây là đường bằng chứng được truy xuất, không tự chứng minh quan hệ nhân quả."
-        )
-    path_claim_ids: list[str] = []
-    if entity_path_fallback:
-        path_claim_ids = [str(item["claimId"]) for item in citations]
-    elif result.top_paths:
-        research_ids = result.top_paths[0].get("claim_ids", [])
-        if isinstance(research_ids, list):
-            path_claim_ids = [
+    # Convert the Q8-ranked paths to product hop details without changing Q8/Q8b's answer.
+    retrieved_paths: list[JsonObject] = []
+    if graph_repository is not None and result.top_paths:
+        path_ids: list[list[str]] = []
+        for path in result.top_paths:
+            research_ids = path.get("claim_ids", [])
+            if not isinstance(research_ids, list) or not research_ids:
+                continue
+            path_ids.append([
                 str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:{item}"))
                 for item in research_ids
-            ]
-    evidence_paths: list[JsonObject] = []
-    explanation_generated = False
-    if answered and graph_repository is not None and path_claim_ids:
-        contexts = graph_repository.qa_path_contexts(
-            request.projectId, request.buildId, path_claim_ids
-        )
-        evidence_paths = _verified_hops(path_claim_ids, contexts)
-        if entity_path_fallback and not evidence_paths:
-            answered = False
-    if answered and evidence_paths:
-        answer, explanation_generated = _explain_verified_path(request, evidence_paths, client)
-        citations = [
-            {
-                "claimId": hop["claimId"],
-                "evidenceUnitId": item["id"],
-                "paperId": item["paperId"],
-                "sourceLocation": item.get("sourceLocation"),
-            }
-            for hop in evidence_paths
-            for item in hop["evidence"]
-            if item.get("id") and item.get("paperId")
-        ] or citations
+            ])
+        all_ids = list(dict.fromkeys(claim_id for path in path_ids for claim_id in path))
+        if all_ids:
+            contexts = graph_repository.qa_path_contexts(
+                request.projectId, request.buildId, all_ids
+            )
+            for claim_ids in path_ids:
+                hops = _verified_hops(claim_ids, contexts)
+                if hops and not any(item["hops"] == hops for item in retrieved_paths):
+                    retrieved_paths.append({"hops": hops})
+    # Q8b can use related claims that are absent from Q8's ranked paths.
+    q8b_trace = getattr(output, "trace", {}).get("q8b", {})
+    for row in q8b_trace.get("claims_selected", []):
+        research_id = row.get("claim_id")
+        claim = claim_by_id.get(research_id)
+        if claim is None:
+            continue
+        claim_id = str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:{research_id}"))
+        for evidence_id in claim.evidence_ids:
+            evidence = evidence_by_id.get(evidence_id)
+            source = source_by_id.get(evidence.source_id) if evidence else None
+            if source is None or not source.record_ids or (claim_id, evidence_id) in seen:
+                continue
+            seen.add((claim_id, evidence_id))
+            citations.append({
+                "claimId": claim_id,
+                "evidenceUnitId": str(uuid5(
+                    NAMESPACE_URL, f"{request.buildId}:scigraph-full:evidence:{evidence_id}"
+                )),
+                "paperId": source.record_ids[0],
+                "sourceLocation": {"startOffset": evidence.start, "endOffset": evidence.end},
+            })
+    answer = result.qwen_answer
+    answered = bool(citations) and isinstance(answer, str) and answer.strip().casefold() != "unknown"
     return {
         "resultId": str(request.resultId),
         "buildId": str(request.buildId),
         "outcome": "ANSWERED" if answered else "INSUFFICIENT_EVIDENCE",
-        "answer": answer if answered else "Không đủ bằng chứng có thể trích dẫn để trả lời.",
+        "answer": answer if answered else "There is not enough citable evidence to answer this question.",
         "citations": citations[: request.maxEvidenceItems] if answered else [],
-        "evidencePaths": evidence_paths,
-        **(
-            {
-                "uncertainty": (
-                    "The model could not synthesize a direct answer; "
-                    "the response lists only cited graph links."
-                )
-            }
-            if (path_fallback or entity_path_fallback) and not explanation_generated
-            else {}
-        ),
+        "evidencePaths": [],
+        "retrievedPaths": retrieved_paths if answered else [],
         "retrievalSummary": {
             "pipeline": "scigraph-v3-full",
             "variant": result.variant,
@@ -297,23 +230,15 @@ def _product_result(
             "candidatePathCount": len(result.top_paths),
             "q8bUsed": result.q8b_used,
             "kgScopeId": result.kg_scope_id,
-            "llmCalls": output.cost.llm_calls + int(explanation_generated),
-            "answerKind": (
-                "VERIFIED_PATH_EXPLANATION"
-                if explanation_generated
-                else "ENTITY_PATH_FALLBACK"
-                if entity_path_fallback
-                else "CITED_PATH_FALLBACK"
-                if path_fallback
-                else "MODEL_ANSWER"
-            ),
+            "llmCalls": output.cost.llm_calls,
+            "answerKind": "MODEL_ANSWER",
         },
     }
 
 
 def _verified_hops(claim_ids: list[str], contexts: tuple[JsonObject, ...]) -> list[JsonObject]:
     by_id = {str(context.get("claimId")): context for context in contexts}
-    if len(by_id) != len(claim_ids):
+    if any(claim_id not in by_id for claim_id in claim_ids):
         return []
     ordered = [by_id[claim_id] for claim_id in claim_ids]
     if any(
@@ -388,12 +313,12 @@ def _explain_verified_path(
         for index, hop in enumerate(hops, 1)
     ]
     fallback = (
-        "Các bằng chứng trong graph cho thấy "
+        "The graph evidence shows "
         + "; ".join(
-            f"bước {step['step']}: {step['from']} — {step['relation']} — {step['to']}"
+            f"step {step['step']}: {step['from']} — {step['relation']} — {step['to']}"
             for step in steps
         )
-        + ". Các liên kết này tạo thành đường đi được hỏi; hãy xem trích đoạn nguồn ở từng bước."
+        + ". These links form the requested path; review the source excerpt for each step."
     )
     if client is None:
         return fallback, False

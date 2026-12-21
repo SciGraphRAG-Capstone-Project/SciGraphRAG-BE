@@ -491,15 +491,14 @@ def test_build_import_query_path_curation_and_project_isolation() -> None:
                 maxHops=3,
                 maxPaths=1,
             ),
-            embeddings[0].vector,
-            "bge-base-en-v1.5",
             candidate_budget=20,
         )
         assert overview["outcome"] == "PATHS_FOUND"
         assert len(overview["paths"]) == 1
         assert overview["paths"][0]["hops"]
         assert overview["paths"][0]["hops"][0]["evidence"]
-        assert overview["paths"][0]["score"] == pytest.approx(paths["paths"][0]["score"])
+        assert overview["paths"][0]["scoreMethod"] == "connected-entities-v1"
+        assert 0.0 <= overview["paths"][0]["score"] <= 1.0
 
         resolved = repository.evidence(
             EvidenceRequest(

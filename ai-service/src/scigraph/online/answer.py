@@ -51,6 +51,33 @@ def postprocess(raw: str | None) -> str:
     return s or "unknown"
 
 
+def postprocess_long(raw: str | None) -> str:
+    """Preserve a sourced product answer; keep the research benchmark parser unchanged."""
+    answer = _PREFIX.sub("", (raw or "").strip()).strip()
+    return answer if answer and answer.casefold() != "unknown" else "unknown"
+
+
+_SHORT_FORMAT = (
+    "Reply with the shortest possible answer (an entity name, date, or number). "
+    "For yes/no questions reply exactly: yes or no. If the source passages and "
+    "knowledge paths are not sufficient, reply exactly: unknown"
+)
+_PRODUCT_FORMAT = (
+    "For open questions, explain the answer in 2-5 clear sentences in the user's language. "
+    "For yes/no and fixed-choice questions, follow the answer options exactly. "
+    "Use only supplied source passages and knowledge paths; distinguish graph labels "
+    "from what the passages actually establish. If evidence is insufficient, reply exactly: unknown."
+)
+
+
+def product_answer_prompt(template: str, enabled: bool) -> str:
+    if not enabled:
+        return template
+    if _SHORT_FORMAT not in template:
+        raise ValueError("Q8 prompt does not contain the expected answer format")
+    return template.replace(_SHORT_FORMAT, _PRODUCT_FORMAT)
+
+
 def answer_options(plan: Plan | None) -> str | None:
     """M30: the ---Answer options--- text of a closed question, None for any other plan.
 
@@ -161,7 +188,7 @@ class Answerer:
             stage="q8_answer",
             question_id=question_id,
             prompt_version=version,
-            system=fill(system_t, **values),
+            system=product_answer_prompt(fill(system_t, **values), self.config.answer.product_long_form),
             user=fill(user_t, **values),
         )
         limit = self.config.llm.num_ctx - self.config.answer.overflow_margin_tokens
@@ -169,4 +196,5 @@ class Answerer:
         args = (paths_text, passages_text, printed, passages, overflow)
         if not call.ok:
             return AnswerOutcome("unknown", call, *args, "LLM_ERROR", options)
-        return AnswerOutcome(postprocess(call.raw_output), call, *args, None, options)
+        parser = postprocess_long if self.config.answer.product_long_form else postprocess
+        return AnswerOutcome(parser(call.raw_output), call, *args, None, options)

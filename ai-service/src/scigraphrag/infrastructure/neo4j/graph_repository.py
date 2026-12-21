@@ -1081,8 +1081,6 @@ class Neo4jGraphRepository(GraphRepository):
     def hidden_path_overview(
         self,
         request: HiddenPathOverviewRequest,
-        query_vector: tuple[float, ...],
-        embedding_model: str,
         *,
         candidate_budget: int,
     ) -> JsonObject:
@@ -1096,8 +1094,19 @@ class Neo4jGraphRepository(GraphRepository):
                 "paths": [],
                 "hasMore": False,
             }
-        compatibility = self._embedding_compatibility(request.projectId, request.buildId)
-        if compatibility is None:
+        with self._driver.session(database=self._database) as session:
+            degree_rows = session.run(
+                "MATCH (entity:Entity {projectId: $projectId, buildId: $buildId, "
+                "active: true})-[link:CLAIM_LINK]-() "
+                "WHERE link.projectId = $projectId AND link.buildId = $buildId "
+                "AND link.status = 'ACCEPTED' AND link.valid = true "
+                "AND link.active = true AND coalesce(link.evidenceCount, 0) > 0 "
+                "RETURN entity.entityId AS entityId, count(DISTINCT link) AS degree",
+                **self._scope(request.projectId, request.buildId),
+            )
+            degrees = {str(row["entityId"]): int(row["degree"]) for row in degree_rows}
+        hubs = sorted(degrees, key=lambda entity_id: (-degrees[entity_id], entity_id))[:30]
+        if not hubs:
             return {
                 "resultId": str(request.resultId),
                 "buildId": str(request.buildId),
@@ -1105,54 +1114,31 @@ class Neo4jGraphRepository(GraphRepository):
                 "paths": [],
                 "hasMore": False,
             }
-        if compatibility != (embedding_model, len(query_vector)):
-            raise GraphValidationError("query/document embedding compatibility preflight failed")
         depth = request.maxHops
         cypher = f"""
-            MATCH path=(source:Entity {{projectId: $projectId, buildId: $buildId,
-                  active: true}})-[links:CLAIM_LINK*2..{depth}]-(target:Entity
-                  {{projectId: $projectId, buildId: $buildId, active: true}})
-            WHERE source.entityId < target.entityId
-              AND all(link IN links WHERE link.projectId = $projectId
-                  AND link.buildId = $buildId AND link.status = 'ACCEPTED'
-                  AND link.valid = true AND link.active = true
-                  AND coalesce(link.evidenceCount, 0) > 0)
-              AND all(node IN nodes(path) WHERE single(other IN nodes(path) WHERE other = node))
-            WITH path, links, nodes(path) AS pathNodes
-            LIMIT $preFilterBudget
-            UNWIND range(0, size(links)-1) AS position
-            WITH path, links, pathNodes, position, links[position] AS link
-            MATCH (embedding:TripleContextEmbedding)-[:EMBEDS_CLAIM]->
-                  (claim:Claim {{projectId: $projectId, buildId: $buildId,
-                  claimId: link.claimId}})
-            WHERE embedding.projectId = $projectId AND embedding.buildId = $buildId
-              AND embedding.model = $embeddingModel
-              AND embedding.dimension = $embeddingDimension
-              AND embedding.representation = 'TRIPLE_CONTEXT' AND embedding.stale = false
-              AND claim.status = 'ACCEPTED' AND claim.valid = true AND claim.active = true
-              AND EXISTS {{ MATCH (claim)-[:SUPPORTED_BY]->(:Evidence) }}
-            WITH path, links, pathNodes, position, claim,
-                 (vector.similarity.cosine(embedding.vector, $queryVector) + 1.0) / 2.0
-                 AS semantic
-            ORDER BY position
-            WITH path, links, pathNodes, collect(semantic) AS semanticScores,
-                 collect(claim.claimId) AS claimIds
-            WHERE size(claimIds) = size(links)
-            RETURN claimIds, semanticScores,
-                   [node IN pathNodes | node.entityId] AS entityIds,
-                   [link IN links | link.predicate] AS predicates,
-                   reduce(quality = 1.0, link IN links |
-                      CASE WHEN coalesce(link.quality, 0.0) < quality
-                           THEN coalesce(link.quality, 0.0) ELSE quality END) AS quality,
-                   reduce(flow = 0.0, link IN links |
-                      flow + coalesce(link.resourceFlow, 0.0)) AS resourceFlow
-            ORDER BY 0.25 * CASE WHEN resourceFlow <= 0.0 THEN 0.0
-                           ELSE resourceFlow / (1.0 + resourceFlow) END
-                   + 0.50 * reduce(total = 0.0, value IN semanticScores | total + value)
-                            / size(semanticScores)
-                   + 0.25 * quality DESC,
-                     size(claimIds) ASC, claimIds ASC, entityIds ASC
-            LIMIT $candidateBudget
+            UNWIND range(0, size($hubIds) - 1) AS hubIndex
+            WITH hubIndex, $hubIds[hubIndex] AS hubId
+            MATCH (hub:Entity {{projectId: $projectId, buildId: $buildId,
+                  entityId: hubId, active: true}})
+            CALL (hub) {{
+                MATCH path=(hub)-[links:CLAIM_LINK*2..{depth}]-(target:Entity
+                      {{projectId: $projectId, buildId: $buildId, active: true}})
+                WHERE all(link IN links WHERE link.projectId = $projectId
+                      AND link.buildId = $buildId AND link.status = 'ACCEPTED'
+                      AND link.valid = true AND link.active = true
+                      AND coalesce(link.evidenceCount, 0) > 0)
+                  AND all(node IN nodes(path)
+                      WHERE single(other IN nodes(path) WHERE other = node))
+                RETURN [link IN links | link.claimId] AS claimIds,
+                       [node IN nodes(path) | node.entityId] AS entityIds,
+                       [link IN links | link.predicate] AS predicates,
+                       reduce(quality = 1.0, link IN links |
+                           CASE WHEN coalesce(link.quality, 0.0) < quality
+                                THEN coalesce(link.quality, 0.0) ELSE quality END) AS quality
+                LIMIT $perHubBudget
+            }}
+            RETURN hubId, claimIds, entityIds, predicates, quality
+            ORDER BY hubIndex
         """
         with self._driver.session(database=self._database) as session:
             records = [
@@ -1160,18 +1146,34 @@ class Neo4jGraphRepository(GraphRepository):
                 for record in session.run(
                     cypher,
                     **self._scope(request.projectId, request.buildId),
-                    embeddingModel=embedding_model,
-                    embeddingDimension=len(query_vector),
-                    queryVector=list(query_vector),
-                    candidateBudget=candidate_budget,
-                    preFilterBudget=max(1000, candidate_budget * 10),
+                    hubIds=hubs,
+                    perHubBudget=max(20, candidate_budget // 2),
                 )
             ]
-        ranked = [
-            (_hidden_path_score(record), _hidden_path_stable_id(record), record)
-            for record in records
-        ]
-        ranked.sort(key=lambda item: (-item[0], item[1]))
+        unique: dict[str, dict[str, Any]] = {}
+        for record in records:
+            claims = [str(value) for value in record["claimIds"]]
+            key = min("|".join(claims), "|".join(reversed(claims)))
+            unique.setdefault(key, record)
+        ranked = sorted(
+            (
+                (_overview_connectivity_score(record, degrees), key, record)
+                for key, record in unique.items()
+            ),
+            key=lambda item: (-item[0], item[1]),
+        )
+        diversified: list[tuple[float, str, dict[str, Any]]] = []
+        per_hub: dict[str, int] = {}
+        hub_cap = max(2, candidate_budget // 10)
+        for item in ranked:
+            hub_id = str(item[2]["hubId"])
+            if per_hub.get(hub_id, 0) >= hub_cap:
+                continue
+            per_hub[hub_id] = per_hub.get(hub_id, 0) + 1
+            diversified.append(item)
+            if len(diversified) >= candidate_budget:
+                break
+        ranked = diversified
         selected = ranked[skip : skip + request.maxPaths]
         has_more = len(ranked) > skip + request.maxPaths
         claim_ids = list(
@@ -1211,6 +1213,7 @@ class Neo4jGraphRepository(GraphRepository):
                 {
                     "rank": skip + index + 1,
                     "score": score,
+                    "scoreMethod": "connected-entities-v1",
                     "explanation": "Evidence-grounded overview candidate; not proof of causality.",
                     "hops": hops,
                 }
@@ -1764,6 +1767,20 @@ def _hidden_path_score(record: dict[str, Any]) -> float:
     semantic = sum(semantic_scores) / len(semantic_scores)
     quality = float(record["quality"])
     return 0.25 * normalized_flow + 0.50 * semantic + 0.25 * quality
+
+
+def _overview_connectivity_score(record: dict[str, Any], degrees: dict[str, int]) -> float:
+    """Rank evidence-backed overview paths by the connectedness of every entity on the path."""
+    entity_ids = [str(value) for value in record["entityIds"]]
+    if not entity_ids:
+        return 0.0
+    connectivity = sum(
+        degree / (degree + 10.0)
+        for entity_id in entity_ids
+        if (degree := max(degrees.get(entity_id, 0), 0))
+    ) / len(entity_ids)
+    quality = min(max(float(record["quality"]), 0.0), 1.0)
+    return 0.75 * connectivity + 0.25 * quality
 
 
 def _hidden_path_stable_id(record: dict[str, Any]) -> str:

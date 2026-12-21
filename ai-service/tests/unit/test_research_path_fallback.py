@@ -3,6 +3,7 @@ from typing import Any, cast
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from scigraph.llm.ollama_client import OllamaClient
+from scigraph.online.answer import postprocess, postprocess_long, product_answer_prompt
 from scigraphrag.application.dto.graph_api import QaRequest
 from scigraphrag.application.use_cases.research_qa import (
     _artifact_path_fallback,
@@ -77,10 +78,8 @@ def test_exact_entity_path_has_one_source_per_hop() -> None:
         cost=SimpleNamespace(llm_calls=3),
     )
     answer = _product_result(request, artifact, output)
-    assert answer["outcome"] == "ANSWERED"
-    assert answer["retrievalSummary"]["answerKind"] == "ENTITY_PATH_FALLBACK"
-    assert answer["answer"].count("Graph tìm thấy đường kết nối") == 1
-    assert len(answer["citations"]) == 2
+    assert answer["outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert answer["citations"] == []
 
 
 def test_verified_hops_show_evidence_in_path_order() -> None:
@@ -202,9 +201,8 @@ def test_requested_waypoints_override_shortcut_and_ignore_chat_history() -> None
         cost=SimpleNamespace(llm_calls=3),
     )
     answer = _product_result(request, artifact, output)
-    assert answer["outcome"] == "ANSWERED"
-    assert len(answer["citations"]) == 3
-    assert answer["retrievalSummary"]["answerKind"] == "ENTITY_PATH_FALLBACK"
+    assert answer["outcome"] == "INSUFFICIENT_EVIDENCE"
+    assert answer["citations"] == []
 
 
 def test_explanation_uses_verified_hops_and_source_excerpts() -> None:
@@ -306,6 +304,8 @@ def test_short_acronyms_anchor_recovered_path_instead_of_unrelated_first_path() 
 
     def contexts(_project_id, _build_id, claim_ids):
         expected = [
+            str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c0")),
+            str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c1")),
             str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c2")),
             str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c3")),
         ]
@@ -321,13 +321,13 @@ def test_short_acronyms_anchor_recovered_path_instead_of_unrelated_first_path() 
                     "text": f"Source excerpt {index}", "sourceLocation": {"startOffset": index},
                 }],
             }
-            for claim_id, index, (start, end) in zip(claim_ids, (2, 3), edges[2:], strict=True)
+            for claim_id, index, (start, end) in zip(claim_ids, range(4), edges, strict=True)
         )
 
     output = SimpleNamespace(
         result=SimpleNamespace(
-            qwen_answer="GRAPE uses DPR, which MDR extends.",
-            top_paths=[{"claim_ids": ["c0", "c1"]}],
+            qwen_answer="GRAPE is related to TriviaQA and TriviaQA is related to DPR.",
+            top_paths=[{"claim_ids": ["c0", "c1"]}, {"claim_ids": ["c2", "c3"]}],
             variant="sg_triple", plan_type="LINEAR", failure_code=None,
             context_kind="seed", q8b_used=True, kg_scope_id="scope",
         ),
@@ -338,9 +338,59 @@ def test_short_acronyms_anchor_recovered_path_instead_of_unrelated_first_path() 
         cast(Any, SimpleNamespace(qa_path_contexts=contexts)),
     )
     assert answer["outcome"] == "ANSWERED"
-    assert [(hop["fromEntity"], hop["toEntity"]) for hop in answer["evidencePaths"]] == [
-        ("GRAPE", "DPR"), ("DPR", "MDR")
+    assert answer["answer"] == output.result.qwen_answer
+    assert answer["evidencePaths"] == []
+    assert [(hop["fromEntity"], hop["toEntity"]) for hop in answer["retrievedPaths"][0]["hops"]] == [
+        ("GRAPE", "TriviaQA"), ("TriviaQA", "DPR"),
+    ]
+    assert [(hop["fromEntity"], hop["toEntity"]) for hop in answer["retrievedPaths"][1]["hops"]] == [
+        ("GRAPE", "DPR"), ("DPR", "MDR"),
     ]
     assert [citation["claimId"] for citation in answer["citations"]] == [
-        hop["claimId"] for hop in answer["evidencePaths"]
+        str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c0")),
+        str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c1")),
+        str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c2")),
+        str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c3")),
     ]
+
+
+def test_product_answer_keeps_multiline_q8_text_without_changing_research_parser() -> None:
+    raw = "Answer: First supported point.\nSecond supported point."
+    assert postprocess(raw) == "First supported point"
+    assert postprocess_long(raw) == "First supported point.\nSecond supported point."
+    prompt = (
+        "Reply with the shortest possible answer (an entity name, date, or number). "
+        "For yes/no questions reply exactly: yes or no. If the source passages and "
+        "knowledge paths are not sufficient, reply exactly: unknown"
+    )
+    assert product_answer_prompt(prompt, False) == prompt
+    assert "explain the answer in 2-5 clear sentences" in product_answer_prompt(prompt, True)
+
+
+def test_q8b_related_claim_can_cite_an_answer_without_a_ranked_path() -> None:
+    request = QaRequest(
+        correlationId=uuid4(), projectId=uuid4(), requestedByUserId=uuid4(),
+        requestedByMemberId=uuid4(), buildId=uuid4(), resultId=uuid4(),
+        idempotencyKey="q8b-related-claim", question="What does DPR use?",
+    )
+    paper_id = str(uuid4())
+    artifact = SimpleNamespace(
+        entities=[],
+        claims=[SimpleNamespace(claim_id="c1", evidence_ids=["e1"])],
+        evidence=[SimpleNamespace(evidence_id="e1", source_id="s1", start=1, end=9)],
+        sources=[SimpleNamespace(source_id="s1", record_ids=[paper_id])],
+    )
+    output = SimpleNamespace(
+        result=SimpleNamespace(
+            qwen_answer="DPR uses two BERT encoders to retrieve passages.",
+            top_paths=[], variant="sg_triple", plan_type="LINEAR", failure_code=None,
+            context_kind="seed", q8b_used=True, kg_scope_id="scope",
+        ),
+        trace={"q8b": {"claims_selected": [{"claim_id": "c1"}]}},
+        cost=SimpleNamespace(llm_calls=3),
+    )
+    answer = _product_result(request, artifact, output)
+    assert answer["outcome"] == "ANSWERED"
+    assert answer["answer"] == output.result.qwen_answer
+    assert answer["citations"][0]["paperId"] == paper_id
+    assert answer["evidencePaths"] == []

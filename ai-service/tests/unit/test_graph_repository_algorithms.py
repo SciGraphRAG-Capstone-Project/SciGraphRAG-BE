@@ -14,6 +14,7 @@ from scigraphrag.infrastructure.neo4j.graph_repository import (
     _hidden_path_score,
     _jaro_winkler,
     _normalized_name,
+    _overview_connectivity_score,
     _retrieval_context,
 )
 from scigraphrag.pipeline.retrieval.planning import CompiledStep, Direction
@@ -365,6 +366,19 @@ def test_hidden_path_score_is_absolute_and_scope_independent() -> None:
     }
 
     assert _hidden_path_score(record) == pytest.approx(0.7625)
+
+
+@pytest.mark.unit
+def test_overview_connectivity_rewards_well_connected_paths_without_flow() -> None:
+    record = {"entityIds": ["a", "b", "c"], "quality": 1.0}
+    high = _overview_connectivity_score(record, {"a": 40, "b": 30, "c": 20})
+    low = _overview_connectivity_score(record, {"a": 4, "b": 3, "c": 2})
+
+    assert high > low
+    assert high == pytest.approx(0.25 + 0.75 * ((0.8 + 0.75 + 2 / 3) / 3))
+    assert (
+        _overview_connectivity_score({**record, "quality": 0.5}, {"a": 40, "b": 30, "c": 20}) < high
+    )
 
 
 @pytest.mark.unit

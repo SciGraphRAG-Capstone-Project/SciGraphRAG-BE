@@ -496,7 +496,7 @@ def test_hidden_path_uses_compatible_query_embedding_inside_runtime_bound() -> N
 
 
 @pytest.mark.unit
-def test_hidden_path_overview_is_bounded_and_uses_a_shared_semantic_query() -> None:
+def test_hidden_path_overview_is_bounded_without_an_embedding_call() -> None:
     repository = FakeRepository(())
     embeddings = FakeEmbeddings()
     service = _service(repository, embeddings, FakeLlm([]))
@@ -516,8 +516,7 @@ def test_hidden_path_overview_is_bounded_and_uses_a_shared_semantic_query() -> N
 
     assert result["methodId"] == "research-v1-test"
     assert result["outcome"] == "NO_GROUNDED_PATH"
-    assert embeddings.calls == 1
-    assert embeddings.texts == ("scientific connections across active graph",)
+    assert embeddings.calls == 0
 
 
 @pytest.mark.unit
