@@ -201,7 +201,9 @@ def _product_result(
         claim_id = str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:{research_id}"))
         for evidence_id in claim.evidence_ids:
             evidence = evidence_by_id.get(evidence_id)
-            source = source_by_id.get(evidence.source_id) if evidence else None
+            if evidence is None:
+                continue
+            source = source_by_id.get(evidence.source_id)
             if source is None or not source.record_ids or (claim_id, evidence_id) in seen:
                 continue
             seen.add((claim_id, evidence_id))
