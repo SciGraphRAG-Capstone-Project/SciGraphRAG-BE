@@ -212,12 +212,16 @@ def _product_result(
                 "sourceLocation": {"startOffset": evidence.start, "endOffset": evidence.end},
             })
     answer = result.qwen_answer
-    answered = bool(citations) and isinstance(answer, str) and answer.strip().casefold() != "unknown"
+    answered = (
+        bool(citations) and isinstance(answer, str) and answer.strip().casefold() != "unknown"
+    )
     return {
         "resultId": str(request.resultId),
         "buildId": str(request.buildId),
         "outcome": "ANSWERED" if answered else "INSUFFICIENT_EVIDENCE",
-        "answer": answer if answered else "There is not enough citable evidence to answer this question.",
+        "answer": (
+            answer if answered else "There is not enough citable evidence to answer this question."
+        ),
         "citations": citations[: request.maxEvidenceItems] if answered else [],
         "evidencePaths": [],
         "retrievedPaths": retrieved_paths if answered else [],
@@ -352,9 +356,7 @@ def _explain_verified_path(
         or generated.strip().lower() == "unknown"
         or any(
             name.casefold() not in generated.casefold()
-            for name in {
-                str(step["from"]) for step in steps
-            } | {str(step["to"]) for step in steps}
+            for name in {str(step["from"]) for step in steps} | {str(step["to"]) for step in steps}
         )
     ):
         return fallback, False

@@ -42,6 +42,37 @@ public class GraphBuildCandidateService {
             UUID correlationId,
             List<GraphBuildInputService.SourceInput> frozenInputs,
             GraphBuildManifestService.Manifest manifest) {
+        return commit(
+                actorId,
+                projectId,
+                idempotencyKey,
+                paperIds,
+                mode,
+                pipelineConfigId,
+                releaseId,
+                buildId,
+                jobId,
+                correlationId,
+                frozenInputs,
+                manifest,
+                null);
+    }
+
+    @Transactional
+    public Candidate commit(
+            UUID actorId,
+            UUID projectId,
+            String idempotencyKey,
+            List<UUID> paperIds,
+            String mode,
+            String pipelineConfigId,
+            UUID releaseId,
+            UUID buildId,
+            UUID jobId,
+            UUID correlationId,
+            List<GraphBuildInputService.SourceInput> frozenInputs,
+            GraphBuildManifestService.Manifest manifest,
+            UUID reuseArtifactFromBuildId) {
         if (actorId == null
                 || projectId == null
                 || idempotencyKey == null
@@ -70,7 +101,14 @@ public class GraphBuildCandidateService {
         }
         var project = inputs.authorize(actorId, projectId);
         UUID memberId = project.currentMembership().id();
-        String requestHash = requestHash(actorId, projectId, paperIds, mode, pipelineConfigId);
+        String requestHash =
+                requestHash(
+                        actorId,
+                        projectId,
+                        paperIds,
+                        mode,
+                        pipelineConfigId,
+                        reuseArtifactFromBuildId);
         var prior = repository.prior(projectId, idempotencyKey);
         if (prior != null) {
             if (!prior.requestHash().equals(requestHash)) {
@@ -115,6 +153,9 @@ public class GraphBuildCandidateService {
             data.put("requestedByMemberId", memberId);
             data.put("manifestObjectKey", manifest.objectKey());
             data.put("manifestHash", manifest.sha256());
+            if (reuseArtifactFromBuildId != null) {
+                data.put("reuseArtifactFromBuildId", reuseArtifactFromBuildId);
+            }
             Map<String, Object> envelope = new TreeMap<>();
             envelope.put("messageId", messageId);
             envelope.put("messageType", type);
@@ -160,7 +201,12 @@ public class GraphBuildCandidateService {
     public record Candidate(UUID buildId, UUID jobId, boolean created) {}
 
     private String requestHash(
-            UUID actorId, UUID projectId, List<UUID> paperIds, String mode, String configId) {
+            UUID actorId,
+            UUID projectId,
+            List<UUID> paperIds,
+            String mode,
+            String configId,
+            UUID reuseArtifactFromBuildId) {
         try {
             Map<String, Object> request = new TreeMap<>();
             request.put("actorId", actorId);
@@ -168,6 +214,9 @@ public class GraphBuildCandidateService {
             request.put("paperIds", paperIds.stream().sorted().toList());
             request.put("mode", mode);
             request.put("pipelineConfigId", configId);
+            if (reuseArtifactFromBuildId != null) {
+                request.put("reuseArtifactFromBuildId", reuseArtifactFromBuildId);
+            }
             byte[] bytes = mapper.writeValueAsBytes(request);
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (JsonProcessingException | NoSuchAlgorithmException ex) {

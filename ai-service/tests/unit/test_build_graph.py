@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import replace
 from typing import Any, cast
 
@@ -196,6 +197,9 @@ def test_full_scigraph_build_uses_parse_artifact_and_publishes_k8_bundle(
         def put_json(self, key: str, value: dict[str, Any]) -> None:
             self.uploaded.append((key, value))
 
+        def get_json_if_exists_verified(self, _key: str) -> None:
+            return None
+
     store, importer = ResearchStore(), FakeImporter()
     builder_calls: list[Any] = []
 
@@ -228,3 +232,82 @@ def test_full_scigraph_build_uses_parse_artifact_and_publishes_k8_bundle(
     assert store.requests[1][0] == "parse.json"
     assert store.uploaded[0][0].endswith("/scigraph-full/artifact.json")
     assert importer.imported == 1
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("source_matches", [True, False])
+def test_rebuild_reuses_verified_k8_without_running_extraction(
+    monkeypatch: Any, source_matches: bool
+) -> None:
+    source_id = "10000000-0000-4000-8000-000000000099"
+    config_id = "prod-graph-gpt6-luna-v1"
+    new_manifest = _manifest()
+    new_manifest["pipelineConfigId"] = config_id
+    old_manifest = deepcopy(new_manifest)
+    old_manifest["buildId"] = source_id
+    if not source_matches:
+        old_manifest["papers"][0]["sha256"] = "f" * 64
+
+    class RebuildStore(FakeStore):
+        def __init__(self) -> None:
+            super().__init__(new_manifest)
+            self.uploaded: list[str] = []
+
+        def get_json_verified(self, key: str, digest: str) -> dict[str, Any]:
+            self.requests.append((key, digest))
+            if key.endswith("input-manifest.json"):
+                return old_manifest if source_id in key else new_manifest
+            return {"chunks": []}
+
+        def get_json_if_exists_verified(self, key: str) -> dict[str, Any] | None:
+            if source_id in key:
+                return {"manifestHash": "b" * 64, "buildId": source_id}
+            return None
+
+        def put_json(self, key: str, _value: dict[str, Any]) -> None:
+            self.uploaded.append(key)
+
+    command_value = _command().model_dump(mode="json")
+    command_value["messageType"] = "REBUILD_GRAPH"
+    command_value["data"]["reuseArtifactFromBuildId"] = source_id
+    command = GraphBuildCommand.model_validate(command_value)
+    builder_calls: list[int] = []
+    restored: list[str] = []
+    monkeypatch.setattr(
+        "scigraphrag.application.use_cases.build_graph.restore_research_artifact",
+        lambda _bundle, _directory, _project_id, old_build_id, _hash: restored.append(
+            str(old_build_id)
+        ),
+    )
+    monkeypatch.setattr(
+        "scigraphrag.application.use_cases.build_graph.load_artifact", lambda _directory: object()
+    )
+    monkeypatch.setattr(
+        "scigraphrag.application.use_cases.build_graph.project_research_artifact",
+        lambda manifest, digest, _artifact, _parsed: FakeExtractor().build(manifest, digest, ()),
+    )
+    monkeypatch.setattr(
+        "scigraphrag.application.use_cases.build_graph.bundle_research_artifact",
+        lambda *_args: {"format": "test"},
+    )
+    store, importer = RebuildStore(), FakeImporter()
+    use_case = BuildGraph(
+        cast(Any, store),
+        cast(Any, store),
+        cast(Any, FakeExtractor()),
+        cast(Any, importer),
+        replace(_models(), pipeline_config_id=config_id),
+        research_builder=lambda *_args: builder_calls.append(1),
+    )
+
+    if not source_matches:
+        with pytest.raises(ValueError, match="inputs differ"):
+            use_case.execute(command)
+        assert not restored and not store.uploaded and importer.imported == 0
+    else:
+        assert use_case.execute(command).artifactGatePassed
+        assert restored == [source_id]
+        assert len(store.uploaded) == 1
+        assert store.uploaded[0].endswith(f"/{BUILD_ID}/scigraph-full/artifact.json")
+        assert importer.imported == 1
+    assert not builder_calls

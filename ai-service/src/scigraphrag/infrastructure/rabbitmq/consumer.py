@@ -110,7 +110,8 @@ class PaperProcessingConsumer:
         except Exception as error:
             site = traceback.extract_tb(error.__traceback__)[-1]
             LOGGER.error(
-                "Paper-processing attempt failed processing_run_id=%s error_type=%s error_site=%s:%s",
+                "Paper-processing attempt failed processing_run_id=%s "
+                "error_type=%s error_site=%s:%s",
                 command.data.processingRunId,
                 type(error).__name__,
                 site.filename.rsplit("/", 1)[-1],

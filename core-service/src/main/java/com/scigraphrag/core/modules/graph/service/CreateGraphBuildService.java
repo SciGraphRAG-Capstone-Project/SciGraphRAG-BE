@@ -32,6 +32,12 @@ public class CreateGraphBuildService {
                     ErrorCode.VALIDATION_ERROR,
                     "Distinct Paper IDs required");
         }
+        if (request.reuseArtifactFromBuildId() != null && !"REBUILD".equals(request.buildMode())) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    ErrorCode.VALIDATION_ERROR,
+                    "Artifact reuse requires REBUILD mode");
+        }
         String configId;
         java.util.Map<String, String> pins;
         try {
@@ -59,6 +65,18 @@ public class CreateGraphBuildService {
                     "Published domain ontology could not be resolved");
         }
         var selected = inputs.prepare(actorId, projectId, request.paperIds());
+        UUID reuseArtifactFromBuildId = request.reuseArtifactFromBuildId();
+        if (reuseArtifactFromBuildId != null) {
+            var source = queries.get(actorId, projectId, reuseArtifactFromBuildId);
+            if (!"FAILED".equals(source.status())
+                    || !java.util.Set.copyOf(source.paperIds())
+                            .equals(java.util.Set.copyOf(request.paperIds()))) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        ErrorCode.BUILD_NOT_READY,
+                        "Source build is not a failed build with the selected Papers");
+            }
+        }
         UUID buildId = UUID.randomUUID();
         UUID jobId = UUID.randomUUID();
         UUID correlationId = UUID.randomUUID();
@@ -86,7 +104,8 @@ public class CreateGraphBuildService {
                             jobId,
                             correlationId,
                             selected,
-                            manifest);
+                            manifest,
+                            reuseArtifactFromBuildId);
             if (!candidate.created()) manifests.delete(manifest);
             var build = queries.get(actorId, projectId, candidate.buildId());
             var job = repository.job(projectId, candidate.jobId(), candidate.buildId());

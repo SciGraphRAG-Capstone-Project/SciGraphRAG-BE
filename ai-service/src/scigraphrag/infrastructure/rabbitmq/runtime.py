@@ -119,7 +119,9 @@ async def run_worker(settings: WorkerSettings) -> None:
                     else None
                 )
             ),
-            build_work_dir=Path(os.environ["AI_BUILD_WORK_DIR"]) if os.environ.get("AI_BUILD_WORK_DIR") else None,
+            build_work_dir=Path(os.environ["AI_BUILD_WORK_DIR"])
+            if os.environ.get("AI_BUILD_WORK_DIR")
+            else None,
         )
         connection = await aio_pika.connect_robust(settings.rabbitmq_url)
         async with connection:

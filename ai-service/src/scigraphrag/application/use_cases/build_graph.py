@@ -1,11 +1,12 @@
 """Validate immutable build inputs, extract graph, embed, and import atomically."""
 
+import re
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from scigraph.io.artifact import Artifact
+from scigraph.io.artifact import Artifact, load_artifact
 from scigraphrag.application.dto.graph_build_message import (
     GraphBuildCommand,
     GraphBuildManifest,
@@ -19,6 +20,7 @@ from scigraphrag.pipeline.graph.pipeline_selection import is_full_scigraph_pipel
 from scigraphrag.pipeline.graph.research_bundle import (
     bundle_research_artifact,
     research_bundle_key,
+    restore_research_artifact,
 )
 from scigraphrag.pipeline.graph.research_package import project_research_artifact
 from scigraphrag.pipeline.source.artifact import JsonObject
@@ -58,6 +60,10 @@ class BuildGraph:
         ):
             raise ValueError("build command and immutable manifest lineage differ")
         self._validate_model_compatibility(manifest)
+        if data.reuseArtifactFromBuildId is not None and not is_full_scigraph_pipeline(
+            manifest.pipelineConfigId
+        ):
+            raise ValueError("K8 artifact reuse requires the full SciGraph pipeline")
         if is_full_scigraph_pipeline(manifest.pipelineConfigId):
             if self._research_builder is None:
                 raise ValueError("full SciGraph runtime is not configured")
@@ -74,14 +80,48 @@ class BuildGraph:
             )
             with work_context as temporary:
                 directory = Path(temporary) / "artifact"
-                artifact = self._research_builder(manifest, parsed, directory)
+                key = research_bundle_key(manifest.projectId, manifest.buildId)
+                saved = self._artifacts.get_json_if_exists_verified(key)
+                if saved is None and data.reuseArtifactFromBuildId is not None:
+                    source_id = data.reuseArtifactFromBuildId
+                    source_key = research_bundle_key(manifest.projectId, source_id)
+                    saved = self._artifacts.get_json_if_exists_verified(source_key)
+                    if saved is None:
+                        raise ValueError("completed source K8 artifact is unavailable")
+                    source_hash = saved.get("manifestHash")
+                    if (
+                        not isinstance(source_hash, str)
+                        or re.fullmatch(r"[0-9a-f]{64}", source_hash) is None
+                    ):
+                        raise ValueError("source K8 artifact has no valid manifest reference")
+                    source_manifest = GraphBuildManifest.model_validate(
+                        self._manifests.get_json_verified(
+                            f"projects/{manifest.projectId}/builds/{source_id}/input-manifest.json",
+                            source_hash,
+                        )
+                    )
+                    if source_manifest.buildId != source_id or (
+                        source_manifest.model_dump(exclude={"buildId", "requestedByMemberId"})
+                        != manifest.model_dump(exclude={"buildId", "requestedByMemberId"})
+                    ):
+                        raise ValueError("source K8 artifact inputs differ from new build")
+                    restore_research_artifact(
+                        saved, directory, manifest.projectId, source_id, source_hash
+                    )
+                    artifact = load_artifact(directory)
+                elif saved is not None:
+                    restore_research_artifact(
+                        saved, directory, manifest.projectId, manifest.buildId, data.manifestHash
+                    )
+                    artifact = load_artifact(directory)
+                else:
+                    artifact = self._research_builder(manifest, parsed, directory)
                 package = project_research_artifact(manifest, data.manifestHash, artifact, parsed)
-                bundle = bundle_research_artifact(
-                    directory, manifest.projectId, manifest.buildId, data.manifestHash
-                )
-                self._artifacts.put_json(
-                    research_bundle_key(manifest.projectId, manifest.buildId), bundle
-                )
+                if saved is None or saved.get("buildId") != str(manifest.buildId):
+                    bundle = bundle_research_artifact(
+                        directory, manifest.projectId, manifest.buildId, data.manifestHash
+                    )
+                    self._artifacts.put_json(key, bundle)
         else:
             chunks = tuple(
                 self._artifacts.get_json_verified(
