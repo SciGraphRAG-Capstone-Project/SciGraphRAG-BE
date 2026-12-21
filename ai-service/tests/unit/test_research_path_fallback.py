@@ -350,8 +350,12 @@ def test_short_acronyms_anchor_recovered_path_instead_of_unrelated_first_path() 
         result=SimpleNamespace(
             qwen_answer="GRAPE is related to TriviaQA and TriviaQA is related to DPR.",
             top_paths=[{"claim_ids": ["c0", "c1"]}, {"claim_ids": ["c2", "c3"]}],
-            variant="sg_triple", plan_type="LINEAR", failure_code=None,
-            context_kind="seed", q8b_used=True, kg_scope_id="scope",
+            variant="sg_triple",
+            plan_type="LINEAR",
+            failure_code=None,
+            context_kind="seed",
+            q8b_used=True,
+            kg_scope_id="scope",
         ),
         cost=SimpleNamespace(llm_calls=2),
     )
@@ -366,11 +370,13 @@ def test_short_acronyms_anchor_recovered_path_instead_of_unrelated_first_path() 
     assert answer["evidencePaths"] == []
     first_hops = answer["retrievedPaths"][0]["hops"]
     assert [(hop["fromEntity"], hop["toEntity"]) for hop in first_hops] == [
-        ("GRAPE", "TriviaQA"), ("TriviaQA", "DPR"),
+        ("GRAPE", "TriviaQA"),
+        ("TriviaQA", "DPR"),
     ]
     second_hops = answer["retrievedPaths"][1]["hops"]
     assert [(hop["fromEntity"], hop["toEntity"]) for hop in second_hops] == [
-        ("GRAPE", "DPR"), ("DPR", "MDR"),
+        ("GRAPE", "DPR"),
+        ("DPR", "MDR"),
     ]
     assert [citation["claimId"] for citation in answer["citations"]] == [
         str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:c0")),
@@ -395,9 +401,14 @@ def test_product_answer_keeps_multiline_q8_text_without_changing_research_parser
 
 def test_q8b_related_claim_can_cite_an_answer_without_a_ranked_path() -> None:
     request = QaRequest(
-        correlationId=uuid4(), projectId=uuid4(), requestedByUserId=uuid4(),
-        requestedByMemberId=uuid4(), buildId=uuid4(), resultId=uuid4(),
-        idempotencyKey="q8b-related-claim", question="What does DPR use?",
+        correlationId=uuid4(),
+        projectId=uuid4(),
+        requestedByUserId=uuid4(),
+        requestedByMemberId=uuid4(),
+        buildId=uuid4(),
+        resultId=uuid4(),
+        idempotencyKey="q8b-related-claim",
+        question="What does DPR use?",
     )
     paper_id = str(uuid4())
     artifact = SimpleNamespace(
@@ -409,8 +420,13 @@ def test_q8b_related_claim_can_cite_an_answer_without_a_ranked_path() -> None:
     output = SimpleNamespace(
         result=SimpleNamespace(
             qwen_answer="DPR uses two BERT encoders to retrieve passages.",
-            top_paths=[], variant="sg_triple", plan_type="LINEAR", failure_code=None,
-            context_kind="seed", q8b_used=True, kg_scope_id="scope",
+            top_paths=[],
+            variant="sg_triple",
+            plan_type="LINEAR",
+            failure_code=None,
+            context_kind="seed",
+            q8b_used=True,
+            kg_scope_id="scope",
         ),
         trace={"q8b": {"claims_selected": [{"claim_id": "c1"}]}},
         cost=SimpleNamespace(llm_calls=3),

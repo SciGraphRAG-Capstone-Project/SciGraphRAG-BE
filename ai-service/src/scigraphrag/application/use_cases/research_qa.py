@@ -176,10 +176,12 @@ def _product_result(
             research_ids = path.get("claim_ids", [])
             if not isinstance(research_ids, list) or not research_ids:
                 continue
-            path_ids.append([
-                str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:{item}"))
-                for item in research_ids
-            ])
+            path_ids.append(
+                [
+                    str(uuid5(NAMESPACE_URL, f"{request.buildId}:scigraph-full:claim:{item}"))
+                    for item in research_ids
+                ]
+            )
         all_ids = list(dict.fromkeys(claim_id for path in path_ids for claim_id in path))
         if all_ids:
             contexts = graph_repository.qa_path_contexts(
@@ -203,14 +205,18 @@ def _product_result(
             if source is None or not source.record_ids or (claim_id, evidence_id) in seen:
                 continue
             seen.add((claim_id, evidence_id))
-            citations.append({
-                "claimId": claim_id,
-                "evidenceUnitId": str(uuid5(
-                    NAMESPACE_URL, f"{request.buildId}:scigraph-full:evidence:{evidence_id}"
-                )),
-                "paperId": source.record_ids[0],
-                "sourceLocation": {"startOffset": evidence.start, "endOffset": evidence.end},
-            })
+            citations.append(
+                {
+                    "claimId": claim_id,
+                    "evidenceUnitId": str(
+                        uuid5(
+                            NAMESPACE_URL, f"{request.buildId}:scigraph-full:evidence:{evidence_id}"
+                        )
+                    ),
+                    "paperId": source.record_ids[0],
+                    "sourceLocation": {"startOffset": evidence.start, "endOffset": evidence.end},
+                }
+            )
     answer = result.qwen_answer
     answered = (
         bool(citations) and isinstance(answer, str) and answer.strip().casefold() != "unknown"
