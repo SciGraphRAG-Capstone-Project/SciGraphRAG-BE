@@ -133,8 +133,6 @@ class GraphRepository(Protocol):
     def hidden_path_overview(
         self,
         request: HiddenPathOverviewRequest,
-        query_vector: tuple[float, ...],
-        embedding_model: str,
         *,
         candidate_budget: int,
     ) -> JsonObject: ...

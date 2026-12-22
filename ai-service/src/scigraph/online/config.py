@@ -132,6 +132,7 @@ class Q8bSection(_Section):
 
 class AnswerSection(_Section):
     prompt_version: str = "q8_answer_v4"  # spec 06b section 9 (v3, v2 kept, not used)
+    product_long_form: bool = False
     top_k_paths: int = Field(default=30, ge=1)  # spec 09 F6 (was 15)
     max_chunks: int = Field(default=16, ge=0)  # passages since spec 06b (name kept); 09 F1
     chunk_char_budget: int = Field(default=24000, ge=0)  # total passage characters; 09 F1
